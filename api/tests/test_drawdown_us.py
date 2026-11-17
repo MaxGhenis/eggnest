@@ -22,6 +22,15 @@ Invariants held for every input:
   sweep's rows at its ends, to within those rows' rounding to the cent: a
   cent for a figure rounded once at each end, 3 cents for taxes, the sum of
   three figures each rounded. This ties every band's rates to the sweep.
+  Benefits move only near the stand-in's lines, so the strategy draws half
+  its households from ones whose benefits change with the draw, across
+  SNAP's cliff or on SSI as a taxable draw's gain lowers it
+  (households_on_benefits), and two pinned households are one of each, so
+  every profile checks the benefits share against the sweep. CI's profile
+  runs those two and 20 drawn examples, 7 of which reach a band where
+  benefits change at this writing: four distinct households, two across
+  SNAP's cliff and two on SSI (none did at 9304ea1, verify4). A benefits
+  share with its sign flipped fails it, pinned households or not.
 - Money to spend equals income entered plus the draw, less taxes, plus
   benefits, at every point of the sweep.
 - Bands tile the sweep, from nothing to its top, in order.
@@ -392,6 +401,60 @@ def people(draw):
     return person
 
 
+def _person(**ranges):
+    return st.fixed_dictionaries(
+        {
+            "birth_year": st.integers(1930, 1961),
+            "other_withdrawals_account": st.sampled_from(["ira", "workplace_plan"]),
+            **{field: st.floats(low, high) for field, (low, high) in ranges.items()},
+        }
+    )
+
+
+@st.composite
+def households_on_benefits(draw, joint: bool) -> dict:
+    """Households whose benefits on the stand-in change with the draw.
+
+    Across SNAP's cliff: income under its line ($30,000 of unearned income,
+    $60,000 for a couple) and $60,000 or more in each traditional and Roth
+    account, so a traditional or Roth draw carries that income past the
+    line within the sweep. On SSI: income under its $11,928 a year ($23,856
+    for a couple) plus its $240 disregard, $400 or less in each account,
+    under its $2,000 limit on resources ($4,000 for a couple), and a taxable
+    draw with a gain, which SSI counts as income, so it falls by the gain on
+    each dollar drawn."""
+    if draw(st.booleans()):
+        person = _person(
+            social_security=(0, 20_000),
+            pension_income=(0, 5_000),
+            traditional_balance=(60_000, 200_000),
+            roth_balance=(60_000, 200_000),
+        )
+        return {
+            "you": draw(person),
+            "spouse": draw(person) if joint else None,
+            "taxable_interest": draw(st.floats(0, 1_000)),
+            "dividends": draw(st.floats(0, 1_000)),
+            "draw_source": draw(st.sampled_from(["traditional", "roth"])),
+        }
+    person = _person(
+        social_security=(0, 10_000),
+        pension_income=(0, 1_000),
+        traditional_balance=(0, 400),
+        roth_balance=(0, 400),
+    )
+    return {
+        "you": draw(person),
+        "spouse": draw(person) if joint else None,
+        "taxable_interest": draw(st.floats(0, 500)),
+        "dividends": draw(st.floats(0, 500)),
+        "taxable_balance": draw(st.floats(100, 400)),
+        "taxable_gain_share": draw(st.floats(0.1, 1)),
+        "cash_savings": draw(st.floats(0, 400)),
+        "draw_source": "taxable",
+    }
+
+
 @st.composite
 def households(draw):
     joint = draw(st.booleans())
@@ -412,6 +475,16 @@ def households(draw):
         "draw_owner": draw(st.sampled_from(["you", "spouse"])) if joint else "you",
         "draw_account": draw(st.sampled_from(["ira", "workplace_plan"])),
     }
+    # Few of these get any benefit on the stand-in, so half the households
+    # are ones whose benefits change with the draw.
+    if draw(st.booleans()):
+        values = {
+            **values,
+            "tax_exempt_interest": 0.0,
+            "taxable_balance": 0.0,
+            "cash_savings": 0.0,
+            **draw(households_on_benefits(joint)),
+        }
     inputs = USDrawdownYearInput.model_validate({**values, "draw_amount": 0.0})
     share = draw(st.floats(0, 1))
     return USDrawdownYearInput.model_validate(
@@ -420,6 +493,27 @@ def households(draw):
     )
 
 
+# SNAP's cliff, at a draw of $18,000, which the bands hold in a jump band.
+_ON_SNAPS_CLIFF = {
+    "you": {
+        "birth_year": 1955,
+        "social_security": 12_000.0,
+        "traditional_balance": 100_000.0,
+    },
+    "draw_amount": 20_000.0,
+}
+# SSI falls by the half of each dollar drawn that is gain, all the way up.
+_ON_SSI = {
+    "you": {"birth_year": 1955, "social_security": 6_000.0},
+    "taxable_balance": 400.0,
+    "taxable_gain_share": 0.5,
+    "draw_source": "taxable",
+    "draw_amount": 200.0,
+}
+
+
+@example(_inputs(**_ON_SNAPS_CLIFF))
+@example(_inputs(**_ON_SSI))
 @given(households())
 def test_invariants_hold_for_any_household(inputs):
     _assert_invariants(inputs, _run(inputs))
