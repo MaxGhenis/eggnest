@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote
 
 from pydantic import BaseModel
 
@@ -20,13 +21,23 @@ POLICYENGINE_US_URL = "https://github.com/PolicyEngine/policyengine-us"
 
 
 def _axiom_us_url(kind: str, *parts: str) -> str:
-    return f"https://axiom.org/us/{kind}/{'/'.join(parts)}"
+    return f"https://axiom.org/us/{kind}/{'/'.join(quote(part) for part in parts)}"
 
 
-def _statute(usc_title: str, section: str, title: str) -> Citation:
+def _statute(
+    usc_title: str, section: str, title: str, url: str | None = None
+) -> Citation:
+    """A section of the US Code, linked to Axiom unless ``url`` names a page
+    that holds it. tests/test_citations.py checks every call against the
+    sections Axiom resolves exactly.
+
+    The US Code writes the dash in a section such as 1395w–113 as an en dash,
+    and Axiom resolves only that form to the section (the hyphen gets the
+    whole title), so the link uses it while the id and source keep the hyphen.
+    """
     return Citation(
         id=f"us:statutes/{usc_title}/{section}",
-        url=_axiom_us_url("statute", usc_title, section),
+        url=url or _axiom_us_url("statute", usc_title, section.replace("-", "\u2013")),
         title=title,
         source=f"{usc_title} USC {section}",
     )

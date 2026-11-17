@@ -147,7 +147,13 @@ MEDICARE_CITATIONS = (
 )
 REQUIRED_MINIMUM_CITATIONS = (
     _statute("26", "401", "Required minimum distributions, 401(a)(9)"),
-    _statute("26", "4974", "Excise tax on a shortfall"),
+    # Axiom holds no text for this section; it resolves only to title 26.
+    _statute(
+        "26",
+        "4974",
+        "Excise tax on a shortfall",
+        url="https://www.law.cornell.edu/uscode/text/26/4974",
+    ),
 )
 
 
