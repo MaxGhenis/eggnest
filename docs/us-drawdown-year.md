@@ -405,7 +405,7 @@ rules put them:
   pinned ones, from households whose benefits change with the draw (across
   the stand-in's SNAP cliff, or on SSI as a taxable draw's gain lowers it),
   so every run checks benefits shares too. CI's profile runs the two pinned
-  households and 20 drawn examples, 7 of which (four distinct households)
+  households and 20 drawn examples, 7 of which (six distinct households)
   reach a band where benefits change at this writing, and a benefits share
   with its sign flipped fails it.
 - Money to spend equals income entered plus the draw, less taxes, plus

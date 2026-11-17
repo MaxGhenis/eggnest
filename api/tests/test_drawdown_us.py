@@ -28,8 +28,8 @@ Invariants held for every input:
   (households_on_benefits), and two pinned households are one of each, so
   every profile checks the benefits share against the sweep. CI's profile
   runs those two and 20 drawn examples, 7 of which reach a band where
-  benefits change at this writing: four distinct households, two across
-  SNAP's cliff and two on SSI (none did at 9304ea1, verify4). A benefits
+  benefits change at this writing: six distinct households, three across
+  SNAP's cliff and three on SSI (none did at 9304ea1, verify4). A benefits
   share with its sign flipped fails it, pinned households or not.
 - Money to spend equals income entered plus the draw, less taxes, plus
   benefits, at every point of the sweep.
@@ -419,10 +419,11 @@ def households_on_benefits(draw, joint: bool) -> dict:
     $60,000 for a couple) and $60,000 or more in each traditional and Roth
     account, so a traditional or Roth draw carries that income past the
     line within the sweep. On SSI: income under its $11,928 a year ($23,856
-    for a couple) plus its $240 disregard, $400 or less in each account,
-    under its $2,000 limit on resources ($4,000 for a couple), and a taxable
-    draw with a gain, which SSI counts as income, so it falls by the gain on
-    each dollar drawn."""
+    for a couple) plus its $240 disregard, with Social Security of $240 or
+    more, which uses up the disregard; $400 or less in each account, under
+    its $2,000 limit on resources ($4,000 for a couple); and a taxable draw
+    with a gain, which SSI counts as income, so it falls by the gain on each
+    dollar drawn until it runs out."""
     if draw(st.booleans()):
         person = _person(
             social_security=(0, 20_000),
@@ -438,7 +439,7 @@ def households_on_benefits(draw, joint: bool) -> dict:
             "draw_source": draw(st.sampled_from(["traditional", "roth"])),
         }
     person = _person(
-        social_security=(0, 10_000),
+        social_security=(240, 10_000),
         pension_income=(0, 1_000),
         traditional_balance=(0, 400),
         roth_balance=(0, 400),
