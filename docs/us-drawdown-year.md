@@ -219,8 +219,12 @@ December 31, 2025 divided by the table's factor for their age at the end of
 2026. The calculator figures one minimum on that whole balance and compares it
 with their other traditional withdrawals plus any traditional draw from their
 own account. That pooling holds among IRAs, whose minimums can come from any
-of the owner's IRAs (26 CFR 1.408-8(e)); each 401(k) or other workplace plan
-must pay out its own, and the page and caveats say so. Someone still working
+of the owner's IRAs (26 CFR 1.408-8(e)), and among 403(b)s, whose minimums can
+come from any of the owner's 403(b)s (26 CFR 1.403(b)-6(e)(7)), but not across
+the two: IRA withdrawals don't meet a 403(b)'s minimum, nor 403(b) withdrawals
+an IRA's (26 CFR 1.408-8(e)(3), 1.403(b)-6(e)(7)). Each 401(k) or other
+employer plan must pay out its own (26 CFR 1.401(a)(9)-1(a)(2)). The page and
+caveats say so. Someone still working
 for the employer whose plan they're in, owning 5% or less of it, can wait until
 April 1 after the year they retire to take that plan's minimum
 (26 USC 401(a)(9)(C)); a caveat names this whenever a person with a minimum has

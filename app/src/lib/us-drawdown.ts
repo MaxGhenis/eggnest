@@ -475,13 +475,17 @@ export function describeRequiredMinimum(
   const when = minimum.first_year ? `for 2026, by ${dateInWords(minimum.due_by)}` : "in 2026";
   const opening =
     `${spouse ? "Your spouse" : "You"} must take at least ${dollars(minimum.amount)} from ` +
-    `traditional IRAs and 401(k)s ${when}. We divide ${spouse ? "their" : "your"} ` +
+    `traditional IRAs and workplace plans ${when}. We divide ${spouse ? "their" : "your"} ` +
     `${dollars(minimum.balance)} balance at the end of 2025 by ${minimum.divisor}, ` +
     `the IRS Uniform Lifetime Table’s factor for age ${minimum.age}. ` +
-    // IRA minimums may come from any of the owner's IRAs (26 CFR 1.408-8(e)).
+    // IRA minimums can come from any of the owner's IRAs (26 CFR 1.408-8(e)) and
+    // 403(b) minimums from any of their 403(b)s (1.403(b)-6(e)(7)), but neither
+    // from the other (1.408-8(e)(3)); other employer plans each pay their own
+    // (1.401(a)(9)-1(a)(2)).
     `We figure one minimum on that whole balance. ${spouse ? "They" : "You"} can take an ` +
-    `IRA’s minimum from any of ${spouse ? "their" : "your"} IRAs, but each 401(k) or other ` +
-    "workplace plan must pay out its own.";
+    `IRA’s minimum from any of ${spouse ? "their" : "your"} IRAs and a 403(b)’s from any ` +
+    `of ${spouse ? "their" : "your"} 403(b)s, but not one from the other, and each 401(k) ` +
+    "or other employer plan must pay out its own.";
   if (Math.round(atDraw.shortfall) <= 0) {
     const fromDraw =
       inputs.draw_source === "traditional" &&

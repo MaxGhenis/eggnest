@@ -67,8 +67,8 @@ class USDrawdownPerson(BaseModel):
     )
     roth_balance: Money = _dollars("Roth IRA balances at the start of 2026.")
     other_traditional_withdrawals: Money = _dollars(
-        "Withdrawals from traditional IRAs and 401(k)s in 2026 besides the draw "
-        "being tested, such as a required minimum distribution already planned."
+        "Withdrawals from traditional IRAs and workplace plans in 2026 besides the "
+        "draw being tested, such as a required minimum distribution already planned."
     )
     other_withdrawals_account: USTraditionalAccount = Field(
         default="ira",

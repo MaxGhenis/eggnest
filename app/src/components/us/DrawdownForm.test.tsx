@@ -223,6 +223,14 @@ describe("DrawdownForm", () => {
     expect(screen.getByLabelText("Earnings")).not.toHaveAttribute("aria-describedby");
   });
 
+  it("says IRAs and 403(b)s each pool their minimums, and other employer plans don't", () => {
+    // 26 CFR 1.408-8(e); 1.403(b)-6(e)(7); 1.401(a)(9)-1(a)(2) (indep-24 #8).
+    renderForm();
+    expect(screen.getByLabelText("Other traditional withdrawals")).toHaveAccessibleDescription(
+      "Withdrawals from traditional IRAs and workplace plans in 2026 besides the draw above. They count toward the required minimum, which we figure on the whole balance. An IRA’s minimum can come from any of your IRAs and a 403(b)’s from any of your 403(b)s, but not one from the other, and each 401(k) or other employer plan must pay out its own.",
+    );
+  });
+
   it("gives the form the id the page's jump link targets", () => {
     renderForm();
     expect(document.getElementById("your-figures")?.tagName).toBe("FORM");

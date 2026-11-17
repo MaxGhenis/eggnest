@@ -1916,13 +1916,38 @@ def test_rmd_caveats_follow_the_first_year_and_earnings():
     caveats = caveats_for(first, _run(first))
     assert not [c for c in caveats if "you owe an excise tax of 25%" in c]
     assert [c for c in caveats if "April 1, 2027" in c]
-    assert [c for c in caveats if "each workplace plan" in c]
+    assert [c for c in caveats if "each 401(k) or other employer plan" in c]
     assert not [c for c in caveats if "still work" in c]
     working = first.model_copy(
         update={"you": first.you.model_copy(update={"earnings": 20_000.0})}
     )
     (still,) = [c for c in caveats_for(working, _run(working)) if "still work" in c]
     assert "401(a)(9)(C)" in still and "April 1" in still
+
+
+def test_the_minimum_caveat_pools_iras_and_403bs_each_apart():
+    """IRA minimums can come from any of the owner's IRAs (26 CFR
+    1.408-8(e)) and 403(b) minimums from any of their 403(b)s (1.403(b)-6(e)(7)),
+    but neither group's withdrawals meet the other's minimum (1.408-8(e)(3);
+    1.403(b)-6(e)(7)), and each other employer plan pays its own
+    (1.401(a)(9)-1(a)(2)). A 403(b) is a workplace plan here, so the caveat
+    can't say every workplace plan pays its own (indep-24 #8)."""
+    older = _inputs(
+        you={"birth_year": 1952, "traditional_balance": 100_000.0},
+        draw_account="workplace_plan",
+        draw_amount=5_000.0,
+    )
+    (pooling,) = [
+        c for c in caveats_for(older, _run(older)) if "Uniform Lifetime Table" in c
+    ]
+    assert pooling == (
+        "We figure required minimum distributions from the IRS Uniform Lifetime "
+        "Table, on each person’s whole traditional balance. You can take an IRA’s "
+        "minimum from any of your IRAs and a 403(b)’s from any of your 403(b)s, "
+        "but not one from the other, and each 401(k) or other employer plan must "
+        "pay out its own (26 CFR 1.408-8(e); 1.403(b)-6(e)(7); 1.401(a)(9)-1(a)(2))."
+    )
+    assert "each workplace plan" not in pooling
 
 
 def test_medicare_caveat_expects_higher_lines_only_until_medicare_publishes_them():

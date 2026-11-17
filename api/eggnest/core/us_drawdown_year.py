@@ -303,7 +303,7 @@ def caveats_for(
     minimums = result.required_minimums if result else []
     if minimums:
         caveats.append(
-            "We figure required minimum distributions from the IRS Uniform Lifetime Table, on each person’s whole traditional balance. You can take an IRA’s minimum from any of your IRAs, but each workplace plan, such as a 401(k), must pay out its own (26 CFR 1.408-8(e))."
+            "We figure required minimum distributions from the IRS Uniform Lifetime Table, on each person’s whole traditional balance. You can take an IRA’s minimum from any of your IRAs and a 403(b)’s from any of your 403(b)s, but not one from the other, and each 401(k) or other employer plan must pay out its own (26 CFR 1.408-8(e); 1.403(b)-6(e)(7); 1.401(a)(9)-1(a)(2))."
         )
         if any(minimum.first_year for minimum in minimums):
             caveats.append(
