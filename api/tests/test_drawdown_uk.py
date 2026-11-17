@@ -1918,6 +1918,28 @@ class TestInputRules:
     ):
         assert person(annuity_income_per_1000=typed).annuity_income_per_1000 == kept
 
+    @given(
+        st.sampled_from(["sipp", "isa", "gia", "cash"]),
+        st.integers(0, 10_000_000_000),
+    )
+    def test_a_draw_of_the_whole_balance_to_the_penny_is_accepted(self, source, pence):
+        """indep-24 #5's class, checked for the UK: a draw of exactly what the
+        source holds, as the page clamps a larger draw to it (uk-drawdown.ts
+        withDrawInBounds), is accepted, and a penny more is refused. The UK
+        API compares the draw with one balance and adds or subtracts
+        nothing, so float arithmetic can't move the limit."""
+        balance = float(f"{pence // 100}.{pence % 100:02d}")
+        field = {
+            "sipp": "sipp_balance",
+            "isa": "isa_balance",
+            "gia": "gia_balance",
+            "cash": "cash_savings",
+        }[source]
+        values = {field: balance, "draw_source": source}
+        assert person(**values, draw_amount=balance).draw_amount == balance
+        with pytest.raises(ValidationError, match="exceeds"):
+            person(**values, draw_amount=(pence + 1) / 100)
+
     def test_cannot_draw_more_than_the_pot_holds(self):
         with pytest.raises(ValidationError, match="exceeds"):
             person(sipp_balance=1_000.0, draw_amount=1_000.01)

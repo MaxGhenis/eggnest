@@ -65,8 +65,10 @@ import {
 //   shortfall, except in the first year, when it is nothing.
 // - The draw never exceeds what the chosen source holds, which for a traditional
 //   draw is the balance less the owner's other withdrawals and Roth conversion,
-//   as the API works it out; only a joint return
-//   carries a spouse or draws from a spouse's account.
+//   as the API works it out: in whole cents, so for any amounts in cents the
+//   draw clamps to exactly the decimal left, and withdrawals and a conversion
+//   that take exactly the balance raise no problem (indep-24 #5). Only a joint
+//   return carries a spouse or draws from a spouse's account.
 // Differential: the page reads amounts off the sweep, the API computes them
 // directly; on recorded real-engine runs the two agree at the API's rows. The
 // recorder also asked PolicyEngine-US for the year at draws between rows
@@ -523,26 +525,58 @@ describe("withDrawInBounds", () => {
     expect(sourceBalance({ ...inputs, draw_source: "roth" })).toBe(30_000);
   });
 
-  it("matches the API's source balance for any traditional figures", () => {
-    const amount = fc.integer({ min: 0, max: 100_000_000 }).map((cents) => cents / 100);
+  it("matches the API's source balance for any traditional figures, in whole cents", () => {
+    // indep-24 #5: in floats, 1,000.30 - 100.10 is 900.1999999999999, which
+    // the API refused as a draw, as it did 900.20. The page and the API
+    // (models_us_drawdown.source_balance) now both take what is left in whole
+    // cents, the float nearest that decimal, so the clamped draw is one the
+    // API accepts (api/tests/test_drawdown_us.py,
+    // test_whole_cent_amounts_fit_the_traditional_balance).
+    const cents = fc.integer({ min: 0, max: 10_000_000_000 });
     fc.assert(
-      fc.property(amount, amount, amount, (balance, other, conversion) => {
+      fc.property(cents, cents, cents, (balance, other, conversion) => {
         const inputs: USDrawdownYearInput = {
           ...EXAMPLE_INPUTS,
           you: {
             ...EXAMPLE_INPUTS.you,
-            traditional_balance: balance,
-            other_traditional_withdrawals: other,
-            roth_conversion: conversion,
+            traditional_balance: fromCents(balance),
+            other_traditional_withdrawals: fromCents(other),
+            roth_conversion: fromCents(conversion),
           },
+          draw_amount: 100_000_000,
         };
-        // models_us_drawdown.source_balance: max(balance - other - conversion, 0).
-        expect(sourceBalance(inputs)).toBe(Math.max(balance - other - conversion, 0));
-        expect(withDrawInBounds(inputs).draw_amount).toBeLessThanOrEqual(sourceBalance(inputs));
+        const left = fromCents(Math.max(balance - other - conversion, 0));
+        expect(sourceBalance(inputs)).toBe(left);
+        expect(withDrawInBounds(inputs).draw_amount).toBe(left);
       }),
+      {
+        examples: [
+          [100_030, 10_010, 0],
+          [1_000_030, 1_000_010, 20],
+          [1_978_348, 1_039_002, 797_926],
+        ],
+      },
+    );
+  });
+
+  it("clamps the reviewer's draw to the $900.20 left", () => {
+    const inputs: USDrawdownYearInput = {
+      ...EXAMPLE_INPUTS,
+      you: { ...EXAMPLE_INPUTS.you, traditional_balance: 1_000.3, other_traditional_withdrawals: 100.1 },
+      draw_amount: 1_000,
+    };
+    expect(sourceBalance(inputs)).toBe(900.2);
+    expect(withDrawInBounds(inputs).draw_amount).toBe(900.2);
+    expect(describeAccountLeft({ ...inputs, draw_amount: 900.2 })).toBe(
+      "$0 stays in your traditional IRA after your draw, other withdrawals and Roth conversions, before any growth.",
     );
   });
 });
+
+/** The float a whole number of cents arrives as: the double nearest its decimal. */
+function fromCents(count: number): number {
+  return Number(`${Math.trunc(count / 100)}.${String(count % 100).padStart(2, "0")}`);
+}
 
 describe("chartTop", () => {
   it("contains the chosen draw, up to the top of the sweep", () => {
@@ -1132,6 +1166,30 @@ describe("inputProblem", () => {
       }),
     ).toBe(
       "Your spouse’s other traditional withdrawals and Roth conversion add up to more than their traditional balance. Enter a balance that covers them.",
+    );
+  });
+
+  it("accepts withdrawals and a conversion that take the whole balance, in whole cents as the API adds them", () => {
+    // indep-24 #5: in floats 10,000.10 + 0.20 is 10,000.300000000001, so the
+    // page said a $10,000.30 balance couldn't cover them.
+    const tooMuch =
+      "Your other traditional withdrawals and Roth conversion add up to more than your traditional balance. Enter a balance that covers them.";
+    const cents = fc.integer({ min: 0, max: 5_000_000_000 });
+    fc.assert(
+      fc.property(cents, cents, fc.integer({ min: -1, max: 1 }), (other, conversion, spare) => {
+        const balance = other + conversion + spare;
+        fc.pre(balance >= 0);
+        const you = {
+          ...EXAMPLE_INPUTS.you,
+          traditional_balance: fromCents(balance),
+          other_traditional_withdrawals: fromCents(other),
+          roth_conversion: fromCents(conversion),
+        };
+        expect(inputProblem({ ...EXAMPLE_INPUTS, you, draw_amount: 0 })).toBe(
+          spare < 0 ? tooMuch : null,
+        );
+      }),
+      { examples: [[1_000_010, 20, 0], [1_000_010, 20, -1]] },
     );
   });
 });

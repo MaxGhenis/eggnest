@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .citations import Citation
 from .constants import STATE_FIPS
-from .money import Money
+from .money import Money, cents
 
 USDrawdownSource = Literal["traditional", "roth", "taxable", "cash"]
 USDrawdownFilingStatus = Literal["single", "married_filing_jointly"]
@@ -164,17 +164,20 @@ class USDrawdownYearInput(BaseModel):
         for who, person in self.people:
             # Withdrawals and conversions come out of the traditional balance;
             # past it, SSI would leave out of income money that no counted
-            # resource stands behind.
-            taken = person.other_traditional_withdrawals + person.roth_conversion
-            if taken > person.traditional_balance:
+            # resource stands behind. Added in whole cents, so withdrawals and
+            # a conversion that take exactly the balance fit it (money.cents).
+            taken = cents(person.other_traditional_withdrawals) + cents(
+                person.roth_conversion
+            )
+            if taken > cents(person.traditional_balance):
                 whose = "the spouse's" if who == "spouse" else "your"
                 raise ValueError(
                     f"{whose.capitalize()} other traditional withdrawals and Roth "
-                    f"conversion (${taken:,.2f}) are more than {whose} "
+                    f"conversion (${taken / 100:,.2f}) are more than {whose} "
                     f"traditional balance (${person.traditional_balance:,.2f})"
                 )
         balance = source_balance(self)
-        if self.draw_amount > balance:
+        if cents(self.draw_amount) > cents(balance):
             after = (
                 " after other traditional withdrawals and Roth conversions"
                 if self.draw_source == "traditional"
@@ -213,13 +216,14 @@ def source_balance(inputs: USDrawdownYearInput) -> float:
     if owner is None:
         return 0.0
     if inputs.draw_source == "traditional":
-        # The page subtracts in the same order, so both get the same float.
-        return max(
-            owner.traditional_balance
-            - owner.other_traditional_withdrawals
-            - owner.roth_conversion,
-            0.0,
+        # In whole cents, as the page works it out (us-drawdown.ts
+        # sourceBalance), so a draw of all that is left, to the cent, fits.
+        left = (
+            cents(owner.traditional_balance)
+            - cents(owner.other_traditional_withdrawals)
+            - cents(owner.roth_conversion)
         )
+        return max(left, 0) / 100
     return owner.roth_balance
 
 

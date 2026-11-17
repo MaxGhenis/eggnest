@@ -2,6 +2,9 @@
 
 Invariants, for every input:
 
+- ``cents`` reads an amount sent to the cent as its whole number of cents,
+  and dividing that by 100 gives back the float the amount was sent as, so
+  sums and differences worked in cents land exactly on the cent.
 - Every bound on a number either calculator takes in, money or not, holds
   on the figure as sent, before any rounding to the cent: a figure past a
   bound by under half a cent is refused, not rounded onto it. The published
@@ -18,10 +21,33 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 from pydantic import BaseModel, ValidationError
 
 from eggnest.models_uk_drawdown import UKDrawdownYearInput
 from eggnest.models_us_drawdown import USDrawdownPerson, USDrawdownYearInput
+from eggnest.money import cents, to_the_cent
+
+# Up to $100 million or £100 million, the calculators' largest amount.
+_ANY_CENTS = st.integers(0, 10_000_000_000)
+
+
+def from_cents(count: int) -> float:
+    """The float an amount of whole cents arrives as: the double nearest
+    its decimal, as JSON prints it."""
+    return float(f"{count // 100}.{count % 100:02d}")
+
+
+@given(_ANY_CENTS)
+@example(100_030)
+@example(90_020)
+def test_cents_reads_an_amount_to_the_cent(count):
+    amount = from_cents(count)
+    assert cents(amount) == count
+    assert count / 100 == amount
+    assert to_the_cent(amount) == amount
+
 
 # A valid input for each model, which the bound checks change one field of.
 _VALID: dict[type[BaseModel], dict[str, Any]] = {

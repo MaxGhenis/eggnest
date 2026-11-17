@@ -25,5 +25,17 @@ def to_the_cent(value: float) -> float:
     return float(Decimal(repr(value)).quantize(_CENT, rounding=ROUND_HALF_UP)) + 0.0
 
 
+def cents(value: float) -> int:
+    """``value`` in whole cents, to the nearest cent as ``to_the_cent`` takes it.
+
+    Sums and differences of amounts go through whole cents: in floats,
+    1,000.30 - 100.10 is 900.1999999999999 and 10,000.10 + 0.20 is
+    10,000.300000000001, so a draw of the 900.20 left, or withdrawals that
+    take exactly a balance of 10,000.30, compared as more than there is.
+    Dividing the cents by 100 gives back the float the amount is sent as.
+    """
+    return int(Decimal(repr(value)).quantize(_CENT, rounding=ROUND_HALF_UP) * 100)
+
+
 # An amount of money, in dollars or pounds, rounded to the cent on the way in.
 Money = Annotated[float, AfterValidator(to_the_cent)]

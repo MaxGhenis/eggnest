@@ -32,6 +32,12 @@ Invariants held for every input:
   traditional draw that is the owner's balance less their other traditional
   withdrawals and Roth conversion, which come out of the same accounts and
   together never exceed that balance (inputs where they do are refused).
+  That remainder is worked in whole cents, so it is exactly the decimal
+  remainder: for any balance, withdrawals and conversion in cents,
+  withdrawals and a conversion up to the balance are accepted, a cent more
+  is refused, a draw of all that is left is accepted (so is the figure the
+  page clamps a larger draw to, and the float the page sent before) and a
+  cent more is refused (indep-24 #5).
 - Every marker lies inside the sweep.
 - Each Medicare marker sits where Medicare income reaches its line and
   carries that line's step alone, so the steps add up to the surcharge at the
@@ -73,11 +79,12 @@ grid intervals apart:
 from __future__ import annotations
 
 import itertools
+from decimal import Decimal
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from hypothesis import assume, given
+from hypothesis import assume, example, given
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
@@ -340,12 +347,13 @@ def _assert_invariants(inputs: USDrawdownYearInput, result) -> None:
     )
     if inputs.draw_source == "traditional":
         owner = inputs.person(inputs.draw_owner)
-        assert source_balance(inputs) == max(
-            owner.traditional_balance
-            - owner.other_traditional_withdrawals
-            - owner.roth_conversion,
-            0.0,
+        # Exactly the decimal remainder, to the cent (indep-24 #5).
+        left = (
+            Decimal(repr(owner.traditional_balance))
+            - Decimal(repr(owner.other_traditional_withdrawals))
+            - Decimal(repr(owner.roth_conversion))
         )
+        assert source_balance(inputs) == float(max(left, Decimal(0)))
     for marker in result.markers:
         assert 0.0 <= marker.draw <= draws[-1] + 0.005
 
@@ -1423,6 +1431,95 @@ def test_other_withdrawals_and_conversions_come_out_of_the_traditional_balance()
     # Withdrawals that take the whole balance leave nothing to draw.
     spent = _inputs(you={**person, "roth_conversion": 30_000.0}, draw_amount=0.0)
     assert source_balance(spent) == 0.0
+
+
+def _from_cents(count: int) -> float:
+    """The float an amount of whole cents arrives as: the double nearest its
+    decimal, as JSON prints it and the page's parseAmount reads it."""
+    return float(f"{count // 100}.{count % 100:02d}")
+
+
+@pytest.mark.parametrize(
+    ("balance", "other", "conversion", "left"),
+    [
+        pytest.param(1_000.30, 100.10, 0.0, 900.20, id="draw-all-that-is-left"),
+        pytest.param(10_000.30, 10_000.10, 0.20, 0.0, id="take-the-whole-balance"),
+    ],
+)
+def test_the_reviewers_cent_amounts_are_accepted(balance, other, conversion, left):
+    """indep-24 #5: in floats 1,000.30 - 100.10 is 900.1999999999999, so a
+    draw of the $900.20 left was refused, and 10,000.10 + 0.20 is
+    10,000.300000000001, so withdrawals and a conversion taking exactly the
+    $10,000.30 balance were refused as more than it."""
+    you = {
+        "birth_year": 1955,
+        "traditional_balance": balance,
+        "other_traditional_withdrawals": other,
+        "roth_conversion": conversion,
+    }
+    inputs = _inputs(you=you, draw_amount=left)
+    assert source_balance(inputs) == left
+    assert inputs.draw_amount == left
+    assert _run(inputs).account_left == 0.0
+    with pytest.raises(ValidationError, match="exceeds"):
+        _inputs(you=you, draw_amount=left + 0.01)
+
+
+@st.composite
+def _traditional_cents(draw):
+    """A traditional balance, other withdrawals and a conversion in whole
+    cents, up to $100 million, the withdrawals and conversion within the
+    balance and, half the time, taking all of it."""
+    balance = draw(st.integers(0, 10_000_000_000))
+    other = draw(st.integers(0, balance))
+    conversion = draw(
+        st.one_of(st.just(balance - other), st.integers(0, balance - other))
+    )
+    return balance, other, conversion
+
+
+@given(_traditional_cents(), st.sampled_from(["you", "spouse"]))
+@example((100_030, 10_010, 0), "you")
+@example((1_000_030, 1_000_010, 20), "spouse")
+@example((1_978_348, 1_039_002, 797_926), "you")
+def test_whole_cent_amounts_fit_the_traditional_balance(figures, owner):
+    """indep-24 #5, for any amounts in cents: a draw of all that is left is
+    accepted, as is the figure the page clamps a larger draw to (the same
+    whole cents, us-drawdown.ts sourceBalance) and the float subtraction the
+    page sent before; a cent more is refused. Withdrawals and a conversion
+    up to the balance are accepted, a cent more refused. The skeptic's
+    random grid found 7,776 of 20,000 exact-remainder draws refused."""
+    balance, other, conversion = figures
+    left = balance - other - conversion
+
+    def household(draw_amount: float, extra_conversion: int = 0):
+        person = {
+            "birth_year": 1955,
+            "traditional_balance": _from_cents(balance),
+            "other_traditional_withdrawals": _from_cents(other),
+            "roth_conversion": _from_cents(conversion + extra_conversion),
+        }
+        joint = owner == "spouse"
+        return _inputs(
+            filing_status="married_filing_jointly" if joint else "single",
+            you={"birth_year": 1955} if joint else person,
+            spouse=person if joint else None,
+            draw_owner=owner,
+            draw_amount=draw_amount,
+        )
+
+    assert source_balance(household(0.0)) == _from_cents(left)
+    floats = max(
+        _from_cents(balance) - _from_cents(other) - _from_cents(conversion), 0.0
+    )
+    for draw_amount in (_from_cents(left), floats):
+        inputs = household(draw_amount)
+        assert inputs.draw_amount == _from_cents(left)
+    with pytest.raises(ValidationError, match="exceeds"):
+        household(_from_cents(left + 1))
+    # A conversion a cent past what is left takes a cent more than the balance.
+    with pytest.raises(ValidationError, match="more than"):
+        household(0.0, extra_conversion=left + 1)
 
 
 def test_next_1000_stops_at_the_end_of_the_account():

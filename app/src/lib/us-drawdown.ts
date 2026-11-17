@@ -619,6 +619,16 @@ export interface USDrawdownForm extends Omit<USDrawdownYearInput, "spouse"> {
 export const EXAMPLE_FORM: USDrawdownForm = { ...EXAMPLE_INPUTS, spouse: NEW_SPOUSE };
 
 /**
+ * An amount to the cent, as every field reads it (parseAmount), in whole
+ * cents. Sums and differences of amounts go through whole cents, as in the
+ * API (api/eggnest/money.py cents): in floats, 1,000.30 - 100.10 is
+ * 900.1999999999999 and 10,000.10 + 0.20 is 10,000.300000000001.
+ */
+function inCents(amount: number): number {
+  return Math.round(amount * 100);
+}
+
+/**
  * What the chosen source holds for the draw, as the API's source_balance
  * works it out: the balance at the start of 2026, less, for a traditional
  * draw, the owner's other traditional withdrawals and Roth conversion.
@@ -629,11 +639,13 @@ export function sourceBalance(inputs: USDrawdownYearInput): number {
   const owner = inputs.draw_owner === "spouse" ? inputs.spouse : inputs.you;
   if (!owner) return 0;
   if (inputs.draw_source === "roth") return owner.roth_balance;
-  // The same order of subtraction as the API, so both get the same number.
-  return Math.max(
-    owner.traditional_balance - owner.other_traditional_withdrawals - owner.roth_conversion,
-    0,
-  );
+  // In whole cents, as the API does, so a draw clamped to what is left is
+  // one the API accepts.
+  const left =
+    inCents(owner.traditional_balance) -
+    inCents(owner.other_traditional_withdrawals) -
+    inCents(owner.roth_conversion);
+  return Math.max(left, 0) / 100;
 }
 
 /** Whether other traditional withdrawals or a Roth conversion come out of the draw's account. */
@@ -760,9 +772,10 @@ export function inputProblem(inputs: USDrawdownYearInput): string | null {
   ];
   if (amounts.some((amount) => amount > LARGEST_AMOUNT)) return "Enter amounts up to $100 million.";
   // Withdrawals and conversions come out of the traditional balance; the API
-  // refuses more than it holds, adding in the same order.
+  // refuses more than it holds, adding in whole cents as here.
   for (const [whose, person] of people) {
-    if (person.other_traditional_withdrawals + person.roth_conversion > person.traditional_balance) {
+    const taken = inCents(person.other_traditional_withdrawals) + inCents(person.roth_conversion);
+    if (taken > inCents(person.traditional_balance)) {
       return `${whose === "your" ? "Your" : "Your spouse’s"} other traditional withdrawals and Roth conversion add up to more than ${whose === "your" ? "your" : "their"} traditional balance. Enter a balance that covers them.`;
     }
   }
