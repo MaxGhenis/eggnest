@@ -7,7 +7,11 @@ rules run in test_drawdown_uk_axiom.py.
 Invariants, for every input:
 - Every amount of money comes in rounded to the penny, half a penny up, as
   the page's fields show it, so the sweep's draws are distinct and the pot
-  left is the pot less the draw.
+  left is the pot less the draw. A provider's annuity figure past 0 to
+  £1,000 is refused before that rounding (verify4 P1). A draw of exactly
+  what the source holds, any amount to the penny, is accepted and a penny
+  more refused: the API compares the draw with one balance, so float
+  arithmetic can't move the limit (indep-24 #5's class).
 - Every sweep row accounts for every pound: money to spend equals the State
   Pension paid in the year plus other income, the draw and Pension Credit,
   less income tax and NI.
