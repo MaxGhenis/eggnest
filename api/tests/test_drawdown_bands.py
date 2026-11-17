@@ -35,6 +35,11 @@ with three more evaluations at most:
   edge lands within £1 of either end of a jump. (A gap between two jumps,
   and a sweep under £1 in all, would be exempt; these series have one jump
   and run to £20,000 or more.)
+- A change of rate a whole pound below the sweep's top keeps its edge,
+  though as floats the two draws can sit a hair under £1 apart (1,024.07 -
+  1,023.07 = 0.99999999999989): pin_changes measures each edge's distance
+  from a fixed one (a placed edge, a jump's end, the sweep's ends) in whole
+  cents.
 
 Before pin_changes, the UK calculator looks again around crowded jumps:
 
@@ -303,6 +308,41 @@ def test_edges_a_whole_pound_apart_count_as_a_pound_apart():
     assert _apart(1_024.07, [1_023.07, 5_000.0], 100)
     assert not _apart(1_024.06, [1_023.07], 100)
     assert not _apart(1_024.07, [1_023.07, 1_024.5], 100)
+
+
+@pytest.mark.parametrize("edge", [1_023.07, 2_047.64, 8_191.05, 16_383.51])
+def test_a_change_a_whole_pound_below_the_top_keeps_its_edge(edge):
+    """verify4, at 9304ea1: the test above tries _apart alone, so
+    putting back the float distance where pin_changes drops the grid's own
+    edges near a fixed one left every test passing. Here tax changes from
+    20p to 60p a pound a whole pound below the sweep's top, where the two
+    draws sit a hair under £1 apart as floats. The edge stays, and the top
+    band holds the 60p alone."""
+    top = round(edge + 1.0, 2)
+    assert top - edge < 1.0
+
+    def series(points):
+        points = np.asarray(points, dtype=float)
+        return _cents(
+            0.2 * np.minimum(points, edge) + 0.6 * np.maximum(points - edge, 0.0)
+        )
+
+    draws = np.append(_cents(np.linspace(0.0, edge, 41)), top)
+    values = series(draws)
+    edges = edges_between_jumps(draws, [(values, 0.05)], [], 1.0)
+    assert edges == [0.0, edge, top]
+    pinned, jumps, _ = pin_changes(
+        draws,
+        values,
+        edges,
+        [],
+        series,
+        tolerance=0.05,
+        step_min=1.0,
+        min_width=1.0,
+    )
+    assert pinned == [0.0, edge, top]
+    assert jumps == []
 
 
 def _given_back(at, size, stretch, before, after, extra=0.0):
