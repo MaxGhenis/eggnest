@@ -105,7 +105,7 @@ import numpy as np
 import pytest
 from click.testing import CliRunner
 from fastapi.testclient import TestClient
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
@@ -1110,6 +1110,9 @@ class TestTaxFreeCashFirst:
         pounds,
         st.sampled_from([STAND_INS, STEPPED]),
     )
+    # A £800,000.01 pot: the tax-free end, £200,000.0025, and the top,
+    # £380,000.0025, each beside a grid draw.
+    @example(200_000.0, 0.01, 0.025, 0.0, STAND_INS)
     def test_draws_between_pennies_show_as_one_row(
         self, grid_draw, pennies, share, savings, engines
     ):
