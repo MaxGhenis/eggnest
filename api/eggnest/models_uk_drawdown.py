@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 from .models_uk import UKCitationRef
-from .money import Money
+from .money import Money, to_the_cent
 from .state_pension_age import anniversary
 
 UKDrawdownSource = Literal["sipp", "isa", "gia", "cash"]
@@ -167,10 +167,14 @@ class UKDrawdownYearInput(BaseModel):
             "rounded down to the next 0.25% as GAD's instructions require."
         ),
     )
-    annuity_income_per_1000: Money | None = Field(
+    # The limits sit inside the Annotated, ahead of the rounding, so they hold
+    # on the figure as sent (1000.004 is refused, not rounded to 1000.00) and
+    # the schema states them as minimum and maximum; on the union they did
+    # neither (verify4 P1).
+    annuity_income_per_1000: (
+        Annotated[float, Field(ge=0.0, le=1000.0), AfterValidator(to_the_cent)] | None
+    ) = Field(
         default=None,
-        ge=0.0,
-        le=1000.0,
         description=(
             "Annual annuity income per £1,000 of pot, from a provider's figure. "
             "When absent, the GAD table sets it from age and gilt yield."

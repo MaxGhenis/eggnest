@@ -1888,6 +1888,36 @@ class TestInputRules:
         assert result.pot_left == round(inputs.sipp_balance - inputs.draw_amount, 2)
         assert result.bands[-1].draw_to == inputs.sipp_balance
 
+    def test_a_providers_annuity_figure_keeps_its_limits_in_the_schema(self):
+        """verify4 P1: a27f654 made the field Money | None with its limits on
+        the union, so the schema printed non-standard ge and le keywords in
+        place of minimum and maximum."""
+        result = CliRunner().invoke(cli, ["core", "schema", "uk-drawdown-input"])
+        assert result.exit_code == 0
+        field = json.loads(result.output)["properties"]["annuity_income_per_1000"]
+        (number,) = [option for option in field["anyOf"] if option["type"] == "number"]
+        assert number["minimum"] == 0.0
+        assert number["maximum"] == 1000.0
+        assert not {"ge", "le"} & set(number)
+        assert {"type": "null"} in field["anyOf"]
+        assert field["default"] is None
+
+    @pytest.mark.parametrize("typed", [1000.004, 1000.005, 1000.01, -0.004, -0.01])
+    def test_a_providers_annuity_figure_past_its_limits_is_refused(self, typed):
+        """verify4 P1: the limits held only after rounding to the penny, so
+        1000.004 came in as £1,000.00 and -0.004 as nothing."""
+        with pytest.raises(ValidationError, match="annuity_income_per_1000"):
+            person(annuity_income_per_1000=typed)
+
+    @pytest.mark.parametrize(
+        ("typed", "kept"),
+        [(65.435, 65.44), (1000.0, 1000.0), (0.0, 0.0), (0.004, 0.0), (None, None)],
+    )
+    def test_a_providers_annuity_figure_within_its_limits_rounds_to_the_penny(
+        self, typed, kept
+    ):
+        assert person(annuity_income_per_1000=typed).annuity_income_per_1000 == kept
+
     def test_cannot_draw_more_than_the_pot_holds(self):
         with pytest.raises(ValidationError, match="exceeds"):
             person(sipp_balance=1_000.0, draw_amount=1_000.01)
