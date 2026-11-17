@@ -6,12 +6,15 @@ rules run in test_drawdown_uk_axiom.py.
 
 Invariants, for every input:
 - Every amount of money comes in rounded to the penny, half a penny up, as
-  the page's fields show it, so the sweep's draws are distinct and the pot
-  left is the pot less the draw. A provider's annuity figure past 0 to
-  £1,000 is refused before that rounding (verify4 P1). A draw of exactly
-  what the source holds, any amount to the penny, is accepted and a penny
-  more refused: the API compares the draw with one balance, so float
-  arithmetic can't move the limit (indep-24 #5's class).
+  the page's fields show it, so the pot left is the pot less the draw. A
+  provider's annuity figure past 0 to £1,000 is refused before that rounding
+  (verify4 P1). A draw of exactly what the source holds, any amount to the
+  penny, is accepted and a penny more refused: the API compares the draw
+  with one balance, so float arithmetic can't move the limit (indep-24 #5's
+  class). The year is evaluated at each draw of the sweep rounded to the
+  penny, the end of the tax-free part and the sweep's top included, which
+  can fall between pennies, so each row shows the draw its figures are for
+  and no two rows show one draw.
 - Every sweep row accounts for every pound: money to spend equals the State
   Pension paid in the year plus other income, the draw and Pension Credit,
   less income tax and NI.
@@ -25,9 +28,7 @@ Invariants, for every input:
 - Each band's and next_1000's rates, times its width, give the change in
   money to spend, tax (income tax and NI) and Pension Credit between the
   sweep's rows at its ends, to within those rows' rounding to the penny: a
-  penny for a figure rounded at each end, 2p for tax, two figures each
-  rounded, and half a penny times the rate at an end that falls between
-  pennies (the sweep's top or the end of the tax-free part) and shows
+  penny for a figure rounded at each end, and 2p for tax, two figures each
   rounded. This ties every band's rates to the sweep.
 - Bands run from 0 to the top of the sweep without gaps, and their rates add
   back up to the sweep's total change.
@@ -411,14 +412,11 @@ def earnings_pairs(draw):
 
 # Each sweep figure is rounded to the penny, so it sits within half a penny of
 # the figure the rates come from, and a change between two rows within a
-# penny of theirs; tax adds income tax and NI, each rounded. Each row's draw
-# is rounded to the penny too. Every draw a run evaluates is a whole penny but
-# two: the end of the tax-free part (a quarter of the pot) and the sweep's top,
-# which can be 1.25 times the draw or set from that end. Either can fall
-# between pennies, and a band that ends there is up to half a penny wider or
-# narrower than the width its rates came from, which moves rate x width by up
-# to half a penny times the rate. The float slack covers dividing a change by
-# the width and multiplying back.
+# penny of theirs; tax adds income tax and NI, each rounded. Every draw a run
+# evaluates is a whole penny (run_uk_drawdown_year rounds the end of the
+# tax-free part and the sweep's top, which can fall between pennies), so a
+# band's width is the width its rates came from. The float slack covers
+# dividing a change by the width and multiplying back.
 _HALF_PENNY = 0.005
 _FLOAT_SLACK = 1e-6
 
@@ -431,29 +429,17 @@ def _assert_rates_match_the_sweep(inputs, result) -> None:
     """Each band's and next_1000's rates, times its width, give the change
     between the sweep's rows at its ends, to within those rows' rounding to
     the penny."""
-    between_pennies = {
-        drawdown_uk._money(draw)
-        for draw in drawdown_uk._sweep_draws(inputs)
-        if round(draw, 2) != draw
-    }
     rows = {row.draw: row for row in result.sweep}
     pieces = [*result.bands, *([result.next_1000] if result.next_1000 else [])]
     for piece in pieces:
         low, high = rows[piece.draw_from], rows[piece.draw_to]
         width = piece.draw_to - piece.draw_from
-        loose_ends = (piece.draw_from in between_pennies) + (
-            piece.draw_to in between_pennies
-        )
         for rate, change, figures in (
             (piece.kept, high.money_to_spend - low.money_to_spend, 1),
             (piece.to_tax, _tax_of(high) - _tax_of(low), 2),
             (piece.to_pension_credit, low.pension_credit - high.pension_credit, 1),
         ):
-            allowed = (
-                2 * figures * _HALF_PENNY
-                + loose_ends * _HALF_PENNY * abs(rate)
-                + _FLOAT_SLACK
-            )
+            allowed = 2 * figures * _HALF_PENNY + _FLOAT_SLACK
             assert abs(rate * width - change) <= allowed, (piece, rate, change)
 
 
@@ -484,6 +470,8 @@ class TestAccounting:
         if len(result.sweep) == 1:
             assert result.bands == []
             return
+        draws = [row.draw for row in result.sweep]
+        assert draws == sorted(set(draws))
         assert result.bands[0].draw_from == 0.0
         assert result.bands[-1].draw_to == result.sweep[-1].draw
         for left, right in zip(result.bands, result.bands[1:], strict=False):
@@ -1089,6 +1077,62 @@ class TestTaxFreeCashFirst:
         )
         assert result.sweep[-1].draw > 228_350.0
         assert result.bands[-1].to_tax == pytest.approx(0.45, abs=1e-6)
+
+    def test_no_two_rows_show_the_same_draw(self):
+        # A quarter of £1,000.01 is £250.0025, which shows as £250.00, a draw
+        # the grid holds too. With £10,257.21 of savings, a £500 step of
+        # capital (reg 15(6)) falls between the two in the first week, so two
+        # rows showed £250.00 with Pension Credit £1 apart, and the page,
+        # which reads the later of two rows at one draw, £1 less than the
+        # API's answer for a draw of £250.
+        result = run(
+            person(
+                sipp_balance=1_000.01,
+                cash_savings=10_257.21,
+                draw_amount=250.0,
+                sipp_draw_pattern="one_off",
+                sipp_tax_free_cash_first=True,
+            )
+        )
+        draws = [row.draw for row in result.sweep]
+        assert draws == sorted(set(draws))
+        assert [row for row in result.sweep if row.draw == 250.0] == [
+            result.at_chosen_draw
+        ]
+
+    @given(
+        st.one_of(
+            st.integers(1, 80).map(lambda k: 250.0 * k),
+            st.integers(12, 53).map(lambda k: 5_000.0 * k),
+        ),
+        st.sampled_from([0.01, 0.02, 0.03]),
+        st.floats(0.0, 1.0),
+        pounds,
+        st.sampled_from([STAND_INS, STEPPED]),
+    )
+    def test_draws_between_pennies_show_as_one_row(
+        self, grid_draw, pennies, share, savings, engines
+    ):
+        """A pot of four times a grid draw plus 1p to 3p ends the tax-free
+        cash 0.25p to 0.75p past that grid draw, and from £60,000 the
+        sweep's top, that end plus £180,000, sits as far past another. Each
+        is evaluated once, at its draw rounded to the penny."""
+        pot = 4 * grid_draw + pennies
+        inputs = person(
+            sipp_balance=pot,
+            cash_savings=savings,
+            draw_amount=round(pot * share, 2),
+            sipp_draw_pattern="one_off",
+            sipp_tax_free_cash_first=True,
+        )
+        result = run_uk_drawdown_year(inputs, engines)
+        draws = [row.draw for row in result.sweep]
+        assert draws == sorted(set(draws))
+        assert drawdown_uk._money(inputs.sipp_balance * 0.25) in draws
+        assert [row for row in result.sweep if row.draw == inputs.draw_amount] == [
+            result.at_chosen_draw
+        ]
+        assert all(band.draw_to > band.draw_from for band in result.bands)
 
     @given(scenarios(sources=("sipp",)))
     def test_taxable_part_is_what_passes_the_tax_free_cash(self, inputs):

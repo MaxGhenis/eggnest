@@ -117,8 +117,11 @@ carries the table, and `api/scripts/build_gad_drawdown_factors.py` rebuilds it.
   enough to pass the additional-rate threshold and the draw where the tax-free
   cash runs out, so the last band's rate holds to the pot. With the tax-free
   cash taken first, every pound past the cash is taxable, so the grid runs
-  £180,000 past it. The page reads between rows in a straight line, so it
-  answers as the slider moves and refreshes from the API when the slider stops.
+  £180,000 past it. Each draw on it is a whole penny: the API rounds the
+  draw where the tax-free cash runs out, and the top, to the penny, so no
+  two rows show the same draw. The page reads between rows in a straight
+  line, so it answers as the slider moves and refreshes from the API when
+  the slider stops.
   Between the two rows of a band with `jump` set it reads the nearer row's
   side of the jump instead: the nearer row, carried to the draw at the rate
   of a line beside the jump. It takes that rate from rows £1 or more apart,
@@ -196,9 +199,7 @@ them with stand-in rules and Hypothesis:
   the year is a separate check: its rates, times its width, give the change
   in money to spend, tax and Pension Credit between the sweep's rows at its
   ends, within those rows' rounding to the penny (a penny for each figure
-  rounded at each end, and half a penny times the rate at an end between
-  pennies, the sweep's top or the end of the tax-free part, which the row
-  shows rounded).
+  rounded at each end).
 - Pension Credit never rises with earnings, all else fixed, with no draw and
   at any regular pot or savings draw. More earnings can tax a one-off pot
   draw more and leave less of it as capital, which can lower deemed income,

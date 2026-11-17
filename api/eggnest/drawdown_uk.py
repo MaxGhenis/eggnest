@@ -925,8 +925,16 @@ def run_uk_drawdown_year(
         else min(inputs.draw_amount + _NEXT_DRAW_STEP, balance)
     )
 
+    # Draws are money: the year is evaluated at each draw rounded to the
+    # penny, the draw its row shows. The end of the tax-free part and the
+    # sweep's top can fall between pennies (a quarter of £1,000.01 is
+    # £250.0025), and beside a grid draw at that penny two rows would show
+    # one draw, with figures that a step between them can split.
     grid = np.unique(
-        np.concatenate([_sweep_draws(inputs), [0.0, inputs.draw_amount, next_draw]])
+        [
+            _money(draw)
+            for draw in (*_sweep_draws(inputs), 0.0, inputs.draw_amount, next_draw)
+        ]
     )
     evaluated, edges, jumps = _place_bands(calculation, calculation.evaluate(grid))
     pieces = drawdown_bands.band_pieces(
