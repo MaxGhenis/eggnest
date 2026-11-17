@@ -148,7 +148,9 @@ MEDICARE_CITATIONS = (
 )
 REQUIRED_MINIMUM_CITATIONS = (
     _statute("26", "401", "Required minimum distributions, 401(a)(9)"),
-    # Axiom holds no text for this section; it resolves only to title 26.
+    # Axiom's production site serves, for now, only the US Code that rule
+    # encodings cite, and no section of title 26 from 4001 to 5891
+    # (axiom-corpus#728), so its resolver returns only the title.
     _statute(
         "26",
         "4974",

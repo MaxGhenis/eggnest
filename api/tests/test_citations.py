@@ -7,20 +7,18 @@ text (indep-24 #9). These tests prove, without the network:
 
 - every ``_statute`` call in ``api/eggnest`` either names its own URL or
   builds an Axiom link to a section Axiom resolved exactly when last checked
-  (``AXIOM_EXACT``), so a new citation to a section Axiom lacks fails here
-  until it gets a working URL or Axiom adds it;
-- a section with a dash links to Axiom's en-dash path, the one its resolver
-  matches exactly (42 USC 1395w–113), while the citation keeps its id and
-  source;
-- 26 USC 4974, which Axiom doesn't hold, links to the Legal Information
-  Institute's copy.
+  (``AXIOM_EXACT``), so a new citation to a section Axiom doesn't resolve
+  exactly fails here until it gets a working URL or Axiom resolves it;
+- a section links to Axiom as written, a dash as a hyphen (42 USC 1395w-113),
+  which Axiom's resolver matches exactly since axiom.org#414;
+- 26 USC 4974, for which Axiom's resolver returns only title 26 for now,
+  links to the Legal Information Institute's copy.
 """
 
 from __future__ import annotations
 
 import ast
 from pathlib import Path
-from urllib.parse import unquote
 
 import pytest
 
@@ -32,8 +30,8 @@ AXIOM = "https://axiom.org/"
 
 # Paths Axiom's resolver (https://axiom.org/api/axiom/resolve/<path>) matched
 # exactly on 2026-11-17 (indep-24 verify-r1, f9_citations.log and
-# f9_pages.log). Add a path only after the resolver answers "match": "exact"
-# for it.
+# f9_pages.log; 42/1395w-113 in fix-r1, t1_resolve.log). Add a path only
+# after the resolver answers "match": "exact" for it.
 AXIOM_EXACT = frozenset(
     {
         "us/statute/7/2017",
@@ -59,7 +57,8 @@ AXIOM_EXACT = frozenset(
         "us/statute/26/3101",
         "us/statute/42/1382",
         "us/statute/42/1395r",
-        "us/statute/42/1395w–113",
+        # Exact by its hyphen since axiom.org#414; checked 2026-11-17.
+        "us/statute/42/1395w-113",
         "us/statute/42/1786",
     }
 )
@@ -111,7 +110,7 @@ def test_every_statute_links_to_an_exact_axiom_section_or_its_own_url():
             assert citation.url == call["url"], where
             continue
         assert citation.url.startswith(AXIOM), where
-        path = unquote(citation.url.removeprefix(AXIOM))
+        path = citation.url.removeprefix(AXIOM)
         assert path in AXIOM_EXACT, (
             f"{where}: Axiom didn't resolve {path} exactly when last checked; "
             "pass _statute a url that holds the section's text, or check the "
@@ -119,7 +118,7 @@ def test_every_statute_links_to_an_exact_axiom_section_or_its_own_url():
         )
 
 
-def test_a_new_citation_to_a_section_axiom_lacks_fails(tmp_path):
+def test_a_new_citation_to_a_section_axiom_doesnt_resolve_exactly_fails(tmp_path):
     """The check above, on a package with one more call: 26 USC 4973, which
     Axiom resolves only to title 26."""
     module = tmp_path / "eggnest" / "extra.py"
@@ -128,7 +127,7 @@ def test_a_new_citation_to_a_section_axiom_lacks_fails(tmp_path):
         'from eggnest.citations import _statute\n\nX = _statute("26", "4973", "Excess contributions")\n'
     )
     (where, _, call), *_ = statute_calls(module.parent)
-    path = unquote(_statute(**call).url.removeprefix(AXIOM))
+    path = _statute(**call).url.removeprefix(AXIOM)
     assert path == "us/statute/26/4973"
     assert path not in AXIOM_EXACT
     # The same call with a URL of its own passes.
@@ -155,16 +154,15 @@ def test_the_excise_tax_links_to_the_legal_information_institute():
     assert excise.id == "us:statutes/26/4974"
 
 
-def test_part_d_links_to_axioms_en_dash_path_and_keeps_its_id():
+def test_part_d_links_to_axiom_by_its_hyphen_and_keeps_its_id():
     part_d = next(c for c in MEDICARE_CITATIONS if "1395w" in c.id)
-    assert part_d.url == "https://axiom.org/us/statute/42/1395w%E2%80%93113"
+    assert part_d.url == "https://axiom.org/us/statute/42/1395w-113"
     assert part_d.id == "us:statutes/42/1395w-113"
     assert part_d.source == "42 USC 1395w-113"
 
 
-@pytest.mark.parametrize(
-    "section, path",
-    [("1395w-113", "1395w%E2%80%93113"), ("25A", "25A"), ("1", "1")],
-)
-def test_a_dash_in_a_section_becomes_an_en_dash_in_the_link(section, path):
-    assert _statute("42", section, "x").url == f"https://axiom.org/us/statute/42/{path}"
+@pytest.mark.parametrize("section", ["1395w-113", "25A", "1"])
+def test_a_section_links_as_written(section):
+    assert (
+        _statute("42", section, "x").url == f"https://axiom.org/us/statute/42/{section}"
+    )
