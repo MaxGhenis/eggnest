@@ -95,11 +95,9 @@ pays no tax, as wherever Pension Credit is payable outside the Personal
 Allowance taper. It departs from PAYE in two cases. Where the other income
 alone pays tax, as under the taper, the job's K code collects the State
 Pension's tax from the wage up to half of each payment (the overriding limit,
-SI 2003/2682 reg 2), so the wage carries more tax than here and Pension Credit
-can be lower: with £12,000 of State Pension, £100,000 of interest and £260 of
-earnings, such a code gives about £1,410 a year, where the calculator gives
-£1,462. And a job taxed as a second source, at the basic rate on every pound,
-carries 20% of all its pay.
+SI 2003/2682 regs 2, 23(5) and 28(5)), so the wage carries more tax than here
+and Pension Credit can be lower. And a job taxed as a second source, at the
+basic rate on every pound, carries 20% of all its pay.
 
 The calculator assumes someone spends each draw evenly through the year, so ISA,
 investment and cash balances fall week by week and a one-off draw from a pot

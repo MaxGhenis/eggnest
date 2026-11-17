@@ -587,10 +587,10 @@ class _Calculation:
         # taper. It departs from PAYE in two cases. Where the other income
         # alone pays tax, as under the taper, the job's K code collects the
         # State Pension's tax from the wage up to half of each payment (the
-        # overriding limit, SI 2003/2682 reg 2), DWP deducts what the employer
-        # deducts (DMG 86039), and so the wage carries more than here. And a
-        # job taxed as a second source at the basic rate on every pound
-        # carries 20% of all its pay.
+        # overriding limit, SI 2003/2682 regs 2, 23(5) and 28(5)), DWP deducts
+        # what the employer deducts (DMG 86039), and so the wage carries more
+        # than here. And a job taxed as a second source at the basic rate on
+        # every pound carries 20% of all its pay.
         #
         # A one-off draw is capital, so the tax it adds comes off the capital
         # (DMG 85457) and counted income keeps its tax with no draw. Which of
