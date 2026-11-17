@@ -172,7 +172,14 @@ them with stand-in rules and Hypothesis:
   Pension Credit, less income tax and National Insurance.
 - Pension Credit counts the State Pension's weekly rate in each eligible week,
   claimed or deferred; tax and money to spend count only what is paid.
-- Each pound of draw goes somewhere: kept, tax and lost credit sum to 1.
+- Kept, tax and lost credit sum to 1 for each band, by construction: kept is
+  what tax and lost credit leave of each pound. What ties a band's rates to
+  the year is a separate check: its rates, times its width, give the change
+  in money to spend, tax and Pension Credit between the sweep's rows at its
+  ends, within those rows' rounding to the penny (a penny for each figure
+  rounded at each end, and half a penny times the rate at an end between
+  pennies, the sweep's top or the end of the tax-free part, which the row
+  shows rounded).
 - For regular pot draws, tax never falls as the draw rises, and Pension Credit
   never falls below its no-draw level up to the pot's annuity income and never
   rises beyond it.

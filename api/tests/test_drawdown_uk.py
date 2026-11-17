@@ -15,8 +15,18 @@ Invariants, for every input:
   State Pension age, and nothing while deferred. Pension Credit counts the
   weekly rate in each eligible week, claimed or deferred (reg 18(1)).
 - Each band and next_1000 splits the pound in full: kept + tax + Pension
-  Credit == 1. Bands run from 0 to the top of the sweep without gaps, and
-  their rates add back up to the sweep's total change.
+  Credit == 1. This holds by construction: kept is what tax and Pension
+  Credit leave of each pound (drawdown_uk._slice), so the check guards that
+  construction and proves nothing about the rates.
+- Each band's and next_1000's rates, times its width, give the change in
+  money to spend, tax (income tax and NI) and Pension Credit between the
+  sweep's rows at its ends, to within those rows' rounding to the penny: a
+  penny for a figure rounded at each end, 2p for tax, two figures each
+  rounded, and half a penny times the rate at an end that falls between
+  pennies (the sweep's top or the end of the tax-free part) and shows
+  rounded. This ties every band's rates to the sweep.
+- Bands run from 0 to the top of the sweep without gaps, and their rates add
+  back up to the sweep's total change.
 - A pot's sweep runs to its balance, or until taxable income passes £125,140,
   where the real rules charge the additional rate on every further pound
   (ITA 2007 ss.10(3A), (5A), 35(2)), tax-free cash taken first included.
@@ -337,6 +347,54 @@ def pot_draws(draw):
     )
 
 
+# Each sweep figure is rounded to the penny, so it sits within half a penny of
+# the figure the rates come from, and a change between two rows within a
+# penny of theirs; tax adds income tax and NI, each rounded. Each row's draw
+# is rounded to the penny too. Every draw a run evaluates is a whole penny but
+# two: the end of the tax-free part (a quarter of the pot) and the sweep's top,
+# which can be 1.25 times the draw or set from that end. Either can fall
+# between pennies, and a band that ends there is up to half a penny wider or
+# narrower than the width its rates came from, which moves rate x width by up
+# to half a penny times the rate. The float slack covers dividing a change by
+# the width and multiplying back.
+_HALF_PENNY = 0.005
+_FLOAT_SLACK = 1e-6
+
+
+def _tax_of(row) -> float:
+    return row.income_tax + row.employee_ni
+
+
+def _assert_rates_match_the_sweep(inputs, result) -> None:
+    """Each band's and next_1000's rates, times its width, give the change
+    between the sweep's rows at its ends, to within those rows' rounding to
+    the penny."""
+    between_pennies = {
+        drawdown_uk._money(draw)
+        for draw in drawdown_uk._sweep_draws(inputs)
+        if round(draw, 2) != draw
+    }
+    rows = {row.draw: row for row in result.sweep}
+    pieces = [*result.bands, *([result.next_1000] if result.next_1000 else [])]
+    for piece in pieces:
+        low, high = rows[piece.draw_from], rows[piece.draw_to]
+        width = piece.draw_to - piece.draw_from
+        loose_ends = (piece.draw_from in between_pennies) + (
+            piece.draw_to in between_pennies
+        )
+        for rate, change, figures in (
+            (piece.kept, high.money_to_spend - low.money_to_spend, 1),
+            (piece.to_tax, _tax_of(high) - _tax_of(low), 2),
+            (piece.to_pension_credit, low.pension_credit - high.pension_credit, 1),
+        ):
+            allowed = (
+                2 * figures * _HALF_PENNY
+                + loose_ends * _HALF_PENNY * abs(rate)
+                + _FLOAT_SLACK
+            )
+            assert abs(rate * width - change) <= allowed, (piece, rate, change)
+
+
 class TestAccounting:
     @given(scenarios())
     def test_every_row_accounts_for_every_pound(self, inputs):
@@ -402,6 +460,61 @@ class TestAccounting:
             assert piece.kept + piece.to_tax + piece.to_pension_credit == pytest.approx(
                 1.0, abs=1e-9
             )
+
+    @given(scenarios())
+    def test_each_band_matches_the_sweep_rows_at_its_ends(self, inputs):
+        """verify4 P2: the shares add to 1 whatever the rates, so this check
+        ties each band's rates to the sweep."""
+        _assert_rates_match_the_sweep(inputs, run(inputs))
+
+    @given(pot_draws())
+    def test_each_pot_band_matches_the_sweep_rows_at_its_ends(self, inputs):
+        _assert_rates_match_the_sweep(inputs, run_uk_drawdown_year(inputs, STEPPED))
+
+    def test_the_rate_check_fails_a_band_with_a_sign_swap_or_row_error(self):
+        """verify4 P2: rates read with Pension Credit's sign flipped, with
+        tax and Pension Credit swapped, or from the next band's rows, still
+        add to 1, and the check against the sweep's rows fails each."""
+        # Annuity income £1,000; credit lost pound for pound to £3,016; tax
+        # at 15p a pound from £4,280.
+        inputs = person(sipp_balance=20_000.0, draw_amount=2_500.0)
+        result = run(inputs)
+        _assert_rates_match_the_sweep(inputs, result)
+        bands = result.bands
+        credit = next(k for k, band in enumerate(bands) if band.to_pension_credit)
+        tax = next(k for k, band in enumerate(bands) if band.to_tax)
+
+        def with_band(k: int, **rates) -> UKDrawdownYearResult:
+            band = bands[k].model_copy(update=rates)
+            assert band.kept + band.to_tax + band.to_pension_credit == pytest.approx(
+                1.0
+            )
+            changed = [*bands[:k], band, *bands[k + 1 :]]
+            return result.model_copy(update={"bands": changed})
+
+        flipped = bands[credit].to_pension_credit
+        swapped = bands[tax]
+        after = bands[credit + 1]
+        for wrong in (
+            with_band(
+                credit,
+                to_pension_credit=-flipped,
+                kept=bands[credit].kept + 2 * flipped,
+            ),
+            with_band(
+                tax,
+                to_tax=swapped.to_pension_credit,
+                to_pension_credit=swapped.to_tax,
+            ),
+            with_band(
+                credit,
+                kept=after.kept,
+                to_tax=after.to_tax,
+                to_pension_credit=after.to_pension_credit,
+            ),
+        ):
+            with pytest.raises(AssertionError):
+                _assert_rates_match_the_sweep(inputs, wrong)
 
     @given(scenarios())
     def test_band_rates_add_back_up_to_the_total_change(self, inputs):
@@ -966,12 +1079,20 @@ class TestBandEdges:
 class TestBandsAndMarkersOnWholeRuns:
     def test_regular_draw_bands_at_each_turning_point(self):
         # Annuity income £1,000; credit gone at £3,016; tax from £4,280.
-        result = run(person(sipp_balance=20_000.0, draw_amount=2_500.0))
+        inputs = person(sipp_balance=20_000.0, draw_amount=2_500.0)
+        result = run(inputs)
         edges = [round(b.draw_from) for b in result.bands] + [
             round(result.bands[-1].draw_to)
         ]
         assert edges == [0, 1_000, 3_016, 4_280, 20_000]
         assert [round(b.kept, 2) for b in result.bands] == [1.0, 0.0, 1.0, 0.85]
+        assert [round(b.to_pension_credit, 2) for b in result.bands] == [
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+        ]
+        _assert_rates_match_the_sweep(inputs, result)
         assert [m.kind for m in result.markers] == [
             "pot_income_covered",
             "guarantee_credit_ends",
@@ -1023,17 +1144,18 @@ class TestBandsAndMarkersOnWholeRuns:
         # (_BAND_TAX_TOLERANCE) hides a start up to £7 below it.
         if 0.0 < pot - credit_ends < 70.0 or 0.0 < pot - tax_starts < 8.0:
             return
-        result = run(
-            UKDrawdownYearInput(
-                birth_date=date(1936, 1, 10),
-                state_pension=state_pension,
-                sipp_balance=pot,
-            )
+        inputs = UKDrawdownYearInput(
+            birth_date=date(1936, 1, 10),
+            state_pension=state_pension,
+            sipp_balance=pot,
         )
+        result = run(inputs)
         turns = [annuity, credit_ends, tax_starts]
         expected = [0.0, *(turn for turn in turns if turn < pot), pot]
         edges = [band.draw_from for band in result.bands] + [result.bands[-1].draw_to]
         assert edges == pytest.approx(expected, abs=0.02)
+        # Every pot here has a band where credit falls a pound per pound.
+        _assert_rates_match_the_sweep(inputs, result)
 
     def test_savings_draw_earns_credit_on_each_pound_spent(self):
         result = run(
