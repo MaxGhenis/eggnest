@@ -9,7 +9,15 @@ import type {
   USTraditionalAccount,
 } from "../../lib/api-us-drawdown";
 import { STATES, drawLimitNote, inputsFrom, type USDrawdownForm } from "../../lib/us-drawdown";
-import { Choice, Group, INPUT_CLASS, Label, NumberField, hintId } from "../drawdown/fields";
+import {
+  Choice,
+  Group,
+  INPUT_CLASS,
+  Label,
+  NumberField,
+  hintId,
+  percentOf,
+} from "../drawdown/fields";
 
 const SOURCES: { value: USDrawSource; label: string }[] = [
   { value: "traditional", label: "Traditional IRA or 401(k)" },
@@ -183,7 +191,7 @@ export function DrawdownForm({
             label="Gain as a share of each sale"
             hint="The part of each sale above what you paid, on investments you’ve held more than a year. You owe no tax on the rest, which returns what you paid."
             suffix="%"
-            value={Math.round(form.taxable_gain_share * 1_000) / 10}
+            value={percentOf(form.taxable_gain_share)}
             onChange={(value) => onChange({ taxable_gain_share: Math.min(value, 100) / 100 })}
           />
         )}

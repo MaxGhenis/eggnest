@@ -17,6 +17,14 @@ export function parseAmount(text: string): number {
   return Number(value.toLocaleString("en-US", { maximumFractionDigits: 2, useGrouping: false }));
 }
 
+/**
+ * A share (0.3333) as the percent a field shows for it (33.33): to the two
+ * decimals parseAmount keeps, so a field shows the share the page sends.
+ */
+export function percentOf(share: number): number {
+  return Math.round(share * 10_000) / 100;
+}
+
 /** An amount as the field shows it once it loses focus. */
 export function grouped(value: number): string {
   return value.toLocaleString("en-GB", { maximumFractionDigits: 2 });

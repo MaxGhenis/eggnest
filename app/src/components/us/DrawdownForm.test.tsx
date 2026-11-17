@@ -1,7 +1,15 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import fc from "fast-check";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { EXAMPLE_FORM, NEW_SPOUSE, type USDrawdownForm } from "../../lib/us-drawdown";
+import { grouped } from "../drawdown/fields";
 import { DrawdownForm } from "./DrawdownForm";
+
+// Invariants these tests hold for every input:
+// - The gain-share field shows the share it sends: any percent typed to two
+//   decimals sends that percent / 100 and shows that percent after blur and
+//   on refocus (indep-24 #6; the field showed one decimal, 33.3 for 0.3333).
 
 function renderForm(overrides: Partial<USDrawdownForm> = {}) {
   const onChange = vi.fn();
@@ -16,6 +24,20 @@ function type(field: HTMLElement, value: string) {
 }
 
 const JOINT = { filing_status: "married_filing_jointly" } as const;
+
+/** The form drawing from investments, holding what it is sent as the page does. */
+function InvestmentsForm({ onChange }: { onChange: (update: Partial<USDrawdownForm>) => void }) {
+  const [form, setForm] = useState<USDrawdownForm>({ ...EXAMPLE_FORM, draw_source: "taxable" });
+  return (
+    <DrawdownForm
+      form={form}
+      onChange={(update) => {
+        setForm((current) => ({ ...current, ...update }));
+        onChange(update);
+      }}
+    />
+  );
+}
 
 describe("DrawdownForm", () => {
   it("offers the four places to draw from, by name", () => {
@@ -85,6 +107,47 @@ describe("DrawdownForm", () => {
     expect(onChange).toHaveBeenLastCalledWith({ taxable_gain_share: 0.75 });
     type(field, "150");
     expect(onChange).toHaveBeenLastCalledWith({ taxable_gain_share: 1 });
+  });
+
+  it("shows the gain share it sends, to the two decimals it reads", () => {
+    // indep-24 #6: typing 33.33 sent 0.3333 but showed 33.3 after blur and on
+    // refocus; 0.04 showed 0 and 99.99 showed 100.
+    fc.assert(
+      fc.property(fc.integer({ min: 0, max: 10_000 }), fc.boolean(), (hundredths, sign) => {
+        const percent = hundredths / 100;
+        const onChange = vi.fn();
+        const { unmount } = render(<InvestmentsForm onChange={onChange} />);
+        const field = screen.getByLabelText("Gain as a share of each sale") as HTMLInputElement;
+        type(field, `${percent}${sign ? "%" : ""}`);
+        const share = onChange.mock.lastCall?.[0].taxable_gain_share;
+        expect(Math.abs(share * 100 - percent)).toBeLessThan(1e-9);
+        fireEvent.blur(field);
+        expect(field.value).toBe(grouped(percent));
+        fireEvent.focus(field);
+        expect(field.value).toBe(percent ? String(percent) : "");
+        unmount();
+      }),
+      {
+        numRuns: 60,
+        examples: [
+          [3_333, false],
+          [4, false],
+          [9_999, true],
+          [725, false],
+          [1_234, true],
+        ],
+      },
+    );
+  });
+
+  it("shows a share typed past two decimals as the two it keeps", () => {
+    const onChange = vi.fn();
+    render(<InvestmentsForm onChange={onChange} />);
+    const field = screen.getByLabelText("Gain as a share of each sale") as HTMLInputElement;
+    type(field, "12.345");
+    expect(onChange).toHaveBeenLastCalledWith({ taxable_gain_share: 12.35 / 100 });
+    fireEvent.blur(field);
+    expect(field.value).toBe("12.35");
   });
 
   it("lists the 50 states and DC and sends the state's code", () => {

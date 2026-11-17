@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import fc from "fast-check";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { grouped, NumberField, parseAmount } from "./fields";
+import { grouped, NumberField, parseAmount, percentOf } from "./fields";
 
 // Invariants these tests hold for every input:
 // - A field works with the figure it shows: what parseAmount reads from any
@@ -10,6 +10,9 @@ import { grouped, NumberField, parseAmount } from "./fields";
 //   typed, as the field prints it once it loses focus. The API rounds money
 //   the same way (api/eggnest/money.py), so the page and the API use one
 //   figure for an amount typed in fractions of a cent (api3, P2-a).
+// - A share shows as the percent it is to two decimals: for every percent
+//   from 0 to 100 typed to two decimals, the share it sends (percent / 100)
+//   shows as that percent again (indep-24 #6).
 
 describe("parseAmount", () => {
   it.each([
@@ -39,6 +42,27 @@ describe("parseAmount", () => {
         expect(Math.abs(value - Number(text))).toBeLessThanOrEqual(0.005 + 1e-9);
       }),
     );
+  });
+});
+
+describe("percentOf", () => {
+  it("shows every two-decimal share as the percent it was typed as", () => {
+    for (let hundredths = 0; hundredths <= 10_000; hundredths++) {
+      const typed = (hundredths / 100).toFixed(2);
+      const percent = parseAmount(typed);
+      expect(percentOf(percent / 100)).toBe(percent);
+    }
+  });
+
+  it.each([
+    [0.3333, 33.33],
+    [0.0004, 0.04],
+    [0.9999, 99.99],
+    [0.5, 50],
+    [1, 100],
+    [0, 0],
+  ])("shows %s as %s", (share, percent) => {
+    expect(percentOf(share)).toBe(percent);
   });
 });
 
