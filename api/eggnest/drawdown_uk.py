@@ -22,8 +22,10 @@ Pension Credit counts, each week (SPC Act 2002 ss.15-16; SI 2002/1792):
 - For a pot past the qualifying age, the rate of annuity it could buy, less
   regular withdrawals already counted (reg 18(2)-(3); DMG 85460). Withdrawing
   less than that rate therefore doesn't raise Pension Credit.
-- Earnings less £5 a week (Sch VI para 5(a)).
-- Less income tax and NI payable on that income (reg 17(10)).
+- Earnings less the income tax and NI they bear, then less £5 a week, and
+  never below nothing (reg 17(10); Sch VI para 5(a); DMG 86038-86039,
+  86110).
+- Less the income tax payable on the rest of that income (reg 17(10)).
 - Plus income deemed from savings: £1 a week per £500 or part above £10,000
   (reg 15(6)). A pot is not capital (Sch V para 22), and actual interest and
   dividends are disregarded (Sch IV para 18).
@@ -53,7 +55,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -140,6 +142,10 @@ _DMG_CHAPTER_85 = (
     "https://assets.publishing.service.gov.uk/media/690b7db588a98da87e292365/"
     "dmg-ch-85.pdf"
 )
+_DMG_CHAPTER_86 = (
+    "https://assets.publishing.service.gov.uk/media/698462dd468d351e1406b4a7/"
+    "dmgch86.pdf"
+)
 _GAD_TABLES = "https://www.gov.uk/government/publications/drawdown-pension-tables"
 
 # Provisions this module applies by hand before the engine runs, so the
@@ -150,7 +156,7 @@ _PENSION_CREDIT_CITATIONS = (
         url="https://www.legislation.gov.uk/ukpga/2002/16/section/16",
     ),
     Citation(
-        id="SI 2002/1792 reg 17(10): tax and NI disregarded",
+        id="SI 2002/1792 reg 17(10): income counted after its tax and NI",
         url=f"{_SPC_REGS}/regulation/17",
     ),
     Citation(
@@ -172,6 +178,13 @@ _PENSION_CREDIT_CITATIONS = (
     Citation(
         id="DWP Decision Makers Guide 85456-85460, 85470, 85476",
         url=_DMG_CHAPTER_85,
+    ),
+    Citation(
+        id=(
+            "DWP Decision Makers Guide 86038-86039, 86110-86111: earnings "
+            "net of their tax and NI, then the disregard"
+        ),
+        url=_DMG_CHAPTER_86,
     ),
     Citation(id="GAD drawdown pension tables", url=_GAD_TABLES),
 )
@@ -309,6 +322,9 @@ class _Evaluated:
     money_to_spend: np.ndarray
     regular_pot_income: np.ndarray
     notional_pot_income: np.ndarray
+    # A year's earnings Pension Credit counts, and the tax it takes off the
+    # rest of the income it counts (reg 17(10)).
+    earnings_counted: np.ndarray
     tax_deducted: np.ndarray
     deemed_first_week: np.ndarray
     deemed_last_week: np.ndarray
@@ -369,6 +385,7 @@ _PER_DRAW_FIELDS = (
     "money_to_spend",
     "regular_pot_income",
     "notional_pot_income",
+    "earnings_counted",
     "tax_deducted",
     "deemed_first_week",
     "deemed_last_week",
@@ -383,14 +400,41 @@ def _money(value: float) -> float:
     return round(float(value), 2) + 0.0
 
 
-def _tax_on_counted_income(tax: UKYearResults) -> np.ndarray:
-    """Income tax on non-savings income plus NI: what reg 17(10) deducts."""
+def _non_savings_tax(tax: UKYearResults) -> np.ndarray:
+    """Income tax on non-savings income, part of what reg 17(10) deducts."""
     if tax.non_savings_income_tax is None:
         raise DrawdownEngineUnavailable(
             "This calculator needs income tax on non-savings income, which "
             "Pension Credit takes off the income it counts."
         )
-    return tax.non_savings_income_tax + tax.employee_ni
+    return np.asarray(tax.non_savings_income_tax)
+
+
+def _rows(tax: UKYearResults, rows: slice) -> UKYearResults:
+    """The results for some of a run's rows."""
+    return UKYearResults(
+        **{
+            item.name: (
+                None
+                if getattr(tax, item.name) is None
+                else np.asarray(getattr(tax, item.name))[rows]
+            )
+            for item in fields(tax)
+        }
+    )
+
+
+@dataclass
+class _TaxSplit:
+    """The year's tax at each draw, and the parts of it reg 17(10) takes off
+    the income Pension Credit counts, each a year."""
+
+    tax: UKYearResults
+    # Income tax earnings add on top of the other income, and their NI.
+    on_earnings: np.ndarray
+    # Income tax on the other non-savings income: the State Pension, other
+    # pensions and the taxable part of a pot draw.
+    on_other_income: np.ndarray
 
 
 class _Calculation:
@@ -448,7 +492,9 @@ class _Calculation:
         elif inputs.annuity_income_per_1000 is not None:
             self.annuity_income_per_1000 = inputs.annuity_income_per_1000
 
-    def _tax(self, taxable_draw: np.ndarray) -> UKYearResults:
+    def _tax(
+        self, taxable_draw: np.ndarray, earnings: np.ndarray | None = None
+    ) -> UKYearResults:
         n = len(taxable_draw)
         inputs = self.inputs
         return self.engines.tax(
@@ -459,10 +505,40 @@ class _Calculation:
                 private_pension_income=inputs.other_pension_income + taxable_draw,
                 savings_interest=np.full(n, inputs.savings_interest),
                 dividend_income=np.full(n, inputs.dividend_income),
-                employment_income=np.full(n, inputs.employment_income),
+                employment_income=(
+                    np.full(n, inputs.employment_income)
+                    if earnings is None
+                    else earnings
+                ),
                 birth_date=inputs.birth_date,
                 share_of_year_over_spa=self.share_over_spa,
             )
+        )
+
+    def _tax_split(self, taxable_draw: np.ndarray) -> _TaxSplit:
+        """The year's tax at each taxable draw, split as reg 17(10) needs.
+
+        Earnings carry the income tax they add, the engine's tax on
+        non-savings income less the same with no earnings, and their NI.
+        The other income carries the engine's tax on non-savings income with
+        no earnings. Those rows ride in the same engine run as the year's
+        own, so earnings add no run.
+        """
+        n = len(taxable_draw)
+        earnings = self.inputs.employment_income
+        if earnings <= 0:
+            tax = self._tax(taxable_draw)
+            return _TaxSplit(tax, np.asarray(tax.employee_ni), _non_savings_tax(tax))
+        both = self._tax(
+            np.concatenate([taxable_draw, taxable_draw]),
+            np.concatenate([np.full(n, earnings), np.zeros(n)]),
+        )
+        tax = _rows(both, slice(0, n))
+        without_earnings = _non_savings_tax(both)[n:]
+        return _TaxSplit(
+            tax,
+            _non_savings_tax(tax) - without_earnings + tax.employee_ni,
+            without_earnings,
         )
 
     def _taxable_part(self, draws: np.ndarray) -> np.ndarray:
@@ -487,28 +563,50 @@ class _Calculation:
         draws = np.asarray(draws, dtype=float)
         n = len(draws)
         taxable = self._taxable_part(draws)
-        tax = self._tax(taxable)
-        direct_tax = tax.income_tax + tax.employee_ni
-
         regular = _is_regular_pot_draw(inputs)
         one_off = _is_one_off_pot_draw(inputs)
-        no_draw_tax = self._tax(np.zeros(1)) if one_off else None
 
-        # Reg 17(10) deducts the tax payable on income Pension Credit counts:
-        # the State Pension, other pensions, regular withdrawals and earnings,
-        # all of it non-savings income. Interest and dividends aren't counted
-        # and sit on top of it (ITA 2007 s.16), but they still taper the one
-        # Personal Allowance (s.35(2)), which comes off non-savings income
-        # first (s.25(3A)). So the deduction is the tax the engine charges on
-        # non-savings income in the full calculation, plus NI on earnings.
+        # Reg 17(10) disregards the tax and NI payable on income Pension
+        # Credit counts: the State Pension, other pensions, regular
+        # withdrawals and earnings, all of it non-savings income. Interest and
+        # dividends aren't counted and sit on top of it (ITA 2007 s.16), but
+        # they still taper the one Personal Allowance (s.35(2)), which comes
+        # off non-savings income first (s.25(3A)). So the tax is what the
+        # engine charges on non-savings income in the full calculation.
+        #
+        # Earnings count net of the tax and NI deducted from them, and then
+        # less £5 a week (DMG 86038-86039, 86110; Sch VI para 5(a)), never
+        # below nothing, so tax on earnings the disregard covers comes off no
+        # other income. The law doesn't say which income a pound of
+        # non-savings tax falls on. PAYE usually collects the State Pension's
+        # tax through a job's or another pension's tax code (DWP's Pension
+        # Credit technical guide), so here earnings carry the tax they add on
+        # top of the other income (_tax_split) and the other income the rest.
+        # That is what PAYE takes from the wage when the other income alone
+        # pays no tax, as wherever credit is payable outside the allowance
+        # taper. It departs from PAYE in two cases. Where the other income
+        # alone pays tax, as under the taper, the job's K code collects the
+        # State Pension's tax from the wage up to half of each payment (the
+        # overriding limit, SI 2003/2682 reg 2), DWP deducts what the employer
+        # deducts (DMG 86039), and so the wage carries more than here. And a
+        # job taxed as a second source at the basic rate on every pound
+        # carries 20% of all its pay.
+        #
         # A one-off draw is capital, so the tax it adds comes off the capital
         # (DMG 85457) and counted income keeps its tax with no draw. Which of
         # the two carries tax the draw adds by tapering the allowance has no
         # statutory order; here the draw carries all of it.
-        if no_draw_tax is not None:
-            tax_deducted = np.full(n, float(_tax_on_counted_income(no_draw_tax)[0]))
+        if one_off:
+            tax = self._tax(taxable)
+            no_draw = self._tax_split(np.zeros(1))
+            on_earnings = np.full(n, float(no_draw.on_earnings[0]))
+            tax_deducted = np.full(n, float(no_draw.on_other_income[0]))
         else:
-            tax_deducted = _tax_on_counted_income(tax)
+            split = self._tax_split(taxable)
+            tax = split.tax
+            on_earnings = split.on_earnings
+            tax_deducted = split.on_other_income
+        direct_tax = tax.income_tax + tax.employee_ni
 
         pot_for_annuity = inputs.sipp_balance - (draws if one_off else np.zeros(n))
         annuity = np.maximum(pot_for_annuity, 0.0) * (
@@ -516,8 +614,11 @@ class _Calculation:
         )
         regular_pot_income = draws if regular else np.zeros(n)
         notional = np.maximum(annuity - regular_pot_income, 0.0)
-        earnings_counted = max(
-            inputs.employment_income - _EARNINGS_DISREGARD_WEEKLY * WEEKS_IN_YEAR, 0.0
+        earnings_counted = np.maximum(
+            inputs.employment_income
+            - on_earnings
+            - _EARNINGS_DISREGARD_WEEKLY * WEEKS_IN_YEAR,
+            0.0,
         )
         counted_annual = (
             inputs.state_pension
@@ -533,9 +634,9 @@ class _Calculation:
         spent = (np.arange(WEEKS_IN_YEAR) + 0.5) / WEEKS_IN_YEAR
         if inputs.draw_source != "sipp":
             capital = opening_capital - np.outer(draws, spent)
-        elif no_draw_tax is not None:
+        elif one_off:
             tax_on_draw = direct_tax - float(
-                no_draw_tax.income_tax[0] + no_draw_tax.employee_ni[0]
+                no_draw.tax.income_tax[0] + no_draw.tax.employee_ni[0]
             )
             capital = opening_capital + np.outer(draws - tax_on_draw, 1.0 - spent)
         else:
@@ -565,6 +666,7 @@ class _Calculation:
             money_to_spend=money_to_spend,
             regular_pot_income=regular_pot_income,
             notional_pot_income=notional,
+            earnings_counted=earnings_counted,
             tax_deducted=tax_deducted,
             deemed_first_week=deemed[:, first],
             deemed_last_week=deemed[:, last],
@@ -728,7 +830,10 @@ def _place_bands(
     evaluates every edge no run has. One more runs only where a band's income
     tax, at every draw run so far, strays more than _BAND_TAX_TOLERANCE from
     straight, to evaluate the edges found in it. So the year is evaluated
-    seven times at most, the grid included.
+    seven times at most, the grid included. Each evaluation is one run of
+    the tax engine, or two for a one-off pot draw, which needs the year with
+    no draw too; the rows with earnings left out, which Pension Credit's
+    split of the tax needs, ride in the same run (_Calculation._tax_split).
     """
     refined = drawdown_bands.refined_intervals(
         first.draws,
@@ -878,13 +983,7 @@ def run_uk_drawdown_year(
             annuity_age=calculation.annuity_age,
             state_pension=_money(inputs.state_pension / WEEKS_IN_YEAR),
             other_pension_income=_money(inputs.other_pension_income / WEEKS_IN_YEAR),
-            earnings_counted=_money(
-                max(
-                    inputs.employment_income / WEEKS_IN_YEAR
-                    - _EARNINGS_DISREGARD_WEEKLY,
-                    0.0,
-                )
-            ),
+            earnings_counted=_money(evaluated.earnings_counted[chosen] / WEEKS_IN_YEAR),
             regular_pot_income=_money(
                 evaluated.regular_pot_income[chosen] / WEEKS_IN_YEAR
             ),

@@ -32,10 +32,19 @@ Invariants, for every input:
   (ITA 2007 ss.10(3A), (5A), 35(2)), tax-free cash taken first included.
 - 0 <= Pension Credit <= eligible weeks x minimum guarantee; tax >= 0;
   taxable part of the draw <= draw.
-- Pension Credit takes off the engine's tax on non-savings income plus NI
-  (reg 17(10)), never more than the year's tax. Interest and dividends sit on
-  top (ITA 2007 s.16) but taper the allowance (s.35(2)), so on the real rules
-  they can raise it (test_drawdown_uk_axiom.py); these stand-ins don't taper.
+- Pension Credit takes the engine's tax on non-savings income plus NI off
+  counted income (reg 17(10)), never more than the year's tax. Earnings
+  carry the tax they add (that tax less the same with no earnings) and their
+  NI, and count only what is left past £5 a week, never less than nothing
+  (DMG 86038-86039, 86110; Sch VI para 5(a)); other income carries the tax
+  with no earnings. Interest and dividends sit on top (ITA 2007 s.16) but
+  taper the allowance (s.35(2)), so on the real rules they can raise it
+  (test_drawdown_uk_axiom.py); these stand-ins don't taper.
+- Pension Credit never rises with earnings, all else fixed, with no draw and
+  at any regular pot or savings draw. The stand-in's tax on non-savings
+  income rises with earnings, so the check can fail. A one-off pot draw is
+  left out: more earnings tax the draw more and leave less of it as capital,
+  which can lower deemed income.
 - Regular pot draws: tax never falls as the draw rises. Pension Credit never
   falls below its no-draw level up to the pot's annuity income, and never
   rises beyond it. Without interest or dividends, money to spend never falls.
@@ -75,8 +84,11 @@ Invariants, for every input:
   tax free). A run evaluates the year seven times at most: the grid, a
   closer look, one more only where a jump has a band beside it too short to
   judge, three placing changes to the penny, and one more only where a band
-  is still not straight. test_drawdown_uk_axiom.py checks the reviewers'
-  cases on the real engine.
+  is still not straight. Each evaluation is one run of the tax engine, or two
+  for a one-off pot draw, which needs the year with no draw too; with
+  earnings, the year with them left out, which Pension Credit's split of the
+  tax needs, rides in the same run. test_drawdown_uk_axiom.py checks the
+  reviewers' cases on the real engine.
 """
 
 from __future__ import annotations
@@ -344,6 +356,52 @@ def pot_draws(draw):
                 ),
             )
         ),
+    )
+
+
+@st.composite
+def earnings_pairs(draw):
+    """One person at two levels of earnings, all else fixed: a regular pot
+    draw or a draw from savings. Half have a State Pension of £12,310 to
+    £12,376, earnings up to £265, a pot under £500 or savings under £10,000,
+    and a full year past the qualifying age: there the earnings can take
+    income past the £12,570 allowance while their net stays inside the £5 a
+    week disregard and credit is still payable. The rest range wider."""
+
+    def money(low: float, high: float):
+        return st.floats(min_value=low, max_value=high).map(
+            lambda value: round(value, 2)
+        )
+
+    narrow = draw(st.booleans())
+    source = draw(st.sampled_from(["sipp", "isa", "gia", "cash"]))
+    if narrow:
+        earnings = money(0.0, 265.0)
+        state_pension = money(12_310.0, 12_376.0)
+        balance = money(0.0, 500.0 if source == "sipp" else 10_000.0)
+        born = st.dates(date(1935, 1, 1), date(1959, 12, 31))
+    else:
+        earnings = money(0.0, 30_000.0)
+        state_pension = money(0.0, 13_000.0)
+        balance = money(0.0, 1_500.0 if source == "sipp" else 12_000.0)
+        born = st.dates(date(1935, 1, 1), date(1961, 3, 1))
+    key = "cash_savings" if source == "cash" else f"{source}_balance"
+    pot = draw(balance)
+    low, high = sorted([draw(earnings), draw(earnings)])
+    base = UKDrawdownYearInput(
+        birth_date=draw(born),
+        state_pension=draw(state_pension),
+        other_pension_income=0.0,
+        draw_source=source,
+        draw_amount=round(pot * draw(st.floats(0.0, 1.0)) * 0.999, 2),
+        sipp_draw_pattern="regular",
+        sipp_tax_free_fraction=draw(st.sampled_from([0.0, 0.25])),
+        annuity_income_per_1000=50.0,
+        **{key: pot},
+    )
+    return tuple(
+        base.model_copy(update={"employment_income": earnings})
+        for earnings in (low, high)
     )
 
 
@@ -768,9 +826,82 @@ class TestPensionCreditCounting:
         with pytest.raises(DrawdownEngineUnavailable, match="non-savings"):
             run_uk_drawdown_year(person(), engines)
 
-    def test_earnings_count_after_the_five_pound_disregard(self):
+    def test_earnings_count_after_their_tax_and_the_five_pound_disregard(self):
+        # indep-24 #7: £9,360 of State Pension leaves £3,210 of the £12,570
+        # allowance, so £5,200 of earnings add 20% of £1,990, £398 of tax,
+        # and carry it (DMG 86038-86039). £4,802 net, less £5 a week (Sch VI
+        # para 5(a); DMG 86110): £4,542 a year, £87.35 a week. The State
+        # Pension alone pays no tax, so none comes off it.
         working = run(person(employment_income=5_200.0)).pension_credit_working
-        assert working.earnings_counted == 95.0
+        assert working.earnings_counted == 87.35
+        assert working.tax_deducted == 0.0
+
+    def test_tax_on_earnings_the_disregard_covers_comes_off_nothing_else(self):
+        # indep-24 #7: £12,376 of State Pension and £260 of earnings. The
+        # earnings add £13.20 of tax (20% of £66), leaving £246.80, under £5
+        # a week, so none count; the State Pension alone pays no tax and
+        # counts in full, at the £238 guarantee: no credit. Taking the £13.20
+        # off the State Pension gave £13.20 of credit.
+        result = run(
+            UKDrawdownYearInput(
+                birth_date=PAST_QUALIFYING_AGE,
+                state_pension=12_376.0,
+                employment_income=260.0,
+                draw_source="cash",
+            )
+        )
+        assert result.income_tax.amount == 13.2
+        assert result.pension_credit.amount == 0.0
+        assert result.money_to_spend == 12_622.8
+        working = result.pension_credit_working
+        assert (working.earnings_counted, working.tax_deducted) == (0.0, 0.0)
+
+    def test_ni_comes_off_earnings_with_their_tax(self):
+        # State Pension age on 15 November 2026 (Pensions Act 2014 s.26), so
+        # NI falls on the earnings paid before it (SSCBA 1992 s.6(3)). With
+        # no other income, the earnings carry all the tax, 20% of the £7,430
+        # past the allowance, £1,486, and all the NI.
+        result = run(
+            person(
+                birth_date=date(1960, 7, 15),
+                state_pension=0.0,
+                employment_income=20_000.0,
+            )
+        )
+        ni = result.employee_ni.amount
+        assert ni > 0.0
+        working = result.pension_credit_working
+        assert working.earnings_counted == pytest.approx(
+            (20_000.0 - 1_486.0 - ni - 260.0) / 52, abs=0.005
+        )
+        assert working.tax_deducted == 0.0
+
+    def test_the_stand_in_taxes_earnings_as_non_savings_income(self):
+        # Without this, the check that Pension Credit never rises with
+        # earnings couldn't fail on these stand-ins.
+        def non_savings_tax(earnings: float) -> float:
+            tax = stand_in_tax(
+                UKYearInputs(
+                    age=67,
+                    year=2026,
+                    state_pension=np.array([12_376.0]),
+                    private_pension_income=np.zeros(1),
+                    savings_interest=np.zeros(1),
+                    dividend_income=np.zeros(1),
+                    employment_income=np.array([earnings]),
+                )
+            )
+            return float(tax.non_savings_income_tax[0])
+
+        assert non_savings_tax(0.0) == 0.0
+        assert non_savings_tax(260.0) == pytest.approx(13.2)
+        assert non_savings_tax(2_000.0) > non_savings_tax(260.0)
+
+    @given(earnings_pairs())
+    def test_pension_credit_never_rises_with_earnings(self, pair):
+        less, more = (run(inputs) for inputs in pair)
+        assert more.with_no_draw.pension_credit <= less.with_no_draw.pension_credit
+        assert more.at_chosen_draw.pension_credit <= less.at_chosen_draw.pension_credit
 
     def test_under_the_qualifying_age_no_credit_at_all(self):
         result = run(
@@ -1536,6 +1667,69 @@ class TestStepsInIncomeTax:
             run_uk_drawdown_year(UKDrawdownYearInput(**case), STEPPED)
             assert bool(crowded[0]) is looks_closer
             assert len(calls) <= (7 if looks_closer else 6)
+
+    @pytest.mark.parametrize("earnings", [0.0, 260.0, 30_000.0])
+    @pytest.mark.parametrize("pattern", ["regular", "one_off"])
+    def test_earnings_add_no_evaluation_or_engine_run(
+        self, monkeypatch, earnings, pattern
+    ):
+        """indep-24 #7: Pension Credit's split of the tax needs the year
+        with earnings left out. Those rows ride in the same run of the tax
+        engine as the year's own, so a run still evaluates the year seven
+        times at most, each evaluation one run of the tax engine, or two for
+        a one-off pot draw, which needs the year with no draw too."""
+        evaluations = []
+        evaluate = drawdown_uk._Calculation.evaluate
+
+        def counted(self, draws):
+            evaluations.append(len(draws))
+            return evaluate(self, draws)
+
+        runs: list[UKYearInputs] = []
+
+        def tax(inputs: UKYearInputs) -> UKYearResults:
+            runs.append(inputs)
+            return stand_in_stepped_tax(inputs)
+
+        monkeypatch.setattr(drawdown_uk._Calculation, "evaluate", counted)
+        engines = DrawdownEngines(
+            tax=tax,
+            pension_credit=stand_in_credit,
+            tax_citations=STAND_INS.tax_citations,
+        )
+        case = {
+            **self.BESIDE_A_JUMP,
+            "birth_date": PAST_QUALIFYING_AGE,
+            "state_pension": 9_360.0,
+            "employment_income": earnings,
+            "sipp_draw_pattern": pattern,
+        }
+        run_uk_drawdown_year(UKDrawdownYearInput(**case), engines)
+        assert len(evaluations) <= 7
+        assert len(runs) == len(evaluations) * (2 if pattern == "one_off" else 1)
+        if not earnings:
+            assert all((each.employment_income == 0).all() for each in runs)
+            return
+        # One run in each evaluation holds the rows the split needs: the
+        # year's own (with no draw, for a one-off draw), then the same rows
+        # with no earnings. Every other row has the earnings.
+        split = [each for each in runs if (each.employment_income == 0).any()]
+        assert len(split) == len(evaluations)
+        for each in split:
+            paid = each.employment_income
+            half = len(paid) // 2
+            assert len(paid) == 2 * half
+            assert (paid[:half] == earnings).all() and (paid[half:] == 0).all()
+            for name in ("private_pension_income", "state_pension"):
+                rows = getattr(each, name)
+                assert (rows[:half] == rows[half:]).all()
+        # The rows the year needs (a one-off draw's year with no draw among
+        # them), and those the split repeats with no earnings.
+        no_draw = len(evaluations) if pattern == "one_off" else 0
+        repeated = no_draw or sum(evaluations)
+        assert sum(len(each.employment_income) for each in runs) == (
+            sum(evaluations) + no_draw + repeated
+        )
 
 
 class TestPotLockedAllYear:

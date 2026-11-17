@@ -146,10 +146,10 @@ function PensionCreditWorking({ run, deferred }: { run: UKDrawdownRun; deferred:
   const rows: [string, number][] = [
     [deferred ? "State Pension you could claim" : "State Pension", working.state_pension],
     ["Other pensions and annuities", working.other_pension_income],
-    ["Earnings above £5 a week", working.earnings_counted],
+    ["Earnings after their tax and NI, less £5 a week", working.earnings_counted],
     ["Regular withdrawals from your pot", working.regular_pot_income],
     ["Income DWP assumes your pot could also pay", working.notional_pot_income],
-    ["Less tax on that income", -working.tax_deducted],
+    ["Less tax on your pensions", -working.tax_deducted],
   ];
   const yieldUsed = run.result.assumptions.gilt_yield_percent_used;
   return (

@@ -87,9 +87,11 @@ export interface DrawdownPensionCreditWorking {
   /** The weekly rate DWP counts, claimed or deferred. */
   state_pension: number;
   other_pension_income: number;
+  /** Earnings less the tax they add and their NI, then less £5; never below 0. */
   earnings_counted: number;
   regular_pot_income: number;
   notional_pot_income: number;
+  /** Income tax on the other income counted: non-savings tax with no earnings. */
   tax_deducted: number;
   deemed_income_first_week: number;
   deemed_income_last_week: number;

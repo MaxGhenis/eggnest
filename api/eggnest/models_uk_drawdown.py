@@ -293,13 +293,24 @@ class UKDrawdownPensionCreditWorking(BaseModel):
         description="State Pension counted in each eligible week: the yearly rate / 52."
     )
     other_pension_income: float
-    earnings_counted: float
+    earnings_counted: float = Field(
+        description=(
+            "Earnings less the income tax they add on top of the other income "
+            "and their NI, then less £5 (SI 2002/1792 reg 17(10), Sch VI para "
+            "5(a); DMG 86038-86039, 86110), never below nothing, so tax on "
+            "earnings comes off no other income."
+        )
+    )
     regular_pot_income: float = Field(description="Regular withdrawals from the pot.")
     notional_pot_income: float = Field(
         description="Top-up to the annuity rate when withdrawals fall short of it."
     )
     tax_deducted: float = Field(
-        description="Income tax and NI payable on the income counted (reg 17(10))."
+        description=(
+            "Income tax payable on the other income counted: the tax on "
+            "non-savings income with earnings left out (reg 17(10)). Earnings' "
+            "own tax and NI come off earnings_counted instead."
+        )
     )
     deemed_income_first_week: float = Field(
         description="Income deemed from savings in the first eligible week (reg 15(6))."

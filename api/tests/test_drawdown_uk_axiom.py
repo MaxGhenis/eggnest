@@ -332,6 +332,85 @@ class TestIndependentReviewCounterexamples:
         assert result.pension_credit.amount == pytest.approx(422.0, abs=0.01)
 
 
+class TestEarningsForPensionCredit:
+    """indep-24 #7 (2026-11-17), by hand from the law. Net earnings are gross
+    less the income tax and NI deducted from them, and then the £5 a week
+    disregard applies (SI 2002/1792 reg 17(10), Sch VI para 5(a); DMG
+    86038-86039, 86110). Earnings carry the tax they add on top of the other
+    income; the State Pension carries the rest."""
+
+    @pytest.mark.parametrize(
+        ("earnings", "income_tax"), [(260.0, 13.20), (270.0, 15.20)]
+    )
+    def test_tax_on_earnings_the_disregard_covers_leaves_no_credit(
+        self, earnings, income_tax
+    ):
+        # £12,376 of State Pension, the £238 guarantee for 52 weeks. £260 of
+        # earnings take income £66 past the £12,570 allowance: £13.20 of tax,
+        # £246.80 net, under £5 a week, so none count. £270: £15.20 of tax,
+        # £254.80 net. The State Pension alone pays no tax, so it counts in
+        # full and no credit is due either way: £12,622.80 and £12,630.80 to
+        # spend. Taking the earnings' tax off the State Pension gave £13.20
+        # and £5.20 of credit.
+        result = run_uk_drawdown_year(
+            UKDrawdownYearInput(
+                birth_date=BORN,
+                state_pension=12_376.0,
+                employment_income=earnings,
+                draw_source="cash",
+            )
+        )
+        assert result.income_tax.amount == pytest.approx(income_tax, abs=0.005)
+        assert result.pension_credit.amount == 0.0
+        assert result.money_to_spend == pytest.approx(
+            12_376.0 + earnings - income_tax, abs=0.005
+        )
+        working = result.pension_credit_working
+        assert (working.earnings_counted, working.tax_deducted) == (0.0, 0.0)
+
+    def test_earnings_past_the_disregard_after_their_tax_count(self):
+        # £12,000 of State Pension and £620 of earnings: £10 of tax on the
+        # £50 past the allowance, £610 net, £350 a year past £5 a week. The
+        # State Pension pays none. Credit: £12,376 - (£12,000 + £350) = £26.
+        result = run_uk_drawdown_year(
+            UKDrawdownYearInput(
+                birth_date=BORN,
+                state_pension=12_000.0,
+                employment_income=620.0,
+                draw_source="cash",
+            )
+        )
+        assert result.income_tax.amount == pytest.approx(10.0, abs=0.005)
+        assert result.pension_credit.amount == pytest.approx(26.0, abs=0.01)
+        working = result.pension_credit_working
+        assert working.earnings_counted == pytest.approx(350.0 / 52, abs=0.005)
+        assert working.tax_deducted == 0.0
+
+    @pytest.mark.parametrize("earnings", [0.0, 260.0])
+    def test_earnings_under_the_taper_carry_only_the_tax_they_add(self, earnings):
+        # £100,000 of interest takes adjusted net income to £112,000 and the
+        # allowance to £6,570 (ITA 2007 s.35(2)), which the State Pension
+        # takes first (s.25(3A)): £1,086 of tax on it. Credit: £12,376 -
+        # (£12,000 - £1,086) = £1,462. £260 of earnings take the allowance
+        # to £6,440 and add £78 of tax, leaving £182 net, under £5 a week:
+        # none count, and the State Pension keeps its £1,086, so the credit
+        # stays £1,462. Taking all £1,164 off the State Pension gave £1,540,
+        # so earning £260 raised Pension Credit by £78.
+        result = run_uk_drawdown_year(
+            UKDrawdownYearInput(
+                birth_date=BORN,
+                state_pension=12_000.0,
+                savings_interest=100_000.0,
+                employment_income=earnings,
+                draw_source="cash",
+            )
+        )
+        assert result.pension_credit.amount == pytest.approx(1_462.0, abs=0.01)
+        working = result.pension_credit_working
+        assert working.tax_deducted == pytest.approx(1_086.0 / 52, abs=0.005)
+        assert working.earnings_counted == 0.0
+
+
 def _jumps(result) -> list[tuple[float, float, float]]:
     """Each jump band's ends and how far income tax moves across it."""
     rows = {row.draw: row for row in result.sweep}

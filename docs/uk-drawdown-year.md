@@ -78,11 +78,28 @@ In each week it counts:
 | Regular withdrawals from a pot | In full as income, tax-free part included | DMG 85456, 85476 |
 | One-off withdrawals from a pot | As capital, and DWP values what's left again | DMG 85457-85458 |
 | An undrawn pot | The annuity it could buy at the age of the first eligible week, less regular withdrawals | Reg 18(2)-(3); DMG 85460 |
-| Earnings | Above £5 a week | Sch VI para 5(a) |
-| Tax on counted income | Taken off that income: income tax on non-savings income, with whatever allowance interest and dividends leave, and NI; a one-off draw's tax comes off the capital instead | Reg 17(10); ITA 2007 ss.16, 25(3A), 35(2) |
+| Earnings | Less the income tax they add and their NI, then less £5 a week, never below nothing, so their tax comes off no other income | Reg 17(10); Sch VI para 5(a); DMG 86038-86039, 86110 |
+| Tax on other counted income | Taken off that income: income tax on non-savings income with earnings left out, with whatever allowance interest and dividends leave; a one-off draw's tax comes off the capital instead | Reg 17(10); ITA 2007 ss.16, 25(3A), 35(2) |
 | Savings over £10,000 | £1 a week per £500 or part, at full value (DWP takes 10% off shares; the calculator doesn't) | Regs 15(6), 19 |
 | Actual interest and dividends | Not counted | Sch IV para 18 |
 | The pot itself | Not capital | Sch V para 22 |
+
+The law doesn't say which income a pound of income tax falls on. DWP deducts
+from earnings the tax the employer deducts (DMG 86039), and PAYE usually
+collects the State Pension's tax through a job's or another pension's tax code
+(DWP's Pension Credit technical guide). The calculator gives earnings the tax
+they add on top of the other income: the engine's tax on non-savings income,
+less the same with earnings left out, from a second set of rows in the same
+engine run. That is what PAYE takes from the wage when the other income alone
+pays no tax, as wherever Pension Credit is payable outside the Personal
+Allowance taper. It departs from PAYE in two cases. Where the other income
+alone pays tax, as under the taper, the job's K code collects the State
+Pension's tax from the wage up to half of each payment (the overriding limit,
+SI 2003/2682 reg 2), so the wage carries more tax than here and Pension Credit
+can be lower: with £12,000 of State Pension, £100,000 of interest and £260 of
+earnings, such a code gives about £1,410 a year, where the calculator gives
+£1,462. And a job taxed as a second source, at the basic rate on every pound,
+carries 20% of all its pay.
 
 The calculator assumes someone spends each draw evenly through the year, so ISA,
 investment and cash balances fall week by week and a one-off draw from a pot
@@ -131,7 +148,10 @@ carries the table, and `api/scripts/build_gad_drawdown_factors.py` rebuilds it.
   the pieces from the jump to just past that change into up to 24, none
   narrower than £5, and looks for the jumps again. Up to three more runs then
   place each change in income tax to the penny, and one more runs only where
-  a band's tax still strays more than £1 from straight: seven runs at most. A
+  a band's tax still strays more than £1 from straight: seven runs at most,
+  each one run of the tax engine, or two for a one-off pot draw, which needs
+  the year with no draw too. The rows with earnings left out, which Pension
+  Credit's split of the tax needs, ride in the same engine run. A
   band with `jump` set is the one penny where income tax jumps, as where a
   draw takes income into the higher or additional rate and the Personal
   Savings Allowance falls to £500 or to nothing (ITA 2007 s.12B); its rates
@@ -180,6 +200,10 @@ them with stand-in rules and Hypothesis:
   rounded at each end, and half a penny times the rate at an end between
   pennies, the sweep's top or the end of the tax-free part, which the row
   shows rounded).
+- Pension Credit never rises with earnings, all else fixed, with no draw and
+  at any regular pot or savings draw. More earnings can tax a one-off pot
+  draw more and leave less of it as capital, which can lower deemed income,
+  so that case is left out.
 - For regular pot draws, tax never falls as the draw rises, and Pension Credit
   never falls below its no-draw level up to the pot's annuity income and never
   rises beyond it.
@@ -207,7 +231,8 @@ them with stand-in rules and Hypothesis:
   tax rises in 40p steps; the taper's band runs from the last penny before its
   first step to the penny of its last, even where the grid samples each step
   at the same point (4% or 16% of the draw tax free). A run evaluates the
-  year seven times at most.
+  year seven times at most, each evaluation one run of the tax engine (two
+  for a one-off pot draw), earnings included.
 - The shared band helpers (`api/tests/test_drawdown_bands.py`) place a jump at
   a change of rate on its penny, and a change of rate alone, on figures
   rounded to the penny, within a cent plus half a penny over the change of
@@ -223,8 +248,11 @@ worked by hand from the legislation, and compares its tax with
 higher-rate or additional-rate threshold, and the Axiom result follows
 ITA 2007 s.12B(8). It also checks the reviewers' cases: the Personal Savings
 Allowance's £100 and £200 jumps and the taper's first and last 40p steps to
-the penny, and each change of rate beside a jump within a cent plus half a
-penny over the change of rate.
+the penny, each change of rate beside a jump within a cent plus half a
+penny over the change of rate, and earnings whose net falls inside the £5
+disregard: £260 or £270 beside £12,376 of State Pension leaves no credit, and
+£260 beside £12,000 of State Pension and £100,000 of interest leaves it at
+£1,462, as with no earnings.
 
 `app/src/lib/uk-drawdown.test.ts` tests the page's arithmetic with fast-check
 and checks it against runs recorded from the real engine. To refresh those
