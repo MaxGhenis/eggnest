@@ -6,7 +6,7 @@ from importlib.metadata import version as package_version
 from typing import Any
 
 from eggnest import __version__
-from eggnest.drawdown_us import citations, run_us_drawdown_year
+from eggnest.drawdown_us import citations, coverage_notes, run_us_drawdown_year
 from eggnest.models_us_drawdown import (
     MEDICARE_AGE,
     MEDICARE_PREMIUM_LAG_YEARS,
@@ -280,7 +280,7 @@ def caveats_for(
         "We cover one person filing single or a married couple filing jointly, everyone 65 or older by the end of 2026.",
         "We don’t ask where in your state you live, so PolicyEngine-US places you in your state’s alphabetically first county and applies that county’s rules, including any local income tax.",
         "We count savings at their balances on January 1, 2026, for the whole year. So the savings tests for SSI, Medicaid and the Medicare Savings Programs treat what you withdraw as still in your accounts, while money to spend counts it as spent. SSI looks at your savings on the first of each month (20 CFR 416.1207(a)), so spending them down could qualify you in later months, which we don’t show.",
-        "We count IRA and 401(k) balances as resources for SSI, and for the Medicaid and Medicare Savings Program tests that use SSI’s resource figure, because you can withdraw them. SSA counts what you could withdraw now, less any penalty your plan charges for that, without taking off the income tax you would owe (POMS SI 01120.210 A.3, B, D.2). We count the whole balance.",
+        "We count IRA and 401(k) balances as resources for SSI because you can withdraw them. SSA counts what you could withdraw now, less any penalty your plan charges for that, without taking off the income tax you would owe (POMS SI 01120.210 A.3, B, D.2). We count the whole balance. PolicyEngine-US tests the same figure against any Medicaid or Medicare Savings Program savings limit it applies, which matches a state that follows SSI’s rules for retirement accounts but not one with its own, such as California.",
         "SSI, and the Medicare Savings Programs and Medicaid for people 65 and older that follow SSI’s income rules, don’t count as income what you get for a resource: it is the resource in another form (20 CFR 416.1103(c)). We read a withdrawal from a retirement account the same way. SSA’s rules say so in words only for Trump Accounts, a kind of IRA, and for withdrawals by a spouse not on SSI whose income SSA counts toward yours (POMS SI 01120.250 B.2, SI 01330.120 C.2). SSI also leaves out interest and dividends earned on savings it counts (42 USC 1382a(b)(23)). PolicyEngine-US counts withdrawals, interest and dividends as SSI income, so we change those rules when we run it.",
         "For SNAP we count every IRA and 401(k) withdrawal as income and spread it over the year, as PolicyEngine-US does. State SNAP agencies count a nonrecurring lump sum as a resource rather than income (7 CFR 273.9(c)(8)), so a single large withdrawal may count as savings instead.",
         "We take Social Security as the amount you enter, before Medicare premiums, and don’t apply the retirement earnings test.",
@@ -290,6 +290,7 @@ def caveats_for(
         "We treat every dividend as qualified.",
     ]
     caveats.extend(_ssi_caveats(inputs))
+    caveats.extend(note.caveat for note in coverage_notes(inputs))
     if inputs.draw_source == "roth" or any(
         person.roth_balance > 0 for _, person in inputs.people
     ):

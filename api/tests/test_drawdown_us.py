@@ -43,6 +43,13 @@ Invariants held for every input:
   carries that line's step alone, so the steps add up to the surcharge at the
   top of the sweep (tested on a stand-in with Medicare's five lines).
 - The same inputs give the same result.
+- A California household with a traditional or Roth balance, and only such a
+  California household, gets a coverage note on Medicaid and the Medicare
+  Savings Program, and every Massachusetts household one on the Medicare
+  Savings Program; each note's caveat is in the caveats once, and neither
+  caveat appears without its note (indep-24 #1, #3; checked on 360
+  households, every mix of no balance, a cent and a real one in each account
+  for one person or a couple, in two states with notes and two without).
 
 For the grid's test for intervals that may hold a jump (cliff_intervals), on
 a continuous piecewise-linear series on an even grid, moving at most a dollar
@@ -98,10 +105,13 @@ from eggnest.core.us_drawdown_year import (
     extract_us_drawdown_year_result,
 )
 from eggnest.drawdown_us import (
+    CALIFORNIA_RETIREMENT_CAVEAT,
+    MASSACHUSETTS_MSP_CAVEAT,
     NEXT_DRAW_STEP,
     _Evaluated,
     cash_income,
     cliff_intervals,
+    coverage_notes,
     run_us_drawdown_year,
     sweep_draws,
     taxable_draw,
@@ -2096,6 +2106,180 @@ def test_ssi_caveats_follow_the_inputs():
         draw_amount=0.0,
     )
     assert not found("Old Age Pension", no_savings)
+
+
+def _has_retirement_savings(inputs: USDrawdownYearInput) -> bool:
+    return any(
+        person.traditional_balance > 0 or person.roth_balance > 0
+        for _, person in inputs.people
+    )
+
+
+def coverage_households():
+    """Every household in two states with coverage notes and two without,
+    single or joint, each person holding nothing, a cent or a real balance in
+    each kind of account: 360 in all."""
+    balances = (0.0, 0.01, 50_000.0)
+    holdings = [
+        {"traditional_balance": t, "roth_balance": r}
+        for t, r in itertools.product(balances, balances)
+    ]
+    for state in ("CA", "MA", "TX", "NY"):
+        for you in holdings:
+            for spouse in [None, *holdings]:
+                values = {
+                    "state": state,
+                    "you": {"birth_year": 1955, "social_security": 12_000.0, **you},
+                    "cash_savings": 5_000.0,
+                    "draw_source": "cash",
+                    "draw_amount": 0.0,
+                }
+                if spouse is not None:
+                    values["filing_status"] = "married_filing_jointly"
+                    values["spouse"] = {"birth_year": 1957, **spouse}
+                yield USDrawdownYearInput.model_validate(values)
+
+
+def test_coverage_notes_and_their_caveats_follow_one_rule():
+    """California's Medi-Cal and Medicare Savings Programs leave retirement
+    accounts in payout out of savings and count the payments as income (ACWDL
+    02-51, questions 4 and 8 to 11; IL 26-03), so every California household
+    with a traditional or Roth balance gets a note on both results, and
+    Massachusetts, which pays Medicare Savings Programs up to 225% of the
+    poverty level (MGL c.118E s.25A; 130 CMR 519.010-519.011), gets one on the
+    Medicare Savings Program for every household. Each note's caveat is in the
+    caveats once, and neither caveat is there without its note. Checked on
+    every household coverage_households lists."""
+    households = list(coverage_households())
+    assert len(households) == 360
+    for inputs in households:
+        expected = []
+        if inputs.state == "CA" and _has_retirement_savings(inputs):
+            expected.append((["medicaid", "msp"], CALIFORNIA_RETIREMENT_CAVEAT))
+        if inputs.state == "MA":
+            expected.append((["msp"], MASSACHUSETTS_MSP_CAVEAT))
+        notes = coverage_notes(inputs)
+        assert [(note.coverage, note.caveat) for note in notes] == expected, inputs
+        caveats = caveats_for(inputs)
+        for note in notes:
+            assert caveats.count(note.caveat) == 1
+        noted = {note.caveat for note in notes}
+        for caveat in (CALIFORNIA_RETIREMENT_CAVEAT, MASSACHUSETTS_MSP_CAVEAT):
+            assert (caveat in caveats) == (caveat in noted)
+
+
+@pytest.mark.parametrize(
+    ("state", "you", "spouse", "noted"),
+    [
+        # The reviewer's case: $300,000 IRA, $12,000 of other withdrawals.
+        (
+            "CA",
+            {
+                "traditional_balance": 300_000.0,
+                "other_traditional_withdrawals": 12_000.0,
+            },
+            None,
+            ["medicaid", "msp"],
+        ),
+        # The skeptic's reverse case: $100,000 IRA, $15,000 withdrawals and
+        # $12,000 of Social Security.
+        (
+            "CA",
+            {
+                "traditional_balance": 100_000.0,
+                "other_traditional_withdrawals": 15_000.0,
+                "social_security": 12_000.0,
+            },
+            None,
+            ["medicaid", "msp"],
+        ),
+        ("CA", {"roth_balance": 20_000.0}, None, ["medicaid", "msp"]),
+        ("CA", {}, {"traditional_balance": 10_000.0}, ["medicaid", "msp"]),
+        ("CA", {}, None, None),
+        ("CA", {}, {}, None),
+        ("TX", {"traditional_balance": 300_000.0}, None, None),
+        ("NV", {"roth_balance": 20_000.0}, {}, None),
+    ],
+)
+def test_a_california_household_with_retirement_savings_gets_the_note(
+    state, you, spouse, noted
+):
+    """The result carries the note the page marks Medi-Cal and the Medicare
+    Savings Program with, and the caveats carry its text (indep-24 #1). A
+    California household with no traditional or Roth balance, and a household
+    elsewhere with one, get neither."""
+    values = {
+        "state": state,
+        "you": {"birth_year": 1952, **you},
+        "cash_savings": 1_000.0,
+        "draw_source": "cash",
+        "draw_amount": 0.0,
+    }
+    if spouse is not None:
+        values["filing_status"] = "married_filing_jointly"
+        values["spouse"] = {"birth_year": 1954, **spouse}
+    inputs = USDrawdownYearInput.model_validate(values)
+    result = _run(inputs)
+    caveats = caveats_for(inputs, result)
+    if noted is None:
+        assert result.coverage_notes == []
+        assert CALIFORNIA_RETIREMENT_CAVEAT not in caveats
+        return
+    (note,) = result.coverage_notes
+    assert note.coverage == noted
+    assert note.caveat == CALIFORNIA_RETIREMENT_CAVEAT
+    assert CALIFORNIA_RETIREMENT_CAVEAT in caveats
+    envelope = build_us_drawdown_year_result(
+        build_us_drawdown_year_scenario(inputs), inputs, result
+    )
+    assert envelope.outputs[OUTPUT_KEY]["coverage_notes"] == [
+        {"coverage": ["medicaid", "msp"], "caveat": CALIFORNIA_RETIREMENT_CAVEAT}
+    ]
+
+
+def test_the_california_caveat_names_both_directions_and_its_sources():
+    """It must hold before and after the engine counts the balance for
+    California's Medicare Savings Programs, so it says what Eggnest does and
+    that the results can be wrong either way, and names no asset limit."""
+    caveat = CALIFORNIA_RETIREMENT_CAVEAT
+    for words in (
+        "Medi-Cal",
+        "Medicare Savings Programs",
+        "required minimum distributions",
+        "70½",
+        "Roth IRA",
+        "counts those payments as income",
+        "ACWDL 02-51",
+        "Information Letter 26-03",
+        "wrong either way",
+    ):
+        assert words in caveat, words
+    assert "$" not in caveat and "130,000" not in caveat
+
+
+def test_the_general_caveat_no_longer_says_every_state_follows_ssi():
+    """PolicyEngine-US's Medicaid and Medicare Savings Program savings tests
+    read SSI's resource figure, which matches a state that follows SSI's
+    rules for retirement accounts but not California's."""
+    (general,) = [c for c in caveats_for(_inputs()) if "SI 01120.210 A.3, B, D.2" in c]
+    assert "tests that use SSI’s resource figure" not in general
+    assert "California" in general
+
+
+def test_a_massachusetts_household_gets_the_msp_note():
+    """Massachusetts leaves out income equal to 90% of the poverty level for
+    the Medicare Savings Programs (MGL c.118E s.25A(a)(1)), so QMB reaches
+    190%, SLMB 210% and QI 225% (130 CMR 519.010(A)(2), 519.011(A)(1)(b),
+    (B)(1)(b)); PolicyEngine-US applies the federal limits (indep-24 #3)."""
+    inputs = _inputs(state="MA")
+    result = _run(inputs)
+    assert [(n.coverage, n.caveat) for n in result.coverage_notes] == [
+        (["msp"], MASSACHUSETTS_MSP_CAVEAT)
+    ]
+    assert MASSACHUSETTS_MSP_CAVEAT in caveats_for(inputs, result)
+    for words in ("190%", "210%", "225%", "118E", "519.010", "federal limits"):
+        assert words in MASSACHUSETTS_MSP_CAVEAT, words
+    assert MASSACHUSETTS_MSP_CAVEAT not in caveats_for(_inputs(state="NY"))
 
 
 def test_ssi_wording_marks_the_conversion_reading_as_eggnest_s():

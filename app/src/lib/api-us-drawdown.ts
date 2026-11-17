@@ -118,6 +118,18 @@ export interface USMedicareSurcharge {
   with_no_draw: number;
 }
 
+/**
+ * A caveat on some of the household's coverage results: its state decides them
+ * by rules PolicyEngine-US doesn't follow (California's for retirement savings
+ * in payout, Massachusetts's Medicare Savings Program limits).
+ */
+export interface USCoverageNote {
+  /** The coverage results the caveat qualifies. */
+  coverage: USCoverage[];
+  /** The caveat, word for word as the run's caveats give it. */
+  caveat: string;
+}
+
 export interface USDrawdownYearResult {
   tax_year: number;
   state: string;
@@ -131,6 +143,8 @@ export interface USDrawdownYearResult {
   benefits: USDrawdownFigure;
   coverage_at_chosen_draw: Record<USCoverage, boolean>;
   coverage_with_no_draw: Record<USCoverage, boolean>;
+  /** Absent from runs recorded before the API sent it, which reads as none. */
+  coverage_notes?: USCoverageNote[];
   money_to_spend: number;
   at_chosen_draw: USDrawdownOutcome;
   with_no_draw: USDrawdownOutcome;

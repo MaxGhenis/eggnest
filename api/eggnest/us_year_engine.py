@@ -21,7 +21,9 @@ It decides what each PolicyEngine-US input holds (``build_situation``):
   balance: SSA counts what the owner could withdraw now less any penalty, with
   no deduction for income tax (SI 01120.210 A.3), and the calculator takes no
   plan surrender charge. That figure feeds the SSI resource test and the
-  Medicaid and Medicare Savings Program tests that use SSI's method. SNAP
+  Medicaid and Medicare Savings Program tests that use SSI's method, which
+  matches a state that follows SSI's rules for retirement accounts but not
+  California's (drawdown_us.CALIFORNIA_RETIREMENT_CAVEAT). SNAP
   leaves retirement accounts out (``snap_assets`` reads only bank, stock and
   bond assets).
 - Household-level income (interest, dividends and the gain on investments

@@ -2,6 +2,8 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import recorded from "../test/fixtures/us-drawdown-recorded.json";
 import type {
+  USCoverage,
+  USCoverageNote,
   USDrawdownMarker,
   USDrawdownOutcome,
   USDrawdownSlice,
@@ -39,6 +41,11 @@ import {
   ladderRange,
   ladderRows,
   markerLabel,
+  markerLabels,
+  coverageMark,
+  coverageName,
+  coverageSubject,
+  markedCoverageNotes,
   GOVERNMENT_PENSION_LABEL,
   PENSION_LABEL,
   STATES,
@@ -65,6 +72,10 @@ import {
 //   dollars, keeps every jump on its own row and never shows two neighbours
 //   that read the same.
 // - Coverage only ever ends as the draw grows.
+// - A coverage carries a mark exactly when one of the API's coverage notes
+//   names it, and the chart's label for its end and the sentence saying where
+//   it ends carry that mark too (indep-24 #1, #3). California's Medicaid is
+//   Medi-Cal wherever the page names it.
 // - A required minimum's shortfall never goes below zero, and withdrawals plus
 //   the shortfall always reach the minimum. Its excise tax is 25% of the
 //   shortfall, except in the first year, when it is nothing.
@@ -1254,6 +1265,81 @@ describe("pension hints", () => {
         }
       }),
       { numRuns: STATES.length * 3 },
+    );
+  });
+});
+
+describe("coverage notes", () => {
+  // The API's notes on coverage results a state decides by its own rules:
+  // California's for retirement savings in payout (ACWDL 02-51; IL 26-03) and
+  // Massachusetts's Medicare Savings Program limits (130 CMR 519.010-519.011).
+  // The page reads which results each note names, never the caveat's words.
+  const CALIFORNIA: USCoverageNote = {
+    coverage: ["medicaid", "msp"],
+    caveat: "California’s rules for retirement savings in payout (stand-in text).",
+  };
+  const MASSACHUSETTS: USCoverageNote = {
+    coverage: ["msp"],
+    caveat: "Massachusetts’s Medicare Savings Program limits (stand-in text).",
+  };
+  const end = (program: USCoverage): USDrawdownMarker => ({
+    kind: "coverage_ends",
+    draw: 12_785.42,
+    program,
+    amount: null,
+  });
+
+  it("calls Medicaid Medi-Cal in California, and nowhere else", () => {
+    expect(coverageName("medicaid", "CA")).toBe("Medi-Cal");
+    expect(coverageSubject("medicaid", "CA")).toBe("Medi-Cal");
+    expect(coverageName("medicaid", "NY")).toBe("Medicaid");
+    expect(coverageName("msp", "CA")).toBe("Medicare Savings Program");
+    expect(coverageSubject("msp", "CA")).toBe("help from a Medicare Savings Program");
+  });
+
+  it("marks the coverage a note names, on the chart and in words", () => {
+    expect(markedCoverageNotes(undefined)).toEqual([]);
+    expect(coverageMark("medicaid", undefined)).toBe("");
+    expect(markerLabels("CA", [CALIFORNIA])(end("medicaid"))).toBe("Medi-Cal ends*");
+    expect(markerLabels("CA", [CALIFORNIA])(end("msp"))).toBe("Medicare Savings Program ends*");
+    expect(markerLabels("CA")(end("medicaid"))).toBe("Medi-Cal ends");
+    expect(markerLabel(end("medicaid"))).toBe("Medicaid ends");
+    expect(markerLabels("MA", [MASSACHUSETTS])(end("medicaid"))).toBe("Medicaid ends");
+    expect(markerLabels("MA", [MASSACHUSETTS])(end("msp"))).toBe("Medicare Savings Program ends*");
+    expect(
+      describeCoverageEnds(
+        [{ ...end("msp"), draw: 7_393.75 }, end("medicaid")],
+        "CA",
+        [CALIFORNIA],
+      ),
+    ).toBe(
+      "Help from a Medicare Savings Program* ends at a draw of about $7,394 and Medi-Cal* at about $12,785.",
+    );
+  });
+
+  it("marks a coverage exactly when a note names it, each note with its own mark", () => {
+    const names: USCoverage[] = ["medicaid", "msp"];
+    const note = fc.record({
+      coverage: fc.subarray(names, { minLength: 1 }),
+      caveat: fc.string({ minLength: 1 }),
+    });
+    fc.assert(
+      fc.property(
+        fc.array(note, { maxLength: 4 }),
+        fc.constantFrom("CA", "MA", "NY", "TX"),
+        (notes, state) => {
+          const marked = markedCoverageNotes(notes);
+          expect(new Set(marked.map((n) => n.mark)).size).toBe(notes.length);
+          for (const name of names) {
+            const mark = coverageMark(name, notes);
+            const naming = marked.filter((n) => n.coverage.includes(name));
+            expect(mark).toBe(naming.map((n) => n.mark).join(""));
+            expect(mark === "").toBe(naming.length === 0);
+            const label = markerLabels(state, notes)(end(name));
+            expect(label).toBe(`${coverageName(name, state)} ends${mark}`);
+          }
+        },
+      ),
     );
   });
 });

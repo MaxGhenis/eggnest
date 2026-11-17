@@ -23,6 +23,7 @@ export function DrawdownCurve({
   top,
   step,
   markers,
+  label = markerLabel,
   onDraw,
 }: {
   sweep: USDrawdownOutcome[];
@@ -31,6 +32,8 @@ export function DrawdownCurve({
   top: number;
   step: number;
   markers: USDrawdownMarker[];
+  /** Each marker's label; the page passes one that knows the state and its coverage notes. */
+  label?: (marker: USDrawdownMarker) => string;
   onDraw: (draw: number) => void;
 }) {
   return (
@@ -43,7 +46,7 @@ export function DrawdownCurve({
       markers={markers.map((marker) => ({
         key: `${marker.kind}-${marker.program ?? ""}-${marker.draw}`,
         draw: marker.draw,
-        label: markerLabel(marker),
+        label: label(marker),
       }))}
       onDraw={onDraw}
       taxAbove={(row, noDraw) => taxesOf(row) - taxesOf(noDraw)}

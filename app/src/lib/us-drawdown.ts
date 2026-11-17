@@ -5,6 +5,7 @@
 
 import type {
   USCoverage,
+  USCoverageNote,
   USDrawOwner,
   USDrawSource,
   USDrawdownMarker,
@@ -175,6 +176,39 @@ export const COVERAGE_NAMES: Record<USCoverage, string> = {
   medicaid: "Medicaid",
   msp: "Medicare Savings Program",
 };
+
+/** A coverage's name in the household's state: California's Medicaid is Medi-Cal. */
+export function coverageName(name: USCoverage, state: string): string {
+  return name === "medicaid" && state === "CA" ? "Medi-Cal" : COVERAGE_NAMES[name];
+}
+
+const NOTE_MARKS = ["*", "†", "‡", "§"];
+
+/** A coverage note from the API with the mark the page puts on what it qualifies. */
+export interface MarkedCoverageNote extends USCoverageNote {
+  mark: string;
+}
+
+/** The API's coverage notes, each with its mark, in the API's order. */
+export function markedCoverageNotes(
+  notes: readonly USCoverageNote[] | undefined,
+): MarkedCoverageNote[] {
+  return (notes ?? []).map((note, index) => ({
+    ...note,
+    mark: NOTE_MARKS[index] ?? String(index + 1),
+  }));
+}
+
+/** The marks of the notes that qualify one coverage, or nothing. */
+export function coverageMark(
+  name: USCoverage,
+  notes: readonly USCoverageNote[] | undefined,
+): string {
+  return markedCoverageNotes(notes)
+    .filter((note) => note.coverage.includes(name))
+    .map((note) => note.mark)
+    .join("");
+}
 
 export interface ProgramChange {
   program: string;
@@ -397,8 +431,20 @@ export const COVERAGE_SUBJECTS: Record<USCoverage, string> = {
   msp: "help from a Medicare Savings Program",
 };
 
-/** Where the household's health coverage ends, in words. */
-export function describeCoverageEnds(markers: readonly USDrawdownMarker[]): string | null {
+/** A coverage as the subject of a sentence, named as the household's state names it. */
+export function coverageSubject(name: USCoverage, state: string): string {
+  return name === "medicaid" ? coverageName(name, state) : COVERAGE_SUBJECTS[name];
+}
+
+/**
+ * Where the household's health coverage ends, in words, each coverage named as
+ * its state names it and carrying the mark of any note on it.
+ */
+export function describeCoverageEnds(
+  markers: readonly USDrawdownMarker[],
+  state = "",
+  notes?: readonly USCoverageNote[],
+): string | null {
   const ends = markers.filter(
     (marker) =>
       marker.kind === "coverage_ends" && marker.program && marker.program in COVERAGE_SUBJECTS,
@@ -406,7 +452,8 @@ export function describeCoverageEnds(markers: readonly USDrawdownMarker[]): stri
   if (!ends.length) return null;
   const sentence = joined(
     ends.map((marker, index) => {
-      const subject = COVERAGE_SUBJECTS[marker.program as USCoverage];
+      const program = marker.program as USCoverage;
+      const subject = `${coverageSubject(program, state)}${coverageMark(program, notes)}`;
       return index === 0
         ? `${subject} ends at a draw of about ${dollars(marker.draw)}`
         : `${subject} at about ${dollars(marker.draw)}`;
@@ -800,15 +847,35 @@ export function emptySourceMessage(inputs: USDrawdownYearInput): string {
     : `Enter how much you have in ${sourceName(source, owner, inputs.draw_account)} to see what you’d keep.`;
 }
 
-/** Labels for the chart's markers. */
-export function markerLabel(marker: USDrawdownMarker): string {
+/**
+ * The chart's marker labels for a household: a coverage's end is named as the
+ * household's state names it and carries the mark of any note on that coverage.
+ */
+export function markerLabels(
+  state = "",
+  notes?: readonly USCoverageNote[],
+): (marker: USDrawdownMarker) => string {
+  return (marker) => labelOf(marker, state, notes);
+}
+
+/** Labels for the chart's markers, for no state in particular and no notes. */
+export const markerLabel = markerLabels();
+
+function labelOf(
+  marker: USDrawdownMarker,
+  state: string,
+  notes: readonly USCoverageNote[] | undefined,
+): string {
   switch (marker.kind) {
     case "benefit_ends": {
       const name = programName(marker.program ?? "benefits");
       return `${name.label} ${name.plural ? "end" : "ends"}`;
     }
-    case "coverage_ends":
-      return `${COVERAGE_NAMES[marker.program as USCoverage] ?? "Coverage"} ends`;
+    case "coverage_ends": {
+      const program = marker.program as USCoverage;
+      if (!(program in COVERAGE_NAMES)) return "Coverage ends";
+      return `${coverageName(program, state)} ends${coverageMark(program, notes)}`;
+    }
     case "medicare_surcharge_step":
       return `2028 Medicare premiums up ${dollars(marker.amount ?? 0)}`;
     case "required_minimum_reached":

@@ -51,6 +51,7 @@ from .citations import (
 )
 from .models_us_drawdown import (
     MEDICARE_PREMIUM_LAG_YEARS,
+    USCoverageNote,
     USDrawdownAssumptions,
     USDrawdownFigure,
     USDrawdownMarker,
@@ -155,6 +156,58 @@ REQUIRED_MINIMUM_CITATIONS = (
         url="https://www.law.cornell.edu/uscode/text/26/4974",
     ),
 )
+
+
+# California's Medi-Cal and Medicare Savings Programs, non-MAGI programs whose
+# asset test returned on January 1, 2026, follow ACWDL 02-51 for retirement
+# accounts (Medi-Cal Eligibility Division Information Letter 26-03). Eggnest
+# counts the whole balance in ssi_countable_resources and leaves withdrawals out
+# of SSI-method income, which California reverses for accounts in payout. No
+# PolicyEngine-US input says whether an account pays out, so the calculator
+# says so rather than guess.
+CALIFORNIA_RETIREMENT_CAVEAT = (
+    "California’s Medi-Cal and Medicare Savings Programs leave your retirement "
+    "accounts out of your savings once you take regular payments of principal and "
+    "interest from them, systematic withdrawals or required minimum "
+    "distributions, and from age 70½ any withdrawal does the same; a Roth IRA "
+    "needs regular payments of principal and interest at any age. California then "
+    "counts those payments as income (ACWDL 02-51, questions 4 and 8 to 11; "
+    "Medi-Cal Eligibility Division Information Letter 26-03). We count your whole "
+    "traditional and Roth balance in the savings PolicyEngine-US tests against any "
+    "limit it applies to these programs, and leave withdrawals out of their "
+    "income, so the Medi-Cal and Medicare Savings Program results here can be "
+    "wrong either way: no coverage where California would leave your balance out, "
+    "or coverage where it would count your withdrawals as income."
+)
+# Massachusetts leaves out income equal to 90% of the poverty level for people
+# 65 or older (MGL c.118E s.25A(a)(1)); PolicyEngine-US's QMB, SLMB and QI
+# limits have no state breakdown.
+MASSACHUSETTS_MSP_CAVEAT = (
+    "Massachusetts leaves out income equal to 90% of the federal poverty level "
+    "for the Medicare Savings Programs, so it pays them up to 225% of the poverty "
+    "level: QMB to 190%, SLMB to 210% and QI to 225% (Mass. Gen. Laws c. 118E, "
+    "§ 25A; 130 CMR 519.010, 519.011). PolicyEngine-US applies the federal limits "
+    "of 100%, 120% and 135%, so the page can show no Medicare Savings Program "
+    "where Massachusetts would pay one."
+)
+
+
+def coverage_notes(inputs: USDrawdownYearInput) -> list[USCoverageNote]:
+    """Caveats on the household's coverage results, with the results each
+    qualifies. caveats_for lists the same caveats."""
+    notes = []
+    if inputs.state == "CA" and any(
+        person.traditional_balance > 0 or person.roth_balance > 0
+        for _, person in inputs.people
+    ):
+        notes.append(
+            USCoverageNote(
+                coverage=["medicaid", "msp"], caveat=CALIFORNIA_RETIREMENT_CAVEAT
+            )
+        )
+    if inputs.state == "MA":
+        notes.append(USCoverageNote(coverage=["msp"], caveat=MASSACHUSETTS_MSP_CAVEAT))
+    return notes
 
 
 class USYearEngine(Protocol):
@@ -781,6 +834,7 @@ def run_us_drawdown_year(
         ),
         coverage_at_chosen_draw=merged.coverage_at(chosen),
         coverage_with_no_draw=merged.coverage_at(no_draw),
+        coverage_notes=coverage_notes(inputs),
         money_to_spend=_money(merged.money_to_spend[chosen]),
         at_chosen_draw=merged.outcome(chosen),
         with_no_draw=merged.outcome(no_draw),

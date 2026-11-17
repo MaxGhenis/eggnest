@@ -14,6 +14,7 @@ import {
   runUSDrawdownYear,
   type USCitation,
   type USCoverage,
+  type USCoverageNote,
   type USDrawdownMarker,
   type USDrawdownOutcome,
   type USDrawdownRun,
@@ -21,14 +22,15 @@ import {
 } from "../../lib/api-us-drawdown";
 import { joined, resultIsStale, turningPoints } from "../../lib/drawdown";
 import {
-  COVERAGE_NAMES,
-  COVERAGE_SUBJECTS,
   EXAMPLE_FORM,
   cashIncome,
   chartTop,
   comparedWithNoDraw,
   coverageAt,
   coverageLost,
+  coverageMark,
+  coverageName,
+  coverageSubject,
   describeAccountLeft,
   describeCoverageEnds,
   describeMedicare,
@@ -42,6 +44,8 @@ import {
   inputProblem,
   inputsFrom,
   isExamplePerson,
+  markedCoverageNotes,
+  markerLabels,
   outcomeAt,
   programName,
   requiredMinimumAt,
@@ -136,21 +140,36 @@ function YearLedger({
   );
 }
 
+/**
+ * Coverage at no draw and at the draw. A coverage a note qualifies keeps its
+ * row even when it reads No in both columns, and carries the note's mark, so
+ * the table states no unqualified Yes or No for it.
+ */
 function CoverageTable({
   withNoDraw,
   atDraw,
   draw,
   markers,
+  state,
+  notes,
 }: {
   withNoDraw: Record<USCoverage, boolean>;
   atDraw: Record<USCoverage, boolean>;
   draw: number;
   markers: USDrawdownMarker[];
+  state: string;
+  notes: USCoverageNote[] | undefined;
 }) {
+  const marked = markedCoverageNotes(notes);
   const names = (Object.keys(withNoDraw) as USCoverage[]).filter(
-    (name) => withNoDraw[name] || atDraw[name],
+    (name) => withNoDraw[name] || atDraw[name] || coverageMark(name, notes),
   );
   if (!names.length) return null;
+  const noteIds = (name: USCoverage) =>
+    marked
+      .map((note, index) => (note.coverage.includes(name) ? `coverage-note-${index}` : null))
+      .filter((id) => id !== null)
+      .join(" ") || undefined;
   const columns: [number, Record<USCoverage, boolean>][] =
     draw > 0
       ? [
@@ -158,7 +177,7 @@ function CoverageTable({
           [draw, atDraw],
         ]
       : [[0, withNoDraw]];
-  const ends = describeCoverageEnds(markers);
+  const ends = describeCoverageEnds(markers, state, notes);
   return (
     <>
       <table className="mt-5 w-full border-collapse">
@@ -176,8 +195,15 @@ function CoverageTable({
         <tbody>
           {names.map((name) => (
             <tr key={name} className="border-t border-[var(--color-border)]">
-              <th scope="row" className="py-1.5 pr-3 text-left font-normal">
-                {COVERAGE_NAMES[name]}
+              <th
+                scope="row"
+                className="py-1.5 pr-3 text-left font-normal"
+                aria-describedby={noteIds(name)}
+              >
+                {coverageName(name, state)}
+                {coverageMark(name, notes) && (
+                  <sup aria-hidden="true">{coverageMark(name, notes)}</sup>
+                )}
               </th>
               {columns.map(([amount, coverage]) => (
                 <td key={amount} className="pl-4 text-right">
@@ -189,6 +215,16 @@ function CoverageTable({
         </tbody>
       </table>
       {ends && <p className="mt-2 text-[0.95rem] text-[var(--color-text-muted)]">{ends}</p>}
+      {marked.map((note, index) => (
+        <p
+          key={note.caveat}
+          id={`coverage-note-${index}`}
+          className="mt-2 text-[0.95rem] text-[var(--color-text-muted)]"
+        >
+          <span aria-hidden="true">{note.mark} </span>
+          {note.caveat}
+        </p>
+      ))}
     </>
   );
 }
@@ -381,7 +417,14 @@ function Results({
         {comparison && <p className="mt-3 text-lg">{comparison}</p>}
         {lost.length > 0 && (
           <Warning>
-            You’d lose {joined(lost.map((name) => COVERAGE_SUBJECTS[name]))} at this draw. We mark
+            You’d lose{" "}
+            {joined(
+              lost.map(
+                (name) =>
+                  `${coverageSubject(name, result.state)}${coverageMark(name, result.coverage_notes)}`,
+              ),
+            )}{" "}
+            at this draw. We mark
             where coverage ends but leave its value out of money to spend
             {lost.includes("msp")
               ? "; without a Medicare Savings Program you’d pay your own Part B premium."
@@ -408,6 +451,7 @@ function Results({
             top={top}
             step={drawStep(top)}
             markers={result.markers}
+            label={markerLabels(result.state, result.coverage_notes)}
             onDraw={onDraw}
           />
           <TurningPoints run={run} draw={inputs.draw_amount} />
@@ -429,6 +473,8 @@ function Results({
             atDraw={coverage}
             draw={inputs.draw_amount}
             markers={result.markers}
+            state={result.state}
+            notes={result.coverage_notes}
           />
         </div>
         {showNext && next && (

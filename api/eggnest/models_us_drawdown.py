@@ -16,6 +16,9 @@ USDrawdownFilingStatus = Literal["single", "married_filing_jointly"]
 USDrawdownOwner = Literal["you", "spouse"]
 # A traditional account: an IRA, or a workplace plan such as a 401(k) or 403(b).
 USTraditionalAccount = Literal["ira", "workplace_plan"]
+# Health coverage the calculator marks: Medicaid and the Medicare Savings
+# Programs.
+USCoverage = Literal["medicaid", "msp"]
 USDrawdownMarkerKind = Literal[
     "benefit_ends",
     "coverage_ends",
@@ -402,6 +405,18 @@ class USMedicareSurcharge(BaseModel):
     with_no_draw: float
 
 
+class USCoverageNote(BaseModel):
+    """A caveat on some of the household's health coverage results: its state
+    decides them by rules PolicyEngine-US doesn't follow, so they can be wrong."""
+
+    coverage: list[USCoverage] = Field(
+        description="The coverage results the caveat qualifies: medicaid, msp."
+    )
+    caveat: str = Field(
+        description="The caveat, word for word as the envelope's caveats give it."
+    )
+
+
 class USDrawdownAssumptions(BaseModel):
     """The modeling choices behind this result."""
 
@@ -438,6 +453,15 @@ class USDrawdownYearResult(BaseModel):
         )
     )
     coverage_with_no_draw: dict[str, bool]
+    coverage_notes: list[USCoverageNote] = Field(
+        default_factory=list,
+        description=(
+            "Caveats that qualify the coverage results for this household, each "
+            "naming the results it qualifies, so a page can mark them without "
+            "reading the caveats' text: California for anyone with a traditional "
+            "or Roth balance, Massachusetts's Medicare Savings Programs."
+        ),
+    )
     money_to_spend: float
     at_chosen_draw: USDrawdownOutcome
     with_no_draw: USDrawdownOutcome

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import recorded from "../../test/fixtures/us-drawdown-recorded.json";
 import type {
+  USCoverageNote,
   USDrawdownOutcome,
   USDrawdownPerson,
   USDrawdownRun,
@@ -178,11 +179,31 @@ async function openScenario(name: Scenario, headline: string) {
   await screen.findByText(headline, SHOWN);
 }
 
+/** A row's cells, found by its heading's accessible name (marks aside). */
 function rowText(table: HTMLElement, name: string) {
-  return within(table)
-    .getByRole("rowheader", { name })
-    .closest("tr")
-    ?.textContent?.replace(name, "");
+  const row = within(table).getByRole("rowheader", { name }).closest("tr")!;
+  return [...row.querySelectorAll("td")].map((cell) => cell.textContent).join("");
+}
+
+/** Stand-ins for the API's coverage notes; the page reads which results each names. */
+const CALIFORNIA_NOTE: USCoverageNote = {
+  coverage: ["medicaid", "msp"],
+  caveat: "California’s rules for retirement savings in payout (stand-in text).",
+};
+const MASSACHUSETTS_NOTE: USCoverageNote = {
+  coverage: ["msp"],
+  caveat: "Massachusetts’s Medicare Savings Program limits (stand-in text).",
+};
+
+/** A recorded run with the result changed, for the household that recorded it. */
+function mockChanged(name: Scenario, change: Partial<USDrawdownRun["result"]>) {
+  const run = runOf(name);
+  runMock.mockImplementation(async (inputs) =>
+    withoutDraw(inputs) === withoutDraw(inputsOf(name))
+      ? { ...run, result: { ...run.result, ...change } }
+      : runFor(inputs),
+  );
+  return run;
 }
 
 const ledger = () =>
@@ -517,7 +538,8 @@ describe("USDrawdownPage", () => {
     ).toBeInTheDocument();
     expect(rowText(ledger(), "SNAP")).toBe("$1,716$369");
     expect(rowText(ledger(), "CSFP food boxes")).toBe("$651$651");
-    expect(rowText(coverage(), "Medicaid")).toBe("YesYes");
+    // California calls Medicaid Medi-Cal.
+    expect(rowText(coverage(), "Medi-Cal")).toBe("YesYes");
     expect(rowText(coverage(), "Medicare Savings Program")).toBe("YesYes");
     expect(screen.queryByText(/ends at a draw of about/)).not.toBeInTheDocument();
     expect(screen.getByText("Between $11,940 and $11,942")).toBeInTheDocument();
@@ -537,40 +559,87 @@ describe("USDrawdownPage", () => {
     // Made-up ends added to the recorded low-income run: PolicyEngine-US ends
     // this household's coverage at no draw in the sweep, but a household with
     // other income can lose it, and the page reads only these markers.
+    // The household is in California with an IRA, so the API notes both
+    // coverages (indep-24 #1), and every place the page names them carries the
+    // note's mark.
     const run = runOf("low_income");
     const ends = [
       { kind: "coverage_ends" as const, program: "msp", draw: 7_393.75, amount: null },
       { kind: "coverage_ends" as const, program: "medicaid", draw: 12_785.42, amount: null },
     ];
-    runMock.mockImplementation(async (inputs) =>
-      withoutDraw(inputs) === withoutDraw(inputsOf("low_income"))
-        ? {
-            ...run,
-            result: {
-              ...run.result,
-              markers: [...run.result.markers, ...ends].sort((a, b) => a.draw - b.draw),
-            },
-          }
-        : runFor(inputs),
-    );
+    mockChanged("low_income", {
+      markers: [...run.result.markers, ...ends].sort((a, b) => a.draw - b.draw),
+      coverage_notes: [CALIFORNIA_NOTE],
+    });
     await openScenario(
       "low_income",
       "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,019 to spend.",
     );
     expect(
       screen.getByText(
-        "Help from a Medicare Savings Program ends at a draw of about $7,394 and Medicaid at about $12,785.",
+        "Help from a Medicare Savings Program* ends at a draw of about $7,394 and Medi-Cal* at about $12,785.",
       ),
     ).toBeInTheDocument();
+    expect(screen.getByText("Medi-Cal ends*")).toBeInTheDocument();
+    expect(screen.getByText("Medicare Savings Program ends*")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("slider", { name: "Amount to draw" }), {
       target: { value: "8000" },
     });
     expect(rowText(coverage(), "Medicare Savings Program")).toBe("YesNo");
     expect(
       screen.getByText(
-        "You’d lose help from a Medicare Savings Program at this draw. We mark where coverage ends but leave its value out of money to spend; without a Medicare Savings Program you’d pay your own Part B premium.",
+        "You’d lose help from a Medicare Savings Program* at this draw. We mark where coverage ends but leave its value out of money to spend; without a Medicare Savings Program you’d pay your own Part B premium.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("marks Medi-Cal and the Medicare Savings Program with California's note, even where both read No", async () => {
+    // The reviewer's case for indep-24 #1: PolicyEngine-US finds no Medi-Cal
+    // for a Californian whose IRA California would leave out. The rows stay,
+    // marked, so the table states no unqualified No.
+    const none = { medicaid: false, msp: false };
+    mockChanged("low_income", {
+      coverage_with_no_draw: none,
+      coverage_at_chosen_draw: none,
+      coverage_notes: [CALIFORNIA_NOTE],
+    });
+    await openScenario(
+      "low_income",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,019 to spend.",
+    );
+    for (const name of ["Medi-Cal", "Medicare Savings Program"]) {
+      const heading = within(coverage()).getByRole("rowheader", { name });
+      expect(heading.textContent).toBe(`${name}*`);
+      expect(heading).toHaveAccessibleDescription(CALIFORNIA_NOTE.caveat);
+      expect(rowText(coverage(), name)).toBe("NoNo");
+    }
+    expect(screen.getByText(CALIFORNIA_NOTE.caveat, { selector: "p" }).textContent).toBe(
+      `* ${CALIFORNIA_NOTE.caveat}`,
+    );
+  });
+
+  it("marks only the Medicare Savings Program with Massachusetts's note", async () => {
+    // indep-24 #3: Massachusetts pays Medicare Savings Programs up to 225% of
+    // the poverty level, PolicyEngine-US to 135%. Medicaid, false and unnoted,
+    // keeps no row.
+    const none = { medicaid: false, msp: false };
+    mockChanged("low_income", {
+      state: "MA",
+      coverage_with_no_draw: none,
+      coverage_at_chosen_draw: none,
+      coverage_notes: [MASSACHUSETTS_NOTE],
+    });
+    await openScenario(
+      "low_income",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,019 to spend.",
+    );
+    const heading = within(coverage()).getByRole("rowheader", {
+      name: "Medicare Savings Program",
+    });
+    expect(heading.textContent).toBe("Medicare Savings Program*");
+    expect(heading).toHaveAccessibleDescription(MASSACHUSETTS_NOTE.caveat);
+    expect(rowText(coverage(), "Medicare Savings Program")).toBe("NoNo");
+    expect(within(coverage()).queryByRole("rowheader", { name: /^Medi(caid|-Cal)$/ })).toBeNull();
   });
 
   it("warns that a Roth draw leaves the required minimum unmet", async () => {

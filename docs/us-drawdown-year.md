@@ -95,8 +95,30 @@ deduction for income tax (SI 01120.210 A.3). Everyone here is 65 or older, past
 the IRS early-withdrawal tax (26 USC 72(t)(2)(A)(i)), and the calculator takes
 no plan surrender charge, so it counts the whole balance. SSI's resource test
 reads that figure, and so do PolicyEngine-US's asset tests for the Medicare
-Savings Programs and Medicaid's senior and disability groups. SNAP's asset
-test reads bank, stock and bond assets and leaves retirement accounts out.
+Savings Programs and Medicaid's senior and disability groups. That matches a
+state that follows SSI's rules for retirement accounts, but not every state
+does. SNAP's asset test reads bank, stock and bond assets and leaves
+retirement accounts out.
+
+California's Medi-Cal and Medicare Savings Programs, non-MAGI programs whose
+asset test returned on January 1, 2026, follow ACWDL 02-51 for retirement
+accounts (Medi-Cal Eligibility Division Information Letter 26-03). Once the
+owner takes regular payments of principal and interest, systematic
+withdrawals or required minimum distributions, California leaves the balance
+out of savings, and from age 70½ any withdrawal does the same; a Roth IRA
+needs regular payments of principal and interest at any age (ACWDL 02-51,
+questions 8 to 11). California counts the payments as income (question 4).
+The calculator counts the whole balance and leaves withdrawals out of
+SSI-method income, the reverse on both counts, and no PolicyEngine-US input
+says whether an account pays out, so its Medi-Cal and Medicare Savings Program
+results for a California household with a traditional or Roth balance can be
+wrong either way: no coverage where California would leave the balance out,
+or coverage where it would count the withdrawals as income. Zeroing the
+balance alone would leave the second error and could overstate coverage. For
+such a household the result's `coverage_notes` names both results with the
+caveat that says so, and the page marks the Medi-Cal and Medicare Savings
+Program rows, keeping both rows even where they read No, and their markers on
+the chart. The page calls Medicaid Medi-Cal in California.
 
 A plan at a current employer that pays nothing until the owner leaves the job
 is not a resource (POMS SI 01120.210 C.1). The calculator's traditional
@@ -264,6 +286,13 @@ and leaves it out of taxes and money to spend.
   chosen draw's amounts, each with the engine version and the law behind it.
 - `coverage_at_chosen_draw` and `coverage_with_no_draw`: whether PolicyEngine-US
   finds the household eligible for Medicaid and a Medicare Savings Program.
+- `coverage_notes`: caveats that qualify those results for this household,
+  each naming the results it qualifies (`medicaid`, `msp`) and giving the
+  caveat word for word as the envelope's `caveats` do, so a page can mark the
+  results without reading the caveats: California's rules for retirement
+  accounts in payout, for a California household with a traditional or Roth
+  balance, and Massachusetts's Medicare Savings Program limits, for every
+  Massachusetts household.
 - `sweep`: the same at every draw the calculator evaluates, from nothing to the
   larger of $250,000 and 125% of the draw, within what the account holds for
   the draw. A traditional draw can take the owner's balance less their other
@@ -335,6 +364,15 @@ SNAP agencies count a one-off lump sum as a resource rather than income
 the calculator counts it as income. Someone whose sole beneficiary is a spouse
 more than 10 years younger uses the IRS Joint and Last Survivor Table, which
 gives a smaller minimum than the Uniform Lifetime Table the calculator applies.
+
+Massachusetts leaves out income equal to 90% of the federal poverty level for
+the Medicare Savings Programs (Mass. Gen. Laws c. 118E, § 25A), so it pays QMB
+up to 190% of the poverty level, SLMB up to 210% and QI up to 225% (130 CMR
+519.010, 519.011). PolicyEngine-US applies the federal limits of 100%, 120% and
+135%, so for a Massachusetts household whose countable income falls between
+135% and 225% of the poverty level the page shows no Medicare Savings Program
+where Massachusetts would pay one; a caveat and a mark on the Medicare Savings
+Program row say so.
 
 Military retirement pay has no input of its own. PolicyEngine-US's rules for
 many states read its `military_retirement_pay` apart from other pensions, and
