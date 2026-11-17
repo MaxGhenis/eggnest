@@ -107,6 +107,7 @@ from eggnest.drawdown_us import (
     taxable_draw,
 )
 from eggnest.models_us_drawdown import (
+    USDrawdownPerson,
     USDrawdownYearInput,
     source_balance,
 )
@@ -1923,6 +1924,32 @@ def test_rmd_caveats_follow_the_first_year_and_earnings():
     )
     (still,) = [c for c in caveats_for(working, _run(working)) if "still work" in c]
     assert "401(a)(9)(C)" in still and "April 1" in still
+
+
+def test_the_pension_fields_say_which_government_pensions_go_where():
+    """New York exempts pensions from the federal government and from New York
+    and its local governments, but gives another state's pension only the
+    exclusion private pensions get (N.Y. Tax Law 612(c)(3), (3-a)); Missouri
+    treats any state's government pension as its own (Mo. Rev. Stat.
+    143.124), and Alabama exempts defined benefit pensions whoever pays them
+    (Ala. Admin. Code 810-3-19-.04). The API can't know the state a caller
+    has in mind, so its descriptions give the rule (indep-24 #4)."""
+    fields = USDrawdownPerson.model_fields
+    government = fields["government_pension_income"].description
+    assert government == (
+        "Taxable pension income for 2026 from the federal government, or from the "
+        "household's state and its local governments. A pension from another "
+        "state's government goes in pension_income, except in Missouri, which "
+        "taxes any state's government pension as its own (Mo. Rev. Stat. "
+        "143.124), and Alabama, which exempts defined benefit pensions whichever "
+        "government pays them (Ala. Admin. Code 810-3-19-.04). Some states tax "
+        "government pensions differently from private ones."
+    )
+    assert fields["pension_income"].description == (
+        "Taxable pension and annuity income for 2026 other than "
+        "government_pension_income: private pensions and annuities, and pensions "
+        "from other states' governments outside Missouri and Alabama."
+    )
 
 
 def test_the_minimum_caveat_pools_iras_and_403bs_each_apart():

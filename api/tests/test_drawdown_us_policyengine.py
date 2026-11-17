@@ -14,6 +14,8 @@
   in a simulation of its own.
 - Each kind of draw reaches the programs the way ``us_year_engine`` says, and
   a workplace plan draw gets the state subtractions an IRA draw doesn't.
+- Another state's government pension, entered as an ordinary pension as the
+  form asks, gets New York's private exclusion, not its full exemption.
 - Benefit steps far smaller than a grid interval's width are placed to
   within 1/24 of the interval.
 - Each outcome's benefits by program add up to its benefits.
@@ -558,6 +560,35 @@ def test_a_workplace_plan_withdrawal_gets_the_state_retirement_subtraction(state
     assert state_tax(0.0, "ira", 20_000.0, "workplace_plan") == pytest.approx(
         0.0, abs=CENT
     )
+
+
+def test_another_states_government_pension_gets_new_yorks_private_exclusion():
+    """New York exempts pensions from the federal government and from New
+    York and its local governments, but gives another state's government
+    pension only the $20,000 exclusion private pensions get (N.Y. Tax Law
+    612(c)(3), (3-a)). PolicyEngine-US subtracts all of
+    taxable_public_pension_income, so the form asks for another state's
+    government pension under "Pensions and annuities" (indep-24 #4). Single,
+    born 1959, $50,000 pension, $1,000 IRA, no draw: as an ordinary pension
+    New York's tax is $1,023; as a government pension, none. A pin: it held
+    before the form's hint changed, and the hint is what moved."""
+
+    def new_york_tax(field: str) -> float:
+        inputs = USDrawdownYearInput.model_validate(
+            {
+                "state": "NY",
+                "you": {
+                    "birth_year": 1959,
+                    "traditional_balance": 1_000.0,
+                    field: 50_000.0,
+                },
+                "draw_amount": 0.0,
+            }
+        )
+        return float(ENGINE.evaluate(inputs, np.array([0.0])).state_income_tax[0])
+
+    assert new_york_tax("pension_income") == pytest.approx(1_023.0, abs=DOLLAR)
+    assert new_york_tax("government_pension_income") == pytest.approx(0.0, abs=CENT)
 
 
 def test_a_couple_gets_both_spouses_georgia_retirement_exclusions():

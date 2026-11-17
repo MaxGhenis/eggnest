@@ -816,6 +816,45 @@ export function markerLabel(marker: USDrawdownMarker): string {
   }
 }
 
+/** The form's labels for the two pension fields, which their hints name. */
+export const PENSION_LABEL = "Pensions and annuities";
+export const GOVERNMENT_PENSION_LABEL = "Government pensions";
+
+/**
+ * States that tax a pension from any state's government as they do one from
+ * their own: Missouri (Mo. Rev. Stat. 143.124) and Alabama, which exempts
+ * defined benefit pensions whoever pays them (Ala. Admin. Code 810-3-19-.04).
+ * Elsewhere a state that favors government pensions favors its own and the
+ * federal government's, as New York does (N.Y. Tax Law 612(c)(3), (3-a)), and
+ * PolicyEngine-US reads the government pension field that way.
+ */
+const ANY_GOVERNMENTS_PENSION: Record<string, string> = {
+  MO: "Missouri taxes another state’s government pension as it does its own.",
+  AL: "Alabama exempts defined benefit pensions whichever government pays them.",
+};
+
+function stateName(code: string): string {
+  return STATES.find((state) => state.code === code)?.name ?? code;
+}
+
+/** Which government pensions the government pension field takes, in the household's state. */
+export function governmentPensionHint(state: string): string {
+  const any = ANY_GOVERNMENTS_PENSION[state];
+  if (any) return `Pensions from the federal government or from any state or local government. ${any}`;
+  const taxed = "which some states tax differently from private pensions.";
+  if (state === "DC") {
+    return `Pensions from the federal government or the District of Columbia, ${taxed} Enter a state government’s pension under ${PENSION_LABEL}.`;
+  }
+  return `Pensions from the federal government, or from ${stateName(state)} and its local governments, ${taxed} Enter another state’s government pension under ${PENSION_LABEL}.`;
+}
+
+/** What the ordinary pension field takes, in the household's state. */
+export function pensionHint(state: string): string {
+  if (ANY_GOVERNMENTS_PENSION[state]) return "The taxable part of private pensions and annuities.";
+  const others = state === "DC" ? "state governments" : "other states’ governments";
+  return `The taxable part of private pensions and annuities, and of pensions from ${others}.`;
+}
+
 /** The 50 states and DC, by name. */
 export const STATES: { code: string; name: string }[] = [
   ["AL", "Alabama"],

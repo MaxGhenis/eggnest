@@ -1,8 +1,16 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import fc from "fast-check";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { EXAMPLE_FORM, NEW_SPOUSE, type USDrawdownForm } from "../../lib/us-drawdown";
+import {
+  EXAMPLE_FORM,
+  GOVERNMENT_PENSION_LABEL,
+  NEW_SPOUSE,
+  PENSION_LABEL,
+  governmentPensionHint,
+  pensionHint,
+  type USDrawdownForm,
+} from "../../lib/us-drawdown";
 import { grouped } from "../drawdown/fields";
 import { DrawdownForm } from "./DrawdownForm";
 
@@ -229,6 +237,29 @@ describe("DrawdownForm", () => {
     expect(screen.getByLabelText("Other traditional withdrawals")).toHaveAccessibleDescription(
       "Withdrawals from traditional IRAs and workplace plans in 2026 besides the draw above. They count toward the required minimum, which we figure on the whole balance. An IRA’s minimum can come from any of your IRAs and a 403(b)’s from any of your 403(b)s, but not one from the other, and each 401(k) or other employer plan must pay out its own.",
     );
+  });
+
+  it("says which government pensions go where for the state chosen", () => {
+    // indep-24 #4: the hint invited any state's government pension, which New
+    // York exempts only for its own and the federal government's.
+    const { onChange } = renderForm({ ...JOINT, state: "NY" });
+    for (const name of ["Your income in 2026, before you draw", "Your spouse’s income in 2026"]) {
+      const income = within(screen.getByRole("group", { name }));
+      expect(income.getByLabelText(GOVERNMENT_PENSION_LABEL)).toHaveAccessibleDescription(
+        governmentPensionHint("NY"),
+      );
+      expect(income.getByLabelText(PENSION_LABEL)).toHaveAccessibleDescription(pensionHint("NY"));
+    }
+    type(screen.getAllByLabelText(GOVERNMENT_PENSION_LABEL)[0], "50000");
+    expect(onChange).toHaveBeenLastCalledWith({
+      you: { ...EXAMPLE_FORM.you, government_pension_income: 50_000 },
+    });
+    cleanup();
+    renderForm({ state: "MO" });
+    expect(screen.getByLabelText(GOVERNMENT_PENSION_LABEL)).toHaveAccessibleDescription(
+      governmentPensionHint("MO"),
+    );
+    expect(screen.getByLabelText(PENSION_LABEL)).toHaveAccessibleDescription(pensionHint("MO"));
   });
 
   it("gives the form the id the page's jump link targets", () => {

@@ -62,6 +62,23 @@ IRA withdrawals: Maryland's pension subtraction (Md. Code Tax-Gen. 10-209) and
 Rhode Island's retirement income subtraction (R.I. Gen. Laws 44-30-12(c)(9))
 cover workplace plans but not IRAs.
 
+Each person's `pension_income` goes to PolicyEngine-US's
+`taxable_private_pension_income` and `government_pension_income` to
+`taxable_public_pension_income`. New York exempts pensions from the federal
+government and from New York and its local governments, but gives another
+state's government pension only the $20,000 exclusion private pensions get
+(N.Y. Tax Law 612(c)(3), (3-a)), and PolicyEngine-US subtracts all of
+`taxable_public_pension_income`. So the form asks for pensions from the
+federal government and from the household's own state and its local
+governments as government pensions, and for another state's under "Pensions
+and annuities". Entered as a government pension, another state's $50,000
+pension takes New York's tax for a single filer born in 1959 from $1,023 to
+nothing. Missouri taxes any state's government pension as its own (Mo. Rev.
+Stat. 143.124), and Alabama exempts defined benefit pensions whichever
+government pays them (Ala. Admin. Code 810-3-19-.04), so there the form asks
+for any government's pension as a government pension. The API's field
+descriptions give the same rule.
+
 The calculator counts each draw as spent evenly through the year and holds
 savings at their January 1, 2026 balances for the whole year. So the resource
 tests treat a withdrawal as still held, while money to spend counts it as
@@ -318,6 +335,11 @@ SNAP agencies count a one-off lump sum as a resource rather than income
 the calculator counts it as income. Someone whose sole beneficiary is a spouse
 more than 10 years younger uses the IRS Joint and Last Survivor Table, which
 gives a smaller minimum than the Uniform Lifetime Table the calculator applies.
+
+Military retirement pay has no input of its own. PolicyEngine-US's rules for
+many states read its `military_retirement_pay` apart from other pensions, and
+the calculator never sets it, so those states' exclusions for it don't apply
+here.
 
 ## Deployment
 

@@ -8,7 +8,16 @@ import type {
   USFilingStatus,
   USTraditionalAccount,
 } from "../../lib/api-us-drawdown";
-import { STATES, drawLimitNote, inputsFrom, type USDrawdownForm } from "../../lib/us-drawdown";
+import {
+  GOVERNMENT_PENSION_LABEL,
+  PENSION_LABEL,
+  STATES,
+  drawLimitNote,
+  governmentPensionHint,
+  inputsFrom,
+  pensionHint,
+  type USDrawdownForm,
+} from "../../lib/us-drawdown";
 import {
   Choice,
   Group,
@@ -90,9 +99,12 @@ function YearField({
 
 function PersonIncome({
   person,
+  state,
   onChange,
 }: {
   person: USDrawdownPerson;
+  /** The household's state, which decides whose government pensions go where. */
+  state: string;
   onChange: (update: Partial<USDrawdownPerson>) => void;
 }) {
   return (
@@ -105,15 +117,15 @@ function PersonIncome({
         onChange={(social_security) => onChange({ social_security })}
       />
       <NumberField
-        label="Pensions and annuities"
-        hint="The taxable part of private pensions and annuities."
+        label={PENSION_LABEL}
+        hint={pensionHint(state)}
         prefix="$"
         value={person.pension_income}
         onChange={(pension_income) => onChange({ pension_income })}
       />
       <NumberField
-        label="Government pensions"
-        hint="Federal, state or local government pensions, which some states tax differently."
+        label={GOVERNMENT_PENSION_LABEL}
+        hint={governmentPensionHint(state)}
         prefix="$"
         value={person.government_pension_income}
         onChange={(government_pension_income) => onChange({ government_pension_income })}
@@ -241,12 +253,12 @@ export function DrawdownForm({
       <Group
         title={joint ? "Your income in 2026, before you draw" : "Income in 2026, before you draw"}
       >
-        <PersonIncome person={form.you} onChange={you} />
+        <PersonIncome person={form.you} state={form.state} onChange={you} />
       </Group>
 
       {joint && (
         <Group title="Your spouse’s income in 2026">
-          <PersonIncome person={form.spouse} onChange={spouse} />
+          <PersonIncome person={form.spouse} state={form.state} onChange={spouse} />
         </Group>
       )}
 

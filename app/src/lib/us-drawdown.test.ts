@@ -39,6 +39,11 @@ import {
   ladderRange,
   ladderRows,
   markerLabel,
+  GOVERNMENT_PENSION_LABEL,
+  PENSION_LABEL,
+  STATES,
+  governmentPensionHint,
+  pensionHint,
   outcomeAt,
   programChanges,
   programName,
@@ -1190,6 +1195,65 @@ describe("inputProblem", () => {
         );
       }),
       { examples: [[1_000_010, 20, 0], [1_000_010, 20, -1]] },
+    );
+  });
+});
+
+describe("pension hints", () => {
+  // indep-24 #4: New York exempts pensions from the federal government and from
+  // New York and its local governments, but gives another state's pension only
+  // the exclusion private pensions get (N.Y. Tax Law 612(c)(3), (3-a)), so a
+  // California pension entered as a government pension understated New York tax
+  // by $1,023. Missouri treats any state's government pension as its own (Mo.
+  // Rev. Stat. 143.124), and Alabama exempts defined benefit pensions whoever
+  // pays them (Ala. Admin. Code 810-3-19-.04).
+  it("asks for the federal government's and the state's own pensions as government pensions", () => {
+    expect(governmentPensionHint("NY")).toBe(
+      "Pensions from the federal government, or from New York and its local governments, which some states tax differently from private pensions. Enter another state’s government pension under Pensions and annuities.",
+    );
+    expect(pensionHint("NY")).toBe(
+      "The taxable part of private pensions and annuities, and of pensions from other states’ governments.",
+    );
+    expect(governmentPensionHint("DC")).toBe(
+      "Pensions from the federal government or the District of Columbia, which some states tax differently from private pensions. Enter a state government’s pension under Pensions and annuities.",
+    );
+    expect(pensionHint("DC")).toBe(
+      "The taxable part of private pensions and annuities, and of pensions from state governments.",
+    );
+  });
+
+  it("asks for any government's pension as a government pension in Missouri and Alabama", () => {
+    expect(governmentPensionHint("MO")).toBe(
+      "Pensions from the federal government or from any state or local government. Missouri taxes another state’s government pension as it does its own.",
+    );
+    expect(governmentPensionHint("AL")).toBe(
+      "Pensions from the federal government or from any state or local government. Alabama exempts defined benefit pensions whichever government pays them.",
+    );
+    for (const state of ["MO", "AL"]) {
+      expect(pensionHint(state)).toBe("The taxable part of private pensions and annuities.");
+    }
+  });
+
+  it("names the state and sends other states' pensions to the ordinary field everywhere else", () => {
+    expect(PENSION_LABEL).toBe("Pensions and annuities");
+    expect(GOVERNMENT_PENSION_LABEL).toBe("Government pensions");
+    fc.assert(
+      fc.property(fc.constantFrom(...STATES), ({ code, name }) => {
+        const hint = governmentPensionHint(code);
+        const ordinary = pensionHint(code);
+        if (code === "MO" || code === "AL") {
+          expect(hint).toContain("any state or local government");
+          expect(hint).not.toContain(PENSION_LABEL);
+          expect(ordinary).not.toContain("government");
+        } else {
+          expect(hint).toContain(
+            code === "DC" ? "the District of Columbia" : `${name} and its local governments`,
+          );
+          expect(hint).toContain(`pension under ${PENSION_LABEL}.`);
+          expect(ordinary).toContain("governments.");
+        }
+      }),
+      { numRuns: STATES.length * 3 },
     );
   });
 });

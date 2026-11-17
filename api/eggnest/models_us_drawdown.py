@@ -54,11 +54,22 @@ class USDrawdownPerson(BaseModel):
         "Social Security benefits for 2026, before Medicare premiums come out."
     )
     pension_income: Money = _dollars(
-        "Taxable private pension and annuity income for 2026."
+        "Taxable pension and annuity income for 2026 other than "
+        "government_pension_income: private pensions and annuities, and pensions "
+        "from other states' governments outside Missouri and Alabama."
     )
+    # New York exempts pensions from the federal government and its own state
+    # and local governments but not another state's (N.Y. Tax Law 612(c)(3),
+    # (3-a)), and PolicyEngine-US's taxable_public_pension_income stands for
+    # those (us_year_engine.build_situation).
     government_pension_income: Money = _dollars(
-        "Taxable federal, state or local government pension income for 2026. "
-        "Some states tax it differently from private pensions."
+        "Taxable pension income for 2026 from the federal government, or from the "
+        "household's state and its local governments. A pension from another "
+        "state's government goes in pension_income, except in Missouri, which "
+        "taxes any state's government pension as its own (Mo. Rev. Stat. "
+        "143.124), and Alabama, which exempts defined benefit pensions whichever "
+        "government pays them (Ala. Admin. Code 810-3-19-.04). Some states tax "
+        "government pensions differently from private ones."
     )
     earnings: Money = _dollars("Wages for 2026.")
     traditional_balance: Money = _dollars(
