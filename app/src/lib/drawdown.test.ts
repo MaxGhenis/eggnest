@@ -44,7 +44,8 @@ import {
 //   reads the line across it. Where a change of rate sits inside the dollar
 //   the line walks out, as beside the API's cent pairs, the line carries the
 //   rate beyond the change, and the read misses the rate beside the jump by
-//   up to the change times the distance carried; the page dims it (P2-3).
+//   up to the change times the distance carried, plus the rounding above:
+//   change x carry + 0.005 + 0.01 x carry. The page dims it (P2-3).
 // - Where the API holds no row at a draw inside a band it marks as a jump,
 //   jumpAround names that band; the page dims there and the tooltip says
 //   where the jump falls, not a figure (page2). The ladder and the tooltip

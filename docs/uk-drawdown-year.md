@@ -128,7 +128,8 @@ carries the table, and `api/scripts/build_gad_drawdown_factors.py` rebuilds it.
   each figure to the penny, and two rows a penny apart can put a rate up to
   £1 a pound out. Since such a pair brackets a change of rate, the pound out
   can cross one; the line then carries the rate beyond the change, and the
-  figures can miss by up to the change of rate times the distance carried.
+  figures can miss by up to the change of rate times the distance carried,
+  plus the rows' rounding: half a penny and a penny a pound carried.
   Where the nearer row's side holds no row £1 away, at either end of the
   sweep or beside another jump, it takes the other side's rate, or the wider
   side's where neither does. Either way it dims those figures until

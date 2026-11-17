@@ -321,7 +321,8 @@ and leaves it out of taxes and money to spend.
   and two rows a cent apart can put a rate up to a dollar a dollar out. Such
   a pair sits beside a change of rate, so the dollar out can cross one; the
   line then carries the rate beyond the change, and the figures can miss by
-  up to the change of rate times the distance carried. Where the nearer
+  up to the change of rate times the distance carried, plus the rows'
+  rounding: half a cent and a cent a dollar carried. Where the nearer
   row's side holds no row $1 away, at either end of the sweep or beside
   another jump, the page takes the other side's rate, or the wider side's
   where neither does. Either way it dims those figures until the API
