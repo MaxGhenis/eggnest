@@ -1374,11 +1374,16 @@ def _assert_no_band_hides_a_step(
     """Every band without ``jump`` stays within £1 of the straight line
     between its ends on the stepped stand-in and charges 0p to 62p a pound,
     plus, in a band under £1, a penny of rounding; every jump band is one
-    penny across which tax moves £1 or more."""
+    penny across which tax moves £1 or more. A jump's move is read from the
+    sweep rows at its ends to the penny, as _jump_sizes reads it: its rate
+    times a penny's width as a float (0.010000000002) puts a £1.00 jump a
+    hair under £1."""
+    rows = {row.draw: row for row in result.sweep}
     for band in result.bands:
         if band.jump:
             assert round(band.draw_to - band.draw_from, 2) == 0.01, band
-            assert abs(band.to_tax) * 0.01 >= 1.0, band
+            low, high = rows[band.draw_from], rows[band.draw_to]
+            assert abs(round(_tax_of(high) - _tax_of(low), 2)) >= 1.0, band
             continue
         # Tax rounds to the penny, so each end of a band can be half a penny
         # off and the band's rate a penny over its width off. Under £1, which
@@ -1486,6 +1491,62 @@ class TestStepsInIncomeTax:
             update["sipp_tax_free_fraction"] = tax_free
         inputs = inputs.model_copy(update=update)
         _assert_no_band_hides_a_step(inputs, run_uk_drawdown_year(inputs, STEPPED))
+
+    # The bands5 corpus's £505 case (step 2,500, regular, no tax-free cash,
+    # slide 0): past the higher-rate threshold the Personal Savings Allowance
+    # falls to £500, which taxes the £5 of interest past it at 20%, a £1.00
+    # jump; at the additional rate the last £500 goes, £200 at 40% (ITA 2007
+    # s.12B). The £1 jump band's rate times a penny's width as a float,
+    # 0.010000000002, reads 0.9999999998, so the check reads a jump's size
+    # from its sweep rows to the penny, as _jump_sizes does.
+    LOW_JUMP = {
+        "birth_date": date(1958, 6, 15),
+        "state_pension": 0.0,
+        "other_pension_income": 0.0,
+        "sipp_balance": 600_000.0,
+        "draw_amount": 300_000.0,
+        "sipp_draw_pattern": "regular",
+        "sipp_tax_free_fraction": 0.0,
+    }
+
+    def test_a_one_pound_jump_passes_the_step_check(self):
+        inputs = UKDrawdownYearInput(**self.LOW_JUMP, savings_interest=505.0)
+        result = run_uk_drawdown_year(inputs, STEPPED)
+        assert [size for _, size in _jump_sizes(result)] == [1.0, 200.0]
+        _assert_no_band_hides_a_step(inputs, result)
+
+    def test_the_step_check_fails_a_jump_under_a_pound_or_a_hidden_step(self):
+        inputs = UKDrawdownYearInput(**self.LOW_JUMP, savings_interest=505.0)
+        result = run_uk_drawdown_year(inputs, STEPPED)
+        jump = next(band for band in result.bands if band.jump)
+        # The row above the £1 jump a penny lower: tax moves 99p across it.
+        sweep = [
+            (
+                row.model_copy(update={"income_tax": row.income_tax - 0.01})
+                if row.draw == jump.draw_to
+                else row
+            )
+            for row in result.sweep
+        ]
+        with pytest.raises(AssertionError, match="jump=True"):
+            _assert_no_band_hides_a_step(
+                inputs, result.model_copy(update={"sweep": sweep})
+            )
+        # £525 of interest: a £5 jump, hidden in a band joined with the one
+        # past it and not marked as a jump.
+        inputs = UKDrawdownYearInput(**self.LOW_JUMP, savings_interest=525.0)
+        result = run_uk_drawdown_year(inputs, STEPPED)
+        assert [size for _, size in _jump_sizes(result)] == [5.0, 200.0]
+        at = next(i for i, band in enumerate(result.bands) if band.jump)
+        jump, past = result.bands[at], result.bands[at + 1]
+        joined = past.model_copy(update={"draw_from": jump.draw_from})
+        bands = [*result.bands[:at], joined, *result.bands[at + 2 :]]
+        with pytest.raises(AssertionError) as failed:
+            _assert_no_band_hides_a_step(
+                inputs, result.model_copy(update={"bands": bands})
+            )
+        # The straight-line check names the band that strays.
+        assert str(failed.value).startswith(str((jump.draw_from, past.draw_to)))
 
     # HYPOTHESIS_PROFILE=thorough, seed 4242, found this pot of one penny.
     # Beside £3.60 of other income, £13,566.42 of interest leaves £1,000.02
