@@ -56,9 +56,9 @@ PolicyEngine-US builds on SSI's income. SNAP's own sources keep all three,
 and SNAP moves with any change in the SSI it counts.
 
 The accounting follows ``eggnest.household``: taxes before refundable
-credits, the state tax on Wisconsin's retirement income exclusion path when
-that path wins, refundable credits counted once as benefits, and Social
-Security and health coverage left out of benefits.
+credits (PolicyEngine-US figures Wisconsin's retirement income exclusion
+inside the state tax), refundable credits counted once as benefits, and
+Social Security and health coverage left out of benefits.
 """
 
 from __future__ import annotations
@@ -307,10 +307,12 @@ class USYearArrays:
     ``other_tax_parts`` splits ``other_taxes`` by the keys ``OTHER_TAX_PARTS``
     names; an engine that doesn't itemize them leaves it empty.
     ``federal_tax_parts`` holds the parts of federal income tax that
-    ``FEDERAL_TAX_PARTS`` names. ``state_tax_election`` is true where the state
-    income tax comes from an election path that the tax before refundable
-    credits ignores (Wisconsin's retirement income exclusion); an engine
-    without one leaves it None.
+    ``FEDERAL_TAX_PARTS`` names. ``state_tax_election`` is true where
+    PolicyEngine-US elects Wisconsin's retirement income exclusion
+    (``wi_retirement_income_exclusion_elected``). ``state_income_tax`` already
+    holds that path's tax, so the flag only adds citations. It is None for a
+    household outside Wisconsin and from an engine that doesn't report it
+    (such as a stand-in).
     """
 
     federal_income_tax: np.ndarray
@@ -353,24 +355,19 @@ class PolicyEngineUSYear:
                 sim.calculate(variable, period, map_to="household"), dtype=float
             )
 
-        # Taxes, all before refundable credits.
+        # Taxes, all before refundable credits. PolicyEngine-US applies each
+        # state's elections inside its tax before refundable credits and its
+        # refundable credits (state_income_tax is exactly the one less the
+        # other), so Wisconsin's retirement income exclusion needs nothing here.
         federal = household("income_tax_before_refundable_credits")
-        state_after_credits = household("state_income_tax")
-        state_before_credits = household("state_income_tax_before_refundable_credits")
+        state = household("state_income_tax_before_refundable_credits")
         state_credits = household("household_refundable_state_tax_credits")
-        # state_income_tax is the tax after refundable credits, except on an
-        # election path the before-credit figure ignores (Wisconsin's
-        # retirement income exclusion), which forfeits the credits. float32
-        # rounding must not look like an election.
-        tolerance = CENT + FLOAT32_RELATIVE_ROUNDING * np.abs(state_before_credits)
-        election = state_after_credits < (
-            state_before_credits - state_credits - tolerance
-        )
-        state = np.where(
-            election, np.maximum(state_after_credits, 0.0), state_before_credits
-        )
-        state_credits = np.where(
-            election, np.maximum(-state_after_credits, 0.0), state_credits
+        # Where PolicyEngine-US elects Wisconsin's retirement income exclusion,
+        # the state figure cites it (drawdown_us._state_tax_citations).
+        election = (
+            household("wi_retirement_income_exclusion_elected") > 0
+            if inputs.state == "WI"
+            else None
         )
         employee_payroll = household("employee_payroll_tax")
         state_payroll = household("employee_state_payroll_tax")
@@ -383,7 +380,7 @@ class PolicyEngineUSYear:
         unnamed = (
             household_tax
             - federal
-            - state_before_credits
+            - state
             - payroll
             - sum(named.values(), np.zeros(len(draws)))
         )

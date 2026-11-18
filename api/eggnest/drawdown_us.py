@@ -131,16 +131,19 @@ _FEDERAL_PART_CITATIONS = {
     "alternative_minimum_tax": _statute("26", "55", "Alternative minimum tax"),
 }
 assert set(_FEDERAL_PART_CITATIONS) == set(FEDERAL_TAX_PARTS)
-# The state tax on an election path that state_income_tax_before_refundable_credits
-# ignores; Wisconsin's retirement income exclusion is the one PolicyEngine-US has.
-_STATE_ELECTION_CITATION = _policyengine_variable(
-    "state_income_tax", "State income tax, on the path the filer elects"
-)
-_WISCONSIN_EXCLUSION_CITATION = Citation(
-    id="us-wi:statutes/71.05(6)(b)54m.a",
-    url="https://docs.legis.wisconsin.gov/statutes/statutes/71/i/05/6/b/54m/a",
-    title="Wisconsin retirement income exclusion",
-    source="Wis. Stat. 71.05(6)(b)54m.a",
+# Where PolicyEngine-US elects Wisconsin's retirement income exclusion, the
+# state figure also cites the election and its law.
+_WISCONSIN_EXCLUSION_CITATIONS = (
+    _policyengine_variable(
+        "wi_retirement_income_exclusion_elected",
+        "Wisconsin retirement income exclusion is elected",
+    ),
+    Citation(
+        id="us-wi:statutes/71.05(6)(b)54m",
+        url="https://docs.legis.wisconsin.gov/statutes/statutes/71/i/05/6/b/54m",
+        title="Wisconsin retirement income exclusion and the credits it bars",
+        source="Wis. Stat. 71.05(6)(b)54m",
+    ),
 )
 MEDICARE_CITATIONS = (
     _statute("42", "1395r", "Part B premium and its income-related adjustment"),
@@ -732,12 +735,16 @@ def _federal_tax_citations(
 def _state_tax_citations(
     inputs: USDrawdownYearInput, merged: _Evaluated, chosen: int
 ) -> list[Citation]:
-    """The variable the chosen draw's state tax comes from."""
-    if merged.state_election is None or not merged.state_election[chosen]:
-        return citations_for_keys(["state_income_tax"])
-    if inputs.state == "WI":
-        return [_STATE_ELECTION_CITATION, _WISCONSIN_EXCLUSION_CITATION]
-    return [_STATE_ELECTION_CITATION]
+    """The state tax's variable, and Wisconsin's retirement income exclusion
+    where PolicyEngine-US elects it at the chosen draw."""
+    cited = list(citations_for_keys(["state_income_tax"]))
+    if (
+        inputs.state == "WI"
+        and merged.state_election is not None
+        and merged.state_election[chosen]
+    ):
+        cited += _WISCONSIN_EXCLUSION_CITATIONS
+    return cited
 
 
 def _other_tax_keys(merged: _Evaluated, chosen: int, no_draw: int) -> list[str]:

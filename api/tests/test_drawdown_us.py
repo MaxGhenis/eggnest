@@ -2080,9 +2080,10 @@ def test_federal_tax_cites_the_net_investment_income_tax_and_amt_when_paid(
 
 
 class ElectionEngine(StandInEngine):
-    """The stand-in with a state tax that a filer may elect to figure another
-    way above draws of $30,000, as Wisconsin's retirement income exclusion
-    lets PolicyEngine-US's state_income_tax do."""
+    """The stand-in, with PolicyEngine-US electing Wisconsin's retirement
+    income exclusion above draws of $30,000
+    (wi_retirement_income_exclusion_elected). It sets the flag in every state,
+    so the test sees that only a Wisconsin household cites the exclusion."""
 
     def evaluate(self, inputs: USDrawdownYearInput, draws: np.ndarray) -> USYearArrays:
         arrays = super().evaluate(inputs, draws)
@@ -2090,37 +2091,49 @@ class ElectionEngine(StandInEngine):
         return arrays
 
 
+_STATE_TAX_ID = "policyengine-us:variables/state_income_tax_before_refundable_credits"
+_WISCONSIN_EXCLUSION_IDS = [
+    "policyengine-us:variables/wi_retirement_income_exclusion_elected",
+    "us-wi:statutes/71.05(6)(b)54m",
+]
+
+
 @pytest.mark.parametrize(
-    ("state", "draw", "variable", "statute"),
+    ("state", "draw", "exclusion_cited"),
     [
-        ("WI", 40_000.0, "state_income_tax", True),
-        ("WI", 20_000.0, "state_income_tax_before_refundable_credits", False),
-        ("TX", 40_000.0, "state_income_tax", False),
+        ("WI", 40_000.0, True),
+        ("WI", 20_000.0, False),
+        ("TX", 40_000.0, False),
     ],
 )
-def test_state_tax_cites_the_variable_it_comes_from(state, draw, variable, statute):
-    """On the election path the state figure is PolicyEngine-US's
-    state_income_tax, and in Wisconsin it cites the retirement income
-    exclusion; otherwise it is the tax before refundable credits."""
+def test_state_tax_cites_the_wisconsin_exclusion_where_elected(
+    state, draw, exclusion_cited
+):
+    """The state figure is always PolicyEngine-US's tax before refundable
+    credits. Where PolicyEngine-US elects Wisconsin's retirement income
+    exclusion at the chosen draw, it also cites the election and Wis. Stat.
+    71.05(6)(b)54m."""
     result = run_us_drawdown_year(
         _inputs(state=state, draw_amount=draw), ElectionEngine()
     )
-    ids = _ids(result.state_income_tax.citations)
-    assert ids[0] == f"policyengine-us:variables/{variable}"
-    assert (
-        "Wis. Stat. 71.05(6)(b)54m.a" in _sources(result.state_income_tax.citations)
-    ) is statute
+    citations = result.state_income_tax.citations
+    assert _ids(citations) == [_STATE_TAX_ID] + (
+        _WISCONSIN_EXCLUSION_IDS if exclusion_cited else []
+    )
+    assert ("Wis. Stat. 71.05(6)(b)54m" in _sources(citations)) is exclusion_cited
 
 
-def test_the_money_to_spend_definition_names_the_wisconsin_exception():
-    """household_net_income nets the usual state tax, so on Wisconsin's
-    exclusion path money to spend exceeds it by the tax the path saves."""
+def test_the_money_to_spend_definition_has_no_state_exception():
+    """PolicyEngine-US figures Wisconsin's retirement income exclusion inside
+    the state tax that household_net_income nets, so money to spend ties to it
+    in every state."""
     inputs = _inputs()
     envelope = build_us_drawdown_year_result(
         build_us_drawdown_year_scenario(inputs), inputs, _run(inputs)
     )
     definition = envelope.assumptions["money_to_spend_definition"]
-    assert "Wisconsin's retirement income exclusion path" in definition
+    assert definition.endswith("without health benefits or costs")
+    assert "Wisconsin" not in definition
 
 
 def test_caveats_follow_the_inputs():

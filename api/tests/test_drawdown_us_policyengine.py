@@ -6,8 +6,8 @@
   2026 lines, by CMS's 2026 amounts.
 - Money to spend ties to PolicyEngine-US's own household_net_income, under
   the calculator's SSI reform: it is that figure plus the part of the draw
-  that isn't income, with Wisconsin's retirement income exclusion kept (the
-  household calculator's accounting).
+  that isn't income, in Wisconsin on the retirement income exclusion path
+  too.
 - A withdrawal from a retirement account SSI counts as a resource leaves SSI
   unchanged (20 CFR 416.1103(c)), while SNAP still counts it as income.
 - One simulation of many households gives each household the result it gets
@@ -20,8 +20,13 @@
   within 1/24 of the interval.
 - Each outcome's benefits by program add up to its benefits.
 - The federal figure cites the net investment income tax when the household
-  pays it, and the state figure cites state_income_tax on Wisconsin's
-  retirement income exclusion path.
+  pays it, and the state figure cites Wisconsin's retirement income exclusion
+  where PolicyEngine-US elects it.
+- For a Wisconsin couple whose election flips between draws of $8,000 and
+  $10,000, the state figure is the lower of the usual tax and the exclusion
+  path's tax on each side, the two cross in between, Wisconsin's refundable
+  credits are $0, money to spend ties to household_net_income, and only the
+  elected side cites the exclusion.
 - The frontend's recorded runs match what PolicyEngine-US now produces.
 """
 
@@ -47,7 +52,6 @@ from eggnest.drawdown_us import cash_income, run_us_drawdown_year
 from eggnest.models_us_drawdown import USDrawdownYearInput
 from eggnest.us_year_engine import (
     CENT,
-    FLOAT32_RELATIVE_ROUNDING,
     OTHER_TAX_PARTS,
     PolicyEngineUSYear,
     build_situation,
@@ -238,27 +242,30 @@ def test_money_to_spend_ties_to_household_net_income(name):
             sim.calculate(variable, inputs.tax_year, map_to="household"), dtype=float
         )
 
-    before = household("state_income_tax_before_refundable_credits")
-    credits = household("household_refundable_state_tax_credits")
-    after = household("state_income_tax")
-    election = after < before - credits - (
-        CENT + FLOAT32_RELATIVE_ROUNDING * np.abs(before)
-    )
-    # The Wisconsin household takes the exclusion path, which lowers state tax
-    # below what household_net_income nets; no other case has such a path.
-    assert election.all() if inputs.state == "WI" else not election.any()
-    adjustment = np.where(election, before - credits - after, 0.0)
-    # household_net_income nets health benefits and costs only when
-    # PolicyEngine-US counts health coverage as income; money to spend never does.
+    # PolicyEngine-US figures Wisconsin's retirement income exclusion inside
+    # the state tax before refundable credits, which household_net_income
+    # nets, so no state needs an adjustment. household_net_income nets health
+    # benefits and costs only when PolicyEngine-US counts health coverage as
+    # income; money to spend never does.
     expected = (
         household("household_net_income")
         + draws
         - reported_draw(inputs, draws)
-        + adjustment
         - household("household_health_benefits")
         + household("household_health_costs")
     )
     assert money == pytest.approx(expected, abs=DOLLAR)
+    if inputs.state != "WI":
+        assert arrays.state_tax_election is None
+    if name == "wisconsin_exclusion_roth":
+        # The case takes the exclusion at every draw, and the usual tax it
+        # replaces ($580.14 on policyengine-us 2.145.6) is well above it.
+        usual = household("wi_income_tax_before_credits") - household(
+            "wi_non_refundable_credits"
+        )
+        assert (household("wi_retirement_income_exclusion_elected") > 0).all()
+        assert arrays.state_tax_election.all()
+        assert (usual > arrays.state_income_tax + 100).all()
 
 
 @pytest.mark.parametrize("name", list(IDENTITY_CASES))
@@ -323,8 +330,9 @@ def test_federal_tax_parts_and_the_wisconsin_path_reach_the_citations():
     """A California couple selling $400,000 of investments that are all gain
     pays the 3.8% net investment income tax on the $220,600 of AGI above
     $250,000 (26 USC 1411), which federal income tax includes, so the federal
-    figure cites it. The Wisconsin household takes the retirement income
-    exclusion path, so its state figure cites state_income_tax."""
+    figure cites it. PolicyEngine-US elects Wisconsin's retirement income
+    exclusion for the Wisconsin household, so its state figure cites the
+    election and Wis. Stat. 71.05(6)(b)54m."""
     couple = USDrawdownYearInput.model_validate(
         {
             "state": "CA",
@@ -361,9 +369,103 @@ def test_federal_tax_parts_and_the_wisconsin_path_reach_the_citations():
     assert path.state_tax_election.all()
     state = run_us_drawdown_year(wisconsin, ENGINE).state_income_tax.citations
     assert [c.id for c in state] == [
-        "policyengine-us:variables/state_income_tax",
-        "us-wi:statutes/71.05(6)(b)54m.a",
+        "policyengine-us:variables/state_income_tax_before_refundable_credits",
+        "policyengine-us:variables/wi_retirement_income_exclusion_elected",
+        "us-wi:statutes/71.05(6)(b)54m",
     ]
+
+
+def _wisconsin_switch_couple(draw_amount: float) -> USDrawdownYearInput:
+    """A Wisconsin couple whose election flips with the draw: you are 69 and
+    draw from a traditional IRA, your spouse is 66, and each earns $30,000.
+    Your draw is the income the exclusion subtracts, since you are at least
+    67 (Wis. Stat. 71.05(6)(b)54m.b). On policyengine-us 2.145.6 the usual
+    path has $480 of nonrefundable credits, which the exclusion path doesn't
+    apply, so at small draws the usual path's tax is lower."""
+    return USDrawdownYearInput.model_validate(
+        {
+            "state": "WI",
+            "filing_status": "married_filing_jointly",
+            "you": {
+                "birth_year": 1957,
+                "social_security": 20_000.0,
+                "earnings": 30_000.0,
+                "traditional_balance": 200_000.0,
+            },
+            "spouse": {
+                "birth_year": 1960,
+                "social_security": 15_000.0,
+                "earnings": 30_000.0,
+            },
+            "draw_source": "traditional",
+            "draw_owner": "you",
+            "draw_amount": draw_amount,
+        }
+    )
+
+
+def test_the_wisconsin_switch_takes_the_lower_path_on_each_side():
+    """PolicyEngine-US elects the couple's exclusion at a draw of $10,000 but
+    not at $8,000. On each side the state figure is the lower of the usual
+    tax and the exclusion path's tax, and the two cross in between, so
+    PolicyEngine-US switches paths where their taxes meet and the switch adds
+    no jump. The couple has no Wisconsin refundable
+    credits on either path, and money to spend ties to household_net_income
+    with no adjustment."""
+    inputs = _wisconsin_switch_couple(10_000.0)
+    draws = np.array([8_000.0, 10_000.0])
+    arrays = ENGINE.evaluate(inputs, draws)
+    sim = simulation(inputs, draws)
+
+    def household(variable: str) -> np.ndarray:
+        return np.asarray(
+            sim.calculate(variable, inputs.tax_year, map_to="household"), dtype=float
+        )
+
+    assert household("wi_retirement_income_exclusion_elected").tolist() == [0.0, 1.0]
+    assert arrays.state_tax_election.tolist() == [False, True]
+    usual = np.maximum(
+        0.0,
+        household("wi_income_tax_before_credits")
+        - household("wi_non_refundable_credits"),
+    )
+    exclusion = household("wi_retirement_income_exclusion_tax")
+    # On policyengine-us 2.145.6: the usual tax is $1,449.13 against the
+    # exclusion path's $1,507.51 at $8,000, and $1,554.54 against $1,507.51
+    # at $10,000.
+    assert usual[0] < exclusion[0]
+    assert exclusion[1] < usual[1]
+    assert arrays.state_income_tax == pytest.approx(
+        np.minimum(usual, exclusion), abs=CENT
+    )
+    assert household("household_refundable_state_tax_credits") == pytest.approx(
+        [0.0, 0.0], abs=CENT
+    )
+    assert "household_refundable_state_tax_credits" not in arrays.programs
+    money = cash_income(inputs) + draws - arrays.taxes + arrays.benefits
+    expected = (
+        household("household_net_income")
+        + draws
+        - reported_draw(inputs, draws)
+        - household("household_health_benefits")
+        + household("household_health_costs")
+    )
+    assert money == pytest.approx(expected, abs=DOLLAR)
+
+
+@pytest.mark.parametrize(("draw", "elected"), [(8_000.0, False), (10_000.0, True)])
+def test_the_wisconsin_exclusion_is_cited_only_where_elected(draw, elected):
+    """The couple's state figure cites the election and Wis. Stat.
+    71.05(6)(b)54m at a chosen draw of $10,000, where PolicyEngine-US elects
+    the exclusion, and not at $8,000, where it keeps the usual path."""
+    result = run_us_drawdown_year(_wisconsin_switch_couple(draw), ENGINE)
+    exclusion = [
+        "policyengine-us:variables/wi_retirement_income_exclusion_elected",
+        "us-wi:statutes/71.05(6)(b)54m",
+    ]
+    assert [c.id for c in result.state_income_tax.citations] == [
+        "policyengine-us:variables/state_income_tax_before_refundable_credits"
+    ] + (exclusion if elected else [])
 
 
 def test_alaska_permanent_fund_dividend_counts_as_a_benefit():
