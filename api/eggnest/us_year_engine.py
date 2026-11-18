@@ -51,19 +51,25 @@ savings. PolicyEngine-US counts retirement withdrawals, interest and dividends
 as SSI unearned income, so the calculator runs it with those three sources
 taken out of SSI's unearned income sources (``ssi_income_reform``). That
 parameter reform is the one change Eggnest makes to PolicyEngine-US's rules.
-Everything that reads ``ssi_unearned_income`` follows it, directly or through
-``ssi_countable_income``: SSI, the Medicare Savings Programs, Medicaid's
-senior and disability and medically needy groups, and the state programs
-PolicyEngine-US builds on SSI's income. Colorado's Old Age Pension doesn't:
-it reads its own sources (``gov.states.co.ssa.oap.income.sources.unearned``),
-which leave out interest and dividends as the reform does but count
-retirement withdrawals, so a withdrawal leaves SSI as it was and can lower or
-end the pension. Colorado's rules count pension and retirement payments as
-income (9 CCR 2503-5 3.520.785 B.2); until February 2026 they also said
-money moved from one's own retirement account is income (3.510), and they no
-longer say how such a withdrawal counts. The calculator keeps
-PolicyEngine-US's choice. SNAP's own sources keep all three, and SNAP moves
-with any change in the SSI it counts.
+Everything PolicyEngine-US builds on SSI's income follows it, whether it
+reads ``ssi_unearned_income`` itself or SSI's countable income or payment:
+SSI, the Medicare Savings Programs, Medicaid's senior and disability and
+medically needy groups, and the state supplements that read SSI's income or
+payment. South Dakota's and Wyoming's sole-income tests then stop counting
+interest and dividends, which a caveat flags. Iowa's, Ohio's and Virginia's
+care budgets take interest and dividends out again, but they pay nothing to
+the calculator's households. Wisconsin's set amount moves only when the
+reform changes whether SSI pays; Utah's set amount and Nebraska's standard
+don't move with it. Colorado's Old Age Pension and Missouri's supplements
+keep their own lists. Colorado's
+(``gov.states.co.ssa.oap.income.sources.unearned``) leaves out interest and
+dividends as the reform does but counts retirement withdrawals, so a
+withdrawal leaves SSI as it was and can lower or end the pension. Colorado's
+rules count pension and retirement payments as income (9 CCR 2503-5
+3.520.785 B.2); until February 2026 they also said money moved from one's
+own retirement account is income (3.510), and they no longer say how such a
+withdrawal counts. The calculator keeps PolicyEngine-US's choice. SNAP's own
+sources keep all three, and SNAP moves with any change in the SSI it counts.
 
 The accounting follows ``eggnest.household``: taxes before refundable
 credits (PolicyEngine-US figures Wisconsin's retirement income exclusion
@@ -133,6 +139,13 @@ FEDERAL_TAX_PARTS = ("net_investment_income_tax", "alternative_minimum_tax")
 
 
 # SSI's unearned income sources, and the ones the calculator takes out of them.
+# PolicyEngine-US PR #10382 (open on 2026-11-18) would take interest_income and
+# dividend_income out of SSI's list itself from 2005; ssi_income_reform then
+# raises until they come out of SSI_EXCLUDED_SOURCES. With it, Iowa's,
+# Virginia's and Ohio's care budgets subtract them only while SSI's list holds
+# them, and South Dakota's and Wyoming's no-other-income tests count them again
+# (but not retirement_distributions), so their caveat goes too
+# (core.us_drawdown_year.SOLE_INCOME_SUPPLEMENTS).
 SSI_UNEARNED_SOURCES = "gov.ssa.ssi.income.sources.unearned"
 SSI_EXCLUDED_SOURCES = (
     # Withdrawals from retirement accounts the calculator counts as resources.

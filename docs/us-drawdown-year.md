@@ -170,8 +170,9 @@ unearned income. To follow the rules that go with counting the balances, the
 calculator runs PolicyEngine-US with those three taken out of SSI's unearned
 income sources (`gov.ssa.ssi.income.sources.unearned`) from 2026 on
 (`us_year_engine.ssi_income_reform`). That is the one place Eggnest changes
-PolicyEngine-US's rules. Every variable that reads `ssi_unearned_income`,
-`ssi_marital_unearned_income` or `ssi_countable_income` follows it:
+PolicyEngine-US's rules. Everything PolicyEngine-US builds on SSI's income
+follows it, whether it reads `ssi_unearned_income` itself or SSI's countable
+income or payment:
 
 - SSI itself, including deeming between spouses;
 - the Medicare Savings Programs (`msp_countable_income`), which use SSI's
@@ -179,21 +180,61 @@ PolicyEngine-US's rules. Every variable that reads `ssi_unearned_income`,
 - Medicaid's senior and disability groups
   (`medicaid_optional_senior_or_disabled_countable_income`) and its medically
   needy group (`is_medically_needy_for_medicaid`);
-- state programs PolicyEngine-US builds on SSI's income: California's Cash
-  Assistance Program for Immigrants, state supplement and 250 Percent Working
-  Disabled Program; Colorado's state supplement;
-  Connecticut's, Indiana's, Kentucky's and South Carolina's state
-  supplementary payments; Florida's and Louisiana's optional state
-  supplements; Idaho's Aid to the Aged, Blind and Disabled; Maryland's Public
-  Assistance to Adults; Minnesota Supplemental Aid; and Missouri's
-  supplementary payments.
+- the state supplements that can pay the calculator's households: Alaska's
+  Adult Public Assistance; California's, Maine's, Massachusetts's,
+  Michigan's, New Hampshire's, New Jersey's, New York's, Oklahoma's,
+  Pennsylvania's, Rhode Island's and Vermont's state supplements; Minnesota
+  Supplemental Aid; Nevada's optional state supplement; and Connecticut's
+  state supplement, which here pays a couple but not a single person, whose
+  rate needs rent the calculator doesn't ask for (`ct_ssp_shelter_allowance`).
 
-Colorado's Old Age Pension reads its own income sources
-(`gov.states.co.ssa.oap.income.sources.unearned`, from PolicyEngine-US
-#10176), so the reform doesn't reach it. That list leaves out interest and
-dividends, as the reform does for SSI (9 CCR 2503-5 3.520.786 K takes in
-SSI's exclusions, which cover interest and dividends on countable resources),
-but counts retirement withdrawals, Roth ones included. Colorado's rules don't
+South Dakota's and Wyoming's supplements go only to SSI recipients with no
+other income, and PolicyEngine-US tests that against SSI's sources
+(`sd_ssp_independent`, which pools an eligible couple's income, and
+`wy_ssp_eligible`, which reads each person's own). With the reform, interest
+and dividends no longer stop them. South Dakota ends the payment for other
+income (ARSD 67:12:14:03(2)), and Wyoming requires that SSI be the client's
+sole income (Eligibility Online Manual M1804), so either state may not pay
+it. A caveat says so.
+
+Other state programs read SSI's income but pay only in a care facility, under
+an approved care plan or placement, or to people PolicyEngine-US takes the
+calculator's households not to be (blind, disabled or not citizens), so they
+pay nothing here: Alabama's, Delaware's, the District of Columbia's,
+Florida's, Hawaii's, Indiana's, Kentucky's, Louisiana's, Montana's, New
+Mexico's, Oregon's, South Carolina's and Texas's supplements; California's
+Cash Assistance Program for Immigrants and 250 Percent Working Disabled
+Program; Colorado's state supplement; Maryland's Public Assistance to Adults;
+North Carolina's Special Assistance; Ohio's Residential State Supplement; and
+Virginia's Auxiliary Grant. Two more pay only when an input the calculator
+doesn't set says so: Idaho's Aid to the Aged, Blind and Disabled
+(`id_aabd_living_arrangement`), and Iowa's State Supplementary Assistance,
+whose $1 supplement for Medicare and Medicaid eligibles (441 IAC 52.1(7))
+needs `ia_ssa_category`. Iowa's, Ohio's and Virginia's programs take interest
+and dividends out of `ssi_unearned_income` again
+(`ia_ssa_care_countable_income`, `oh_rss_countable_income`,
+`va_ag_countable_income`), so with the reform their care budgets leave them
+out twice (PolicyEngine-US issue 10079); a test pins that they pay the
+calculator's households nothing.
+
+Some supplements don't read SSI's income. Wisconsin's pays a set amount to
+anyone SSI pays, so it moves when the reform changes whether SSI pays, as
+SNAP does. Nebraska's Aid to the Aged, Blind or Disabled pays SSI recipients
+its standard less SSI's full rate, which in 2026 leaves nothing for one
+person or a couple living in their own home. Utah's pays a set amount to
+anyone PolicyEngine-US finds eligible for SSI who doesn't live alone,
+whatever their income, so here to a couple, and the reform doesn't change it.
+Two programs that read SSI's income in earlier PolicyEngine-US releases now
+keep their own income lists, which the reform doesn't reach: Missouri's
+supplements (`mo_sab_countable_income`, `mo_snc_countable_income`), which pay
+only blind people or people in care facilities, and Colorado's Old Age
+Pension (`co_oap_unearned_income`), which counts retirement withdrawals.
+
+The Old Age Pension's list (`gov.states.co.ssa.oap.income.sources.unearned`,
+from PolicyEngine-US #10176) leaves out interest and dividends, as the reform
+does for SSI (9 CCR 2503-5 3.520.786 K takes in SSI's exclusions, which
+cover interest and dividends on countable resources), but counts retirement
+withdrawals, Roth ones included. Colorado's rules don't
 settle how a withdrawal from your own account counts. They count pension and
 retirement payments as income (3.520.785 B.2) and value a retirement account
 as a resource "regardless of whether the client ... is receiving any monthly

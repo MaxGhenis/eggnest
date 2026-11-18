@@ -88,6 +88,10 @@ Worked cases, not properties:
   savings at or under $2,000 alone or $3,000 in a couple, and not a cent
   over. The couple caveat adds the deeming sentence only where the other
   spouse holds a retirement balance.
+- South Dakota's and Wyoming's no-other-income caveat appears with interest
+  or dividends when, in South Dakota, nobody has Social Security, a pension
+  or wages, and in Wyoming someone has none; given a result, only where SSI
+  pays at the chosen draw or with none.
 
 For the grid's test for intervals that may hold a jump (cliff_intervals), on
 a continuous piecewise-linear series on an even grid, moving at most a dollar
@@ -2558,6 +2562,69 @@ def test_colorado_withdrawal_caveat_follows_the_old_age_pension_limits():
     assert found(withdrawal, spouse_holds_it)
     assert found("3.520.72 A", spouse_holds_it)
     assert not found(deeming, spouse_holds_it)
+
+
+def test_sole_income_supplement_caveat_depends_on_the_state():
+    """South Dakota's and Wyoming's supplements go only to SSI recipients with
+    no other income, and PolicyEngine-US tests that against SSI's income
+    sources, which the reform strips of interest and dividends. The caveat
+    appears for a household in either state with interest or dividends where
+    PolicyEngine-US can pay the supplement: in South Dakota, which pools an
+    eligible couple's income (sd_ssp_independent), when nobody has Social
+    Security, a pension or wages; in Wyoming, which reads each person's own
+    (wy_ssp_eligible), when someone has none. Given a result, it also needs
+    SSI to pay at the chosen draw or with no draw."""
+
+    def found(inputs: USDrawdownYearInput, result=None) -> list[str]:
+        return [c for c in caveats_for(inputs, result) if "no other income" in c]
+
+    def household(state: str, you: dict | None = None, spouse=None, **values):
+        values = {
+            "state": state,
+            "you": {"birth_year": 1955, **(you or {})},
+            "taxable_interest": 600.0,
+            "cash_savings": 1_500.0,
+            "draw_source": "cash",
+            "draw_amount": 0.0,
+            **values,
+        }
+        if spouse is not None:
+            values["filing_status"] = "married_filing_jointly"
+            values["spouse"] = {"birth_year": 1955, **spouse}
+        return _inputs(**values)
+
+    (south_dakota,) = found(household("SD"))
+    assert south_dakota.startswith("South Dakota’s state supplement")
+    assert "ARSD 67:12:14:03(2)" in south_dakota
+    assert "may not pay" in south_dakota
+    (wyoming,) = found(household("WY"))
+    assert wyoming.startswith("Wyoming’s state supplement")
+    assert "M1804" in wyoming
+    assert not found(household("TN"))
+    # Interest or dividends of any kind, and nothing without them.
+    no_interest = {"taxable_interest": 0.0}
+    assert not found(household("SD", **no_interest))
+    assert found(household("SD", **no_interest, dividends=50.0))
+    assert found(household("WY", **no_interest, tax_exempt_interest=50.0))
+    # Income from SSI's sources, which PolicyEngine-US still counts.
+    for income in ("social_security", "pension_income", "government_pension_income"):
+        assert not found(household("SD", you={income: 1_200.0}))
+        assert not found(household("WY", you={income: 1_200.0}))
+    assert not found(household("WY", you={"earnings": 1_200.0}))
+    # A couple: South Dakota needs both without income, Wyoming one.
+    one_earner = {"you": {"social_security": 6_000.0}, "spouse": {}}
+    assert not found(household("SD", **one_earner))
+    assert found(household("WY", **one_earner))
+    assert found(household("SD", spouse={}))
+    both = {"you": {"social_security": 6_000.0}, "spouse": {"pension_income": 1.0}}
+    assert not found(household("WY", **both))
+    # With a result, only where SSI pays: on the stand-in it does with $1,500
+    # of cash and doesn't with $50,000, over its resource limit.
+    paid = household("SD")
+    assert found(paid, _run(paid))
+    over_the_limit = household("SD", cash_savings=50_000.0)
+    assert found(over_the_limit)
+    assert not found(over_the_limit, _run(over_the_limit))
 
 
 def _has_retirement_savings(inputs: USDrawdownYearInput) -> bool:

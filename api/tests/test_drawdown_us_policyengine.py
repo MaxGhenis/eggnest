@@ -18,6 +18,13 @@
   the other spouse, while SSI stays as it was; and it tests each spouse's own
   savings. Each case pins PolicyEngine-US's figures and the caveat that
   explains them.
+- Iowa's, Virginia's and Ohio's care budgets, which take interest and
+  dividends out a second time under the reform, pay a single living in the
+  community nothing.
+- South Dakota's and Wyoming's no-other-income supplements still pay an SSI
+  recipient with interest under the reform, South Dakota for a couple only
+  when neither spouse has other income, and the caveat appears exactly where
+  one pays.
 - One simulation of many households gives each household the result it gets
   in a simulation of its own.
 - Each kind of draw reaches the programs the way ``us_year_engine`` says, and
@@ -747,6 +754,99 @@ def test_colorado_old_age_pension_counts_the_other_spouses_withdrawals():
         [6_504.0, 2_268.0, 0.0], abs=DOLLAR
     )
     assert [c for c in caveats_for(inputs) if "3.534 B" in c]
+
+
+def _year(sim, variable: str) -> list[float]:
+    """Each person's total for 2026."""
+    return [float(value) for value in np.asarray(sim.calculate(variable, "2026"))]
+
+
+@pytest.mark.parametrize(
+    ("state", "program", "social_security", "interest", "ssi"),
+    [
+        ("IA", "ia_ssa", 12_000.0, 1_200.0, 168.0),
+        ("VA", "va_ag", 18_000.0, 1_200.0, 0.0),
+        ("OH", "oh_rss", 0.0, 0.0, 11_928.0),
+    ],
+)
+def test_care_budgets_that_drop_interest_again_pay_nothing_here(
+    state, program, social_security, interest, ssi
+):
+    """Iowa's State Supplementary Assistance, Virginia's Auxiliary Grant and
+    Ohio's Residential State Supplement take interest and dividends out of
+    ssi_unearned_income themselves (ia_ssa_care_countable_income,
+    va_ag_countable_income, oh_rss_countable_income), so under the SSI reform
+    their care budgets leave them out twice (PolicyEngine-US issue 10079).
+    Each pays only in a care setting or category the calculator doesn't set:
+    ia_ssa_category defaults to REGULAR, and va_ag_certified and
+    oh_rss_certified to false. A single born 1955 with $1,500 of cash, as the
+    readers researcher and checker ran them on PolicyEngine-US 2.145.6: in
+    Iowa $12,000 of Social Security and $1,200 of interest, so SSI is 12 x
+    ($994 - ($1,000 - $20)) = $168; in Virginia $18,000 and $1,200, so no
+    SSI; in Ohio neither, so SSI is 12 x $994 = $11,928. Each program pays
+    nothing all year. When this fails, PolicyEngine-US pays one of them to a
+    household living in the community: check its income against the reform
+    (PolicyEngine-US PR 10382 subtracts them only while SSI counts them)."""
+    inputs = USDrawdownYearInput.model_validate(
+        {
+            "state": state,
+            "you": {"birth_year": 1955, "social_security": social_security},
+            "taxable_interest": interest,
+            "cash_savings": 1_500.0,
+            "draw_source": "cash",
+            "draw_amount": 0.0,
+        }
+    )
+    sim = simulation(inputs, np.zeros(1))
+    assert _year(sim, "ssi") == pytest.approx([ssi], abs=DOLLAR)
+    assert _year(sim, program) == pytest.approx([0.0], abs=CENT)
+
+
+@pytest.mark.parametrize(
+    ("state", "program", "couple", "ssi", "paid"),
+    [
+        ("SD", "sd_ssp", False, [11_928.0], [180.0]),
+        ("WY", "wy_ssp", False, [11_928.0], [240.0]),
+        ("SD", "sd_ssp", True, [6_066.0, 6_066.0], [0.0, 0.0]),
+        ("WY", "wy_ssp", True, [6_066.0, 6_066.0], [0.0, 240.0]),
+    ],
+)
+def test_sole_income_supplements_ignore_interest_under_the_reform(
+    state, program, couple, ssi, paid
+):
+    """South Dakota's and Wyoming's supplements go only to SSI recipients with
+    no other income (ARSD 67:12:14:03(2); Wyoming Eligibility Online Manual
+    M1804), and PolicyEngine-US tests that against SSI's income sources,
+    which the reform strips of interest and dividends. Born 1955, $1,500 of
+    cash and $600 of interest. A single with no other income gets SSI of 12 x
+    $994 = $11,928 and the supplement, $15 or $20 a month, as with no
+    interest. In a couple where you have $6,000 of Social Security and your
+    spouse nothing, SSI is ($17,892 - ($6,000 - $240)) / 2 = $6,066 each;
+    South Dakota pools an eligible couple's income (sd_ssp_independent) and
+    pays neither, while Wyoming reads each person's own (wy_ssp_eligible) and
+    pays your spouse. The figures are from the readers researcher's and
+    checker's runs on PolicyEngine-US 2.145.6. The caveat appears exactly
+    where the supplement pays. When this fails, PolicyEngine-US counts
+    interest there again (PR 10382): drop the caveat
+    (core.us_drawdown_year.SOLE_INCOME_SUPPLEMENTS)."""
+    values = {
+        "state": state,
+        "you": {"birth_year": 1955},
+        "taxable_interest": 600.0,
+        "cash_savings": 1_500.0,
+        "draw_source": "cash",
+        "draw_amount": 0.0,
+    }
+    if couple:
+        values["filing_status"] = "married_filing_jointly"
+        values["you"]["social_security"] = 6_000.0
+        values["spouse"] = {"birth_year": 1955}
+    inputs = USDrawdownYearInput.model_validate(values)
+    sim = simulation(inputs, np.zeros(1))
+    assert _year(sim, "ssi") == pytest.approx(ssi, abs=DOLLAR)
+    assert _year(sim, program) == pytest.approx(paid, abs=DOLLAR)
+    caveat = [c for c in caveats_for(inputs) if "no other income" in c]
+    assert bool(caveat) == any(amount > 0 for amount in paid)
 
 
 @pytest.mark.parametrize("state", ["MD", "RI"])

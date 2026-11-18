@@ -37,6 +37,19 @@ _JOINT_TABLE_AGE_GAP = 10
 # the limit for their claim, the couple's when both spouses are aged, as every
 # couple here is.
 COLORADO_OAP_LIMITS = {"single": 2_000.0, "couple": 3_000.0}
+# Supplements that go only to SSI recipients with no other income, which
+# PolicyEngine-US tests against SSI's income sources: state -> (name, law,
+# whether everyone or someone in the household must have no such income).
+# South Dakota pools an eligible couple's income (sd_ssp_independent);
+# Wyoming reads each person's own (wy_ssp_eligible).
+SOLE_INCOME_SUPPLEMENTS = {
+    "SD": ("South Dakota’s state supplement", "ARSD 67:12:14:03(2)", all),
+    "WY": (
+        "Wyoming’s state supplement",
+        "Wyoming’s Eligibility Online Manual M1804",
+        any,
+    ),
+}
 
 
 def build_us_drawdown_year_scenario(
@@ -219,9 +232,12 @@ def _sources(versions: dict[str, str]) -> list[ModelSource]:
     ]
 
 
-def _ssi_caveats(inputs: USDrawdownYearInput) -> list[str]:
+def _ssi_caveats(
+    inputs: USDrawdownYearInput, result: USDrawdownYearResult | None = None
+) -> list[str]:
     """Where SSI's rules, and those of the programs that follow them, may
-    differ from what we count for these inputs."""
+    differ from what we count for these inputs, and for this result when
+    there is one."""
     caveats = []
     people = inputs.people
     if any(person.traditional_balance > 0 for _, person in people):
@@ -259,7 +275,30 @@ def _ssi_caveats(inputs: USDrawdownYearInput) -> list[str]:
         )
     if inputs.state == "CO":
         caveats.extend(_colorado_caveats(inputs, savings))
+    if inputs.state in SOLE_INCOME_SUPPLEMENTS and investment_income > 0:
+        name, law, who_must = SOLE_INCOME_SUPPLEMENTS[inputs.state]
+        # Income from SSI's sources that the reform leaves in.
+        without_income = [
+            person.social_security
+            + person.pension_income
+            + person.government_pension_income
+            + person.earnings
+            <= 0
+            for _, person in people
+        ]
+        if who_must(without_income) and (result is None or _ssi_pays(result)):
+            caveats.append(
+                f"{name} goes only to SSI recipients with no other income ({law}). PolicyEngine-US tests that against SSI’s income sources, so when we take interest and dividends out of SSI income, the test leaves them out too, and the page can show the supplement though you have interest or dividends. The state may not pay it."
+            )
     return caveats
+
+
+def _ssi_pays(result: USDrawdownYearResult) -> bool:
+    """Whether SSI pays at the chosen draw or with no draw."""
+    return any(
+        outcome.benefits_by_program.get("ssi", 0.0) > 0
+        for outcome in (result.at_chosen_draw, result.with_no_draw)
+    )
 
 
 def _retirement_balance(person: USDrawdownPerson) -> float:
@@ -344,7 +383,7 @@ def caveats_for(
         "We assume everyone on Medicare has Part D drug coverage and so pays its income-related amount too.",
         "We treat every dividend as qualified.",
     ]
-    caveats.extend(_ssi_caveats(inputs))
+    caveats.extend(_ssi_caveats(inputs, result))
     caveats.extend(note.caveat for note in coverage_notes(inputs))
     if inputs.draw_source == "roth" or any(
         person.roth_balance > 0 for _, person in inputs.people
