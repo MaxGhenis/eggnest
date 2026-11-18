@@ -679,10 +679,11 @@ class TestMarginalTaxRate:
 
     def test_marginal_rate_matches_policyengine_net_income_change(self):
         # Compared against two fresh PolicyEngine simulations rather than the
-        # PolicyEngine-US ``marginal_tax_rate`` variable: in policyengine-us
-        # 2.15.16 that variable returns -4.70 for this household because its
-        # branch finds $7,475 of Ohio TANF that a fresh simulation at the same
-        # $29,000 of wages does not.
+        # PolicyEngine-US ``marginal_tax_rate`` variable: observed on
+        # policyengine-us 2.15.16, that variable returned -4.70 for this
+        # household because its branch found $7,475 of Ohio TANF that a fresh
+        # simulation at the same $29,000 of wages did not. Not yet checked on
+        # 2.145.6.
         household, situation = _ohio_single_parent()
         year = household.year
         raised = copy.deepcopy(situation)

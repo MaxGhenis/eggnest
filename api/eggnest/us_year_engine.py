@@ -30,14 +30,17 @@ It decides what each PolicyEngine-US input holds (``build_situation``):
   sold) is split evenly between a married couple, as from jointly held
   accounts, so each spouse's own state exclusions apply. Household savings
   (brokerage and cash balances) sit with the first person. Most programs that
-  test savings add up the couple's or household's, but two PolicyEngine-US
-  tests read each person's own figure (``own_savings``): Colorado's Old Age
-  Pension (``co_oap_eligible``), which can then pay a spouse whose own figure
-  falls under the couple limit when the couple's together exceeds it, and
-  Maryland's Public Assistance to Adults (``md_paa_eligible``), which applies
-  only in a care facility. PolicyEngine-US also deems the other spouse's
-  unearned income above the Old Age Pension's grant standard to the spouse
-  it pays (``co_oap_deemed_income``), retirement withdrawals included.
+  test savings add up the couple's or household's. Seven PolicyEngine-US
+  programs read one spouse's own figure (``own_savings``), at least in some
+  cases, and only Colorado's Old Age Pension (``co_oap_eligible``) can pay
+  these households: it can pay a spouse whose own figure falls under the
+  couple limit when the couple's together exceeds it. The other six, such as
+  Maryland's Public Assistance to Adults (``md_paa_eligible``), pay only in a
+  care setting or certified placement the calculator never sets
+  (docs/us-drawdown-year.md names them). PolicyEngine-US also deems the
+  other spouse's unearned income above the Old Age Pension's grant standard
+  to the spouse it pays (``co_oap_deemed_income``), retirement withdrawals
+  included.
 
 Since SSI counts those balances as resources, the calculator reads a
 withdrawal from them as a resource changing form, which is not income. The

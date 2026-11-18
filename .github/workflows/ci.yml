@@ -79,9 +79,9 @@ jobs:
 
       # PolicyEngine memory accumulates over a pytest session and one full
       # run exhausts the 16GB runner (see the [mem] probe history). The
-      # US simulator files are the heavy ones: on policyengine-us 2.15.16 a
-      # single test there peaks near 9GB, so two xdist workers holding two
-      # of them overflow the runner. They each run alone, one process per
+      # US simulator files are the heavy ones: observed on policyengine-us
+      # 2.15.16, a single test there peaks near 9GB, so two xdist workers
+      # holding two of them overflow the runner. They each run alone, one process per
       # file; the rest run as two sequential shards (memory resets between
       # shards) with two xdist workers inside each.
       - name: Run tests

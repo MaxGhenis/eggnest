@@ -35,6 +35,18 @@ amount of money comes in rounded to the cent, half a cent up, on the decimal
 it prints as, which is what the page's fields show: 1.005 becomes $1.01 and
 0.125 becomes 13 cents (`api/eggnest/money.py`).
 
+PolicyEngine-US holds amounts as 32-bit floats (policyengine-core 3.36.1 maps
+float variables to `numpy.float32`), inputs and results alike, so it doesn't
+see every cent. Below $131,072 neighbouring float32 values sit at most 1/128
+of a dollar apart, so each cent reaches it as its own value, within 0.4
+cents. From $131,072 to $262,144 they sit 1/64 of a dollar apart: the engine
+sees a draw up to 0.75 cents off, and two draws a cent apart can reach it as
+one ($250,000.01 and $250,000.02 both arrive as $250,000.015625). The spacing
+doubles at each power of two above that: 3.125 cents from $262,144, 25 cents
+from $2,097,152 and $8 at the $100 million the inputs allow. The calculator
+still asks for each draw at a whole cent and adds the draw itself to money
+to spend; only what PolicyEngine-US figures from it sees the rounded draw.
+
 ## What decides each number
 
 PolicyEngine-US computes every tax and benefit, and Eggnest holds no tax or
@@ -133,11 +145,18 @@ counts interest, dividends and capital gains), then apply each spouse's own
 exclusion. Federal tax and SNAP read the couple's or household's total, so
 the split leaves them as they were; SSI and the programs that follow its income
 rules leave interest and dividends out (below). Cash and investment balances
-sit with the first person. The SSI and Medicare Savings Program resource tests
-add up the couple's resources, but two PolicyEngine-US tests read each
-person's own `ssi_countable_resources`: Colorado's Old Age Pension
-(`co_oap_eligible`) and Maryland's Public Assistance to Adults
-(`md_paa_eligible`, only in a care facility). Colorado counts the couple's
+sit with the first person. The SSI, Medicaid and Medicare Savings Program
+resource tests add up the couple's resources, and so do most state programs
+that read `ssi_countable_resources`. Seven PolicyEngine-US programs read one
+spouse's own figure, at least in some cases, and only Colorado's Old Age
+Pension (`co_oap_eligible`) can pay the calculator's households. The other
+six pay only in a care setting or certified placement that the calculator
+never sets: Maryland's Public Assistance to Adults (`md_paa_eligible`),
+North Carolina's Special Assistance (`nc_sa_eligible`), Virginia's
+Auxiliary Grant (`va_ag_eligible`), Ohio's Residential State Supplement
+(`oh_rss`), South Dakota's supplemental care payment (`sd_ssp_care`) and
+Iowa's State Supplementary Assistance in residential care
+(`ia_ssa_eligible`). Colorado counts the couple's
 resources together against its limit for a married client (9 CCR 2503-5
 3.520.72 A), so for a Colorado couple with savings the page can show an Old
 Age Pension that Colorado wouldn't pay; a caveat says so. Splitting the
@@ -329,9 +348,13 @@ Social Security sets the income-related part of each person's 2028 Part B and
 Part D premiums from their 2026 income (42 USC 1395r(i)(4)). The calculator
 asks PolicyEngine-US for 2028:
 each enrolled person's Part B premium less the base premium, plus
-`income_adjusted_part_d_premium_surcharge`, against
-`medicare_irmaa_magi_two_years_prior`, which adds tax-exempt interest to 2026
-adjusted gross income.
+`income_adjusted_part_d_premium_surcharge`. Both premiums read
+`medicare_irmaa_magi`, which is `medicare_irmaa_magi_two_years_prior` while
+`gov.simulation.medicare_irmaa_uses_current_year_income` is false, as it is
+by default and here. For the calculator's households, whose inputs start in
+2026, that is 2026's `medicare_irmaa_tax_year_magi`: adjusted gross income
+plus tax-exempt interest. Medicare income on the page reads
+`medicare_irmaa_magi_two_years_prior` directly.
 
 CMS hasn't set the 2028 lines and amounts, so PolicyEngine-US projects them
 (PolicyEngine-US PR #10103). The lines are the $85,000, $107,000, $133,500
@@ -485,10 +508,11 @@ here.
 ## Deployment
 
 The calculator needs `policyengine-us`, which `api/pyproject.toml` requires at
-2.15.16 or later and `api/uv.lock` pins at 2.15.16. The Modal image installs its
-own list in `api/modal_app.py`, including `policyengine-us>=2.15.16`, on Python
-3.11. The page calls the API at `NEXT_PUBLIC_API_URL`, tells search engines not
-to index it, and no other page links to it.
+2.145.6 or later and `api/uv.lock` pins at 2.145.6, with policyengine-core
+3.36.1. The Modal image installs its own list in `api/modal_app.py`, including
+`policyengine-us>=2.145.6`, on Python 3.11. The page calls the API at
+`NEXT_PUBLIC_API_URL`, tells search engines not to index it, and no other page
+links to it.
 
 ## Invariants and tests
 
@@ -552,8 +576,11 @@ law (Rev. Proc. 2025-32, 26 USC 86 and 151(d)(5)(C)), and the Medicare steps
 against PolicyEngine-US's projected 2028 lines and amounts, worked from 42 USC
 1395r(i)(5), 1395w-113(a)(7) and the Medicare Trustees' projected premiums. It
 also ties money to `household_net_income`, checks that one simulation of many
-households gives each the result it gets alone, and follows each kind of draw
-to the programs that count it.
+households gives each the result it gets alone, follows each kind of draw to
+the programs that count it, and checks California's Medicare Savings Program
+asset limits of $130,000 and $195,000 (DHCS ACWDL 25-27), with the SNAP
+medical expense the Part B premium becomes past them. None of its checks
+depends on the engine telling apart two draws a cent apart above $131,072.
 
 `app/src/lib/us-drawdown.test.ts` tests the page's arithmetic with fast-check
 and checks it against runs recorded from the real engine, and
