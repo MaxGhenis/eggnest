@@ -38,7 +38,6 @@ from eggnest.core.us_household_resources import (
     run_us_household_resources,
 )
 from eggnest.household import (
-    CENT,
     FLOAT32_RELATIVE_ROUNDING,
     HouseholdCalculator,
     _itemize,
@@ -87,44 +86,24 @@ UNITEMIZED_KEYS = {
 }
 
 
-def _reference(situation: dict, year: int) -> dict[str, float]:
+# Wisconsin's retirement income exclusion: PolicyEngine-US's election and the
+# usual path's parts, for the guards in TestStateElections.
+WISCONSIN_VARIABLES = [
+    "wi_retirement_income_exclusion_elected",
+    "wi_income_tax_before_credits",
+    "wi_non_refundable_credits",
+    "wi_earned_income_credit",
+    "wi_refundable_credits",
+]
+
+
+def _reference(situation: dict, year: int, extra=()) -> dict[str, float]:
     """PolicyEngine-US aggregates for a situation, from a fresh simulation."""
     sim = Simulation(situation=situation)
     return {
         variable: float(sim.calculate(variable, year).sum())
-        for variable in REFERENCE_VARIABLES
+        for variable in [*REFERENCE_VARIABLES, *extra]
     }
-
-
-def _state_rows(ref: dict[str, float]) -> tuple[float, float]:
-    """The state tax row and state refundable credits EggNest should report.
-
-    Normally the before-refundable tax and the refundable credits. Where
-    state_income_tax applies an election the before-refundable figure ignores
-    (Wisconsin's retirement income exclusion, from 2025, ages 67+), the
-    election path applies no credits, so the row is that path's tax and the
-    credits are forfeited.
-    """
-    after = ref["state_income_tax"]
-    before = ref["state_income_tax_before_refundable_credits"]
-    credits = ref["household_refundable_state_tax_credits"]
-    if after < before - credits - (CENT + FLOAT32_RELATIVE_ROUNDING * abs(before)):
-        return max(after, 0.0), max(-after, 0.0)
-    return before, credits
-
-
-def _state_election_adjustment(ref: dict[str, float]) -> float:
-    """EggNest's net state tax minus the one household_net_income uses.
-
-    household_net_income nets state_income_tax_before_refundable_credits
-    against the refundable credits, so it misses the Wisconsin exclusion.
-    Zero elsewhere, and never positive.
-    """
-    row, credits = _state_rows(ref)
-    return (row - credits) - (
-        ref["state_income_tax_before_refundable_credits"]
-        - ref["household_refundable_state_tax_credits"]
-    )
 
 
 def _expected_net_income(ref: dict[str, float]) -> float:
@@ -133,7 +112,6 @@ def _expected_net_income(ref: dict[str, float]) -> float:
         ref["household_net_income"]
         - ref["household_health_benefits"]
         + ref["household_health_costs"]
-        - _state_election_adjustment(ref)
     )
 
 
@@ -174,7 +152,6 @@ def assert_net_income_identity(
         + non_credit_benefits
         + ref["household_refundable_tax_credits"]
         - ref["household_tax_before_refundable_credits"]
-        - _state_election_adjustment(ref)
     )
     assert result.net_income == pytest.approx(identity, abs=DOLLAR)
 
@@ -205,29 +182,23 @@ def assert_net_income_identity(
     assert result.federal_income_tax == pytest.approx(
         ref["income_tax_before_refundable_credits"], abs=DOLLAR
     )
-    state_row, state_credits = _state_rows(ref)
     assert result.total_taxes == pytest.approx(
-        ref["household_tax_before_refundable_credits"]
-        + state_row
-        - ref["state_income_tax_before_refundable_credits"],
-        abs=DOLLAR,
+        ref["household_tax_before_refundable_credits"], abs=DOLLAR
     )
-    # The state row keeps elections state_income_tax applies; they only ever
-    # lower tax, and only Wisconsin's retirement income exclusion exists.
-    assert result.state_income_tax == pytest.approx(state_row, abs=DOLLAR)
+    # The state row is PolicyEngine-US's tax before refundable credits, which
+    # applies any state election (Wisconsin's retirement income exclusion);
+    # less the state refundable credits, it is PolicyEngine-US's
+    # state_income_tax.
+    assert result.state_income_tax == pytest.approx(
+        ref["state_income_tax_before_refundable_credits"], abs=DOLLAR
+    )
     assert result.state_income_tax - result.benefits.get(
         "household_refundable_state_tax_credits", 0.0
     ) == pytest.approx(ref["state_income_tax"], abs=DOLLAR)
-    assert _state_election_adjustment(ref) <= DOLLAR
-    if not (household.state == "WI" and household.year >= 2025):
-        assert abs(_state_election_adjustment(ref)) <= DOLLAR
 
     # 5. ... and refundable credits are counted once, inside benefits.
     assert result.refundable_tax_credits == pytest.approx(
-        ref["household_refundable_tax_credits"]
-        - ref["household_refundable_state_tax_credits"]
-        + state_credits,
-        abs=DOLLAR,
+        ref["household_refundable_tax_credits"], abs=DOLLAR
     )
     assert result.total_benefits == pytest.approx(
         non_credit_benefits + computed_income + result.refundable_tax_credits,
@@ -517,12 +488,10 @@ class TestCreditsCountedOnce:
 
 
 class TestStateElections:
-    """State tax keeps elections that household_net_income misses."""
+    """State tax follows the path PolicyEngine-US elects, which
+    household_net_income nets."""
 
     def test_wisconsin_retirement_income_exclusion(self):
-        # In policyengine-us 2.15.16, state_income_tax for this retiree is $41
-        # with the exclusion, while household_net_income charges the $1,078
-        # before-exclusion figure.
         year = 2026
         household = HouseholdInput(
             state="WI",
@@ -537,11 +506,13 @@ class TestStateElections:
             ],
         )
         calc = HouseholdCalculator()
-        ref = _reference(calc._build_situation(household), year)
-        # Guard: the example exercises the exclusion.
+        ref = _reference(calc._build_situation(household), year, WISCONSIN_VARIABLES)
+        # Guard: PolicyEngine-US elects the exclusion, and the usual tax it
+        # replaces ($1,072.94 on policyengine-us 2.145.6) is well above it.
+        assert ref["wi_retirement_income_exclusion_elected"] == 1
         assert (
-            ref["state_income_tax"] + ref["household_refundable_state_tax_credits"]
-            < ref["state_income_tax_before_refundable_credits"] - 100
+            ref["wi_income_tax_before_credits"] - ref["wi_non_refundable_credits"]
+            > ref["state_income_tax_before_refundable_credits"] + 100
         )
 
         result = calc.calculate(household)
@@ -549,15 +520,20 @@ class TestStateElections:
         assert result.state_income_tax - result.benefits.get(
             "household_refundable_state_tax_credits", 0.0
         ) == pytest.approx(ref["state_income_tax"], abs=DOLLAR)
-        # Independent of the formula: $41.30 in policyengine-us 2.15.16.
-        # Re-verify this figure when PolicyEngine-US is upgraded.
-        assert result.state_income_tax == pytest.approx(41.30, abs=DOLLAR)
+        # From policyengine-us 2.145.6's 2026 parameters: Wisconsin income is
+        # the $40,000 pension (wi_agi), and the $24,000 exclusion leaves
+        # $16,000. Less the $13,960 single standard deduction (its phase-out
+        # starts at $20,120) and the $700 and $250 exemptions, $1,090 at 3.5%
+        # is $38.15. Re-verify this figure when PolicyEngine-US is upgraded.
+        assert result.state_income_tax == pytest.approx(38.15, abs=DOLLAR)
         assert_net_income_identity(household, result, ref)
 
-    def test_wisconsin_exclusion_forfeits_refundable_credits(self):
-        # The exclusion path applies no credits. Here it wins ($0 tax) over
-        # the standard path ($691.63 before a $17.54 refundable credit), so
-        # neither the tax row nor the benefits may show the $17.54.
+    def test_wisconsin_exclusion_bars_the_earned_income_credit(self):
+        # Claiming the exclusion bars every credit listed under Wis. Stat.
+        # 71.07 (71.05(6)(b)54m.d), the earned income credit (71.07(9e))
+        # among them. PolicyEngine-US 2.145.6 elects it here ($0 tax) over the
+        # usual path ($685.50 before a $17.54 earned income credit), so
+        # neither the tax row nor the benefits show the $17.54.
         year = 2026
         household = HouseholdInput(
             state="WI",
@@ -574,21 +550,18 @@ class TestStateElections:
             ],
         )
         calc = HouseholdCalculator()
-        ref = _reference(calc._build_situation(household), year)
-        # Guard: a refundable credit exists and the exclusion wins.
-        assert ref["household_refundable_state_tax_credits"] > 1
-        assert ref["state_income_tax"] < (
-            ref["state_income_tax_before_refundable_credits"]
-            - ref["household_refundable_state_tax_credits"]
-            - 100
+        ref = _reference(calc._build_situation(household), year, WISCONSIN_VARIABLES)
+        # Guard: PolicyEngine-US elects the exclusion over a usual path that
+        # has an earned income credit, and the elected path counts none.
+        assert ref["wi_retirement_income_exclusion_elected"] == 1
+        assert ref["wi_earned_income_credit"] > 1
+        assert ref["wi_refundable_credits"] == pytest.approx(0.0, abs=0.01)
+        assert (
+            ref["wi_income_tax_before_credits"] - ref["wi_non_refundable_credits"] > 100
         )
 
         result = calc.calculate(household)
 
-        assert result.state_income_tax == pytest.approx(
-            max(ref["state_income_tax"], 0.0), abs=0.01
-        )
-        # Independent of the formula: $0 in policyengine-us 2.15.16.
         assert result.state_income_tax == pytest.approx(0.0, abs=0.01)
         assert "household_refundable_state_tax_credits" not in result.benefits
         assert_net_income_identity(household, result, ref)
