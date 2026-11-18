@@ -19,9 +19,20 @@ income must equal PolicyEngine's with health benefits and costs removed:
                  + refundable credits (federal and state, counted once)
                  - tax before refundable credits
 
+Health coverage includes the premium tax credit (26 USC 36B), which pays
+toward marketplace premiums. PolicyEngine-US 2.145.6 counts the credit a tax
+unit uses (``premium_tax_credit_in_force``) among
+``household_refundable_tax_credits``, so household_net_income holds it, and
+the identity takes it out with the health benefits; policyengine-us 2.15.16
+counted it as a health benefit (``assigned_aca_ptc``). The identity keeps
+local refundable credits, which no household here gets (it has no county,
+so PolicyEngine-US places it outside New York City and Montgomery County),
+so a local credit Eggnest dropped would show as a gap.
+
 These tests compare EggNest against PolicyEngine-US aggregates computed in a
 separate simulation, so any credit counted twice, or any tax or benefit that
-EggNest drops, shows up as a gap.
+EggNest drops, shows up as a gap. A household that uses the premium tax
+credit has it left out of net income.
 """
 
 import copy
@@ -59,6 +70,8 @@ REFERENCE_VARIABLES = [
     "household_health_benefits",
     "household_health_costs",
     "household_refundable_tax_credits",
+    "premium_tax_credit_in_force",
+    "household_refundable_local_tax_credits",
     "household_tax_before_refundable_credits",
     "household_refundable_state_tax_credits",
     "state_income_tax",
@@ -107,12 +120,20 @@ def _reference(situation: dict, year: int, extra=()) -> dict[str, float]:
 
 
 def _expected_net_income(ref: dict[str, float]) -> float:
-    """PolicyEngine household net income with health coverage excluded."""
+    """PolicyEngine household net income with health coverage excluded,
+    the premium tax credit included."""
     return (
         ref["household_net_income"]
         - ref["household_health_benefits"]
         + ref["household_health_costs"]
+        - ref["premium_tax_credit_in_force"]
     )
+
+
+def _refundable_credits(ref: dict[str, float]) -> float:
+    """PolicyEngine's refundable credits without the premium tax credit,
+    which Eggnest leaves out with health coverage."""
+    return ref["household_refundable_tax_credits"] - ref["premium_tax_credit_in_force"]
 
 
 def assert_net_income_identity(
@@ -150,7 +171,7 @@ def assert_net_income_identity(
         ref["household_market_income"]
         + social_security
         + non_credit_benefits
-        + ref["household_refundable_tax_credits"]
+        + _refundable_credits(ref)
         - ref["household_tax_before_refundable_credits"]
     )
     assert result.net_income == pytest.approx(identity, abs=DOLLAR)
@@ -196,9 +217,13 @@ def assert_net_income_identity(
         "household_refundable_state_tax_credits", 0.0
     ) == pytest.approx(ref["state_income_tax"], abs=DOLLAR)
 
-    # 5. ... and refundable credits are counted once, inside benefits.
+    # 5. ... and refundable credits are counted once, inside benefits, all
+    # but the premium tax credit, which no benefit line holds.
     assert result.refundable_tax_credits == pytest.approx(
-        ref["household_refundable_tax_credits"], abs=DOLLAR
+        _refundable_credits(ref), abs=DOLLAR
+    )
+    assert not {"aca_ptc", "used_aca_ptc", "premium_tax_credit_in_force"} & set(
+        result.benefits
     )
     assert result.total_benefits == pytest.approx(
         non_credit_benefits + computed_income + result.refundable_tax_credits,
@@ -485,6 +510,50 @@ class TestCreditsCountedOnce:
         # The old keys, which mixed the whole CTC into benefits, are gone.
         assert "child_tax_credit" not in result.benefits
         assert "benefits.child_tax_credit" not in result.output_citations
+
+
+class TestPremiumTaxCredit:
+    """The premium tax credit stays out of net income with health coverage."""
+
+    def test_premium_tax_credit_is_left_out_of_net_income(self):
+        """A 2026 Texas single aged 40 with $40,000 of wages, no employer
+        coverage, Medicaid or Medicare, enrolls in marketplace coverage by
+        PolicyEngine-US's default and uses the premium tax credit (26 USC
+        36B). PolicyEngine-US 2.145.6 counts the credit used in
+        household_net_income (premium_tax_credit_in_force); Eggnest leaves it
+        out with health coverage, as its assumptions say, so its net income is
+        PolicyEngine-US's less the credit. Not yet run: when the guard fails,
+        pick a household that uses the credit."""
+        household = HouseholdInput(
+            state="TX",
+            year=2026,
+            people=[
+                PersonInput(age=40, employment_income=40_000, is_tax_unit_head=True)
+            ],
+        )
+        situation = _hand_built(
+            2026,
+            "TX",
+            "SINGLE",
+            {
+                "head": {
+                    "age": 40,
+                    "employment_income": 40_000,
+                    "is_tax_unit_head": True,
+                }
+            },
+        )
+        ref = _reference(situation, household.year)
+        # Guard: the household uses the credit.
+        assert ref["premium_tax_credit_in_force"] > DOLLAR
+
+        result = HouseholdCalculator().calculate(household)
+
+        assert_net_income_identity(household, result, ref)
+        assert result.net_income == pytest.approx(
+            ref["household_net_income"] - ref["premium_tax_credit_in_force"],
+            abs=DOLLAR,
+        )
 
 
 class TestStateElections:

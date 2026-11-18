@@ -15,6 +15,12 @@ The rows follow PolicyEngine-US ``household_net_income``:
   refundable tax credits, plus market income PolicyEngine computes that the
   user did not enter (the Alaska Permanent Fund Dividend).
 
+The premium tax credit (26 USC 36B) pays toward marketplace premiums, so it
+counts here as health coverage and net income leaves it out. PolicyEngine-US
+2.145.6 counts the credit a household uses in ``household_net_income``
+(``household_refundable_tax_credits`` adds ``premium_tax_credit_in_force``), so
+for such a household net income is PolicyEngine-US's less that credit.
+
 Refundable credits are counted once, as benefits. PolicyEngine's ``income_tax``
 already subtracts them, so it does not feed a tax row, and the state row is the
 tax before them.
