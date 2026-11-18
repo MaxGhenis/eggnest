@@ -132,8 +132,9 @@ def test_medicare_steps_follow_projected_2028_lines_and_amounts():
     tier.
 
     CMS hasn't set the 2028 lines, so these are PolicyEngine-US's projections:
-    42 USC 1395r(i)(5)'s $85,000, $107,000, $133,500 and $160,000 times average
-    CPI-U for September 2026 to August 2027 over September 2017 to August 2018
+    42 USC 1395r(i)(3)(C)(i)(III)'s $85,000, $107,000, $133,500 and $160,000,
+    indexed under (i)(5): times average CPI-U for September 2026 to August 2027
+    over September 2017 to August 2018
     (337.463 / 249.280, with October 2026's figure standing in for the ten
     months BLS hadn't published), rounded to the nearest $1,000, plus $1; and
     $500,000 times the same average over September 2025 to August 2026's

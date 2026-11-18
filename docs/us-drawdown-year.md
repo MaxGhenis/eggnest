@@ -257,11 +257,11 @@ each enrolled person's Part B premium less the base premium, plus
 adjusted gross income.
 
 CMS hasn't set the 2028 lines and amounts, so PolicyEngine-US projects them
-(PolicyEngine-US PR #10103). The lines are 42 USC 1395r(i)(5)'s $85,000,
-$107,000, $133,500 and $160,000 raised by average CPI-U for the 12 months
-ending August 2027 over the 12 months ending August 2018, and $500,000 raised
-by the same average over the 12 months ending August 2026 (1395r(i)(5)(C)(ii)),
-each rounded to the nearest $1,000. PolicyEngine-US gives each month BLS
+(PolicyEngine-US PR #10103). The lines are the $85,000, $107,000, $133,500
+and $160,000 of 42 USC 1395r(i)(3)(C)(i)(III), raised under (i)(5) by average
+CPI-U for the 12 months ending August 2027 over the 12 months ending August
+2018, and its $500,000 raised by the same average over the 12 months ending
+August 2026 ((i)(5)(C)(ii)), each rounded to the nearest $1,000. PolicyEngine-US gives each month BLS
 hadn't published the latest month's figure: on 2.145.6, October 2026's, for ten
 of the twelve months, so its lines count no inflation after October 2026. The
 Part B amounts keep CMS's 2026 multiples of the standard premium and grow with
