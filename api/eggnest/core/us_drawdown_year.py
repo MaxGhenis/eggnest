@@ -10,10 +10,11 @@ from eggnest.drawdown_us import citations, coverage_notes, run_us_drawdown_year
 from eggnest.models_us_drawdown import (
     MEDICARE_AGE,
     MEDICARE_PREMIUM_LAG_YEARS,
+    USDrawdownPerson,
     USDrawdownYearInput,
     USDrawdownYearResult,
 )
-from eggnest.us_year_engine import medicare_published_year
+from eggnest.us_year_engine import medicare_published_year, own_savings
 
 from .schemas import (
     SCENARIO_SCHEMA_VERSION,
@@ -31,6 +32,11 @@ OUTPUT_KEY = "us_drawdown_year_result"
 # the sole beneficiary is a spouse more than 10 years younger
 # (26 CFR 1.401(a)(9)-9; IRS Publication 590-B).
 _JOINT_TABLE_AGE_GAP = 10
+# Colorado's Old Age Pension resource limits (9 CCR 2503-5 3.520.72 A.1-A.2).
+# PolicyEngine-US's co_oap_eligible tests each person's own figure against
+# the limit for their claim, the couple's when both spouses are aged, as every
+# couple here is.
+COLORADO_OAP_LIMITS = {"single": 2_000.0, "couple": 3_000.0}
 
 
 def build_us_drawdown_year_scenario(
@@ -251,9 +257,36 @@ def _ssi_caveats(inputs: USDrawdownYearInput) -> list[str]:
         caveats.append(
             "SSI leaves out interest and dividends only when they come from savings it counts (42 USC 1382a(b)(23)), and we leave out all you enter. You entered interest or dividends but no cash or investments, so enter the savings they come from, or SSI here may be too high."
         )
-    if inputs.state == "CO" and inputs.spouse is not None and savings > 0:
+    if inputs.state == "CO":
+        caveats.extend(_colorado_caveats(inputs, savings))
+    return caveats
+
+
+def _retirement_balance(person: USDrawdownPerson) -> float:
+    return person.traditional_balance + person.roth_balance
+
+
+def _colorado_caveats(inputs: USDrawdownYearInput, savings: float) -> list[str]:
+    """Where Colorado's Old Age Pension, as PolicyEngine-US runs it, can differ
+    from Colorado's rules for these inputs."""
+    caveats = []
+    people = inputs.people
+    limit = COLORADO_OAP_LIMITS["couple" if inputs.spouse is not None else "single"]
+    # Those whose own savings PolicyEngine-US finds within the limit.
+    within = [
+        who for who, person in people if own_savings(inputs, who, person) <= limit
+    ]
+    if inputs.spouse is not None and savings > 0:
+        caveat = "Colorado adds up a couple’s savings for the Old Age Pension’s limit (9 CCR 2503-5 3.520.72 A), but PolicyEngine-US tests each spouse’s own savings against it. We put the cash and investments you share on you, so the page can show an Old Age Pension for one of you that Colorado wouldn’t pay."
+        # PolicyEngine-US deems the other spouse's unearned income, retirement
+        # withdrawals included, to the spouse it pays (co_oap_deemed_income).
+        other = {"you": inputs.spouse, "spouse": inputs.you}
+        if any(_retirement_balance(other[who]) > 0 for who in within):
+            caveat += " PolicyEngine-US also counts the other spouse’s unearned income above $1,032 a month toward that pension (3.534 B), retirement-account withdrawals included, so it can fall as that spouse takes money from a retirement account."
+        caveats.append(caveat)
+    if within and any(_retirement_balance(person) > 0 for _, person in people):
         caveats.append(
-            "Colorado adds up a couple’s savings for the Old Age Pension’s limit (9 CCR 2503-5 3.520.72 A), but PolicyEngine-US tests each spouse’s own savings against it. We put the cash and investments you share on you, so the page can show an Old Age Pension for one of you that Colorado wouldn’t pay."
+            "PolicyEngine-US counts IRA, 401(k) and Roth withdrawals as income for Colorado’s Old Age Pension, and we keep that, though we don’t count them for SSI. Colorado counts pension and retirement payments as income (9 CCR 2503-5 3.520.785 B.2), and until February 2026 its rules said money moved from your own retirement account is income (3.510); the current rules don’t say how a withdrawal you choose counts. Colorado counts income in the month you receive it, though it averages over 12 months income it expects but whose amount varies (3.520.781 G), while we spread a withdrawal over the year, so a one-time withdrawal may lower the pension in fewer months than we show. A pension under $189 a month is raised to $189 (3.530 C, 3.532 B), so a small withdrawal can end a payment worth more than the withdrawal."
         )
     return caveats
 

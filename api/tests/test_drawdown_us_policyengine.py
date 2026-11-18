@@ -13,6 +13,11 @@
   too.
 - A withdrawal from a retirement account SSI counts as a resource leaves SSI
   unchanged (20 CFR 416.1103(c)), while SNAP still counts it as income.
+- Colorado's Old Age Pension, which reads its own income sources, counts a
+  withdrawal, traditional or Roth, from the owner and, through deeming, from
+  the other spouse, while SSI stays as it was; and it tests each spouse's own
+  savings. Each case pins PolicyEngine-US's figures and the caveat that
+  explains them.
 - One simulation of many households gives each household the result it gets
   in a simulation of its own.
 - Each kind of draw reaches the programs the way ``us_year_engine`` says, and
@@ -649,7 +654,7 @@ def test_colorado_old_age_pension_tests_each_spouse_alone():
     own figure is $0 and PolicyEngine-US pays the spouse $6,504. The page
     carries a caveat for it. When this fails, PolicyEngine-US has started
     adding up the couple's resources: drop the Colorado caveat
-    (core.us_drawdown_year._ssi_caveats)."""
+    (core.us_drawdown_year._colorado_caveats)."""
     inputs = USDrawdownYearInput.model_validate(
         {
             "state": "CO",
@@ -664,7 +669,84 @@ def test_colorado_old_age_pension_tests_each_spouse_alone():
     assert arrays.programs["household_state_benefits"][0] == pytest.approx(
         6_504.0, abs=DOLLAR
     )
-    assert [c for c in caveats_for(inputs) if "Old Age Pension" in c]
+    assert [c for c in caveats_for(inputs) if "3.520.72 A" in c]
+
+
+@pytest.mark.parametrize(
+    ("source", "draws", "pension"),
+    [
+        ("traditional", [0.0, 400.0, 600.0], [2_268.0, 2_268.0, 0.0]),
+        ("roth", [0.0, 600.0], [2_268.0, 0.0]),
+    ],
+)
+def test_colorado_old_age_pension_counts_a_retirement_withdrawal(
+    source, draws, pension
+):
+    """PolicyEngine-US's Old Age Pension reads its own income sources
+    (gov.states.co.ssa.oap.income.sources.unearned), which hold
+    retirement_distributions, Roth ones included, and which the SSI reform
+    leaves alone. A Colorado single born 1956 with $6,000 of Social Security
+    and $1,500 in an IRA or a Roth IRA: SSI is 12 x ($994 - ($500 - $20)) =
+    $6,168 at every draw. The pension's grant is $1,032 less ($514 of SSI plus
+    $480 of other countable income) = $38 a month, raised to the $189 floor
+    (9 CCR 2503-5 3.530 C, 3.532 B), so $2,268. A $400 withdrawal adds $33.33
+    a month and keeps the floor; $600 adds $50, which ends the grant. The
+    withdrawal caveat says so. The figures are from the colorado checker's
+    run of ENGINE.evaluate on these inputs (PolicyEngine-US 2.145.6). When
+    this fails with $2,268 at $600, PolicyEngine-US has stopped counting
+    withdrawals for the pension: drop the withdrawal caveat and the docs'
+    Colorado paragraph."""
+    balance = "traditional_balance" if source == "traditional" else "roth_balance"
+    inputs = USDrawdownYearInput.model_validate(
+        {
+            "state": "CO",
+            "you": {"birth_year": 1956, "social_security": 6_000.0, balance: 1_500.0},
+            "draw_source": source,
+            "draw_amount": 0.0,
+        }
+    )
+    arrays = ENGINE.evaluate(inputs, np.array(draws))
+    assert list(arrays.programs["ssi"]) == pytest.approx(
+        [6_168.0] * len(draws), abs=DOLLAR
+    )
+    assert list(arrays.programs["household_state_benefits"]) == pytest.approx(
+        pension, abs=DOLLAR
+    )
+    assert [c for c in caveats_for(inputs) if "3.520.785 B.2" in c]
+
+
+def test_colorado_old_age_pension_counts_the_other_spouses_withdrawals():
+    """A Colorado couple born 1956: you have $12,000 of Social Security and
+    $200,000 in an IRA, your spouse $6,000 of Social Security and no savings.
+    Colorado would pay neither of you, since the couple's savings exceed
+    $3,000 (9 CCR 2503-5 3.520.72 A), but PolicyEngine-US tests your spouse's
+    own $0 and pays them 12 x ($1,032 - ($500 - $10)) = $6,504 with no
+    withdrawal. It deems your unearned income above the $1,032 grant
+    standard to your spouse (3.534 B), withdrawals included: a $6,000
+    withdrawal deems $468 a month and leaves a $74 grant, raised to the $189
+    floor ($2,268); $12,000 deems $968, which ends it. The figures are from
+    the colorado researcher's run of these inputs through Eggnest's
+    simulation (PolicyEngine-US 2.145.6). The couple caveat carries the
+    deeming sentence. When this fails, PolicyEngine-US has changed how it
+    tests or deems a spouse: revisit both Colorado caveats."""
+    inputs = USDrawdownYearInput.model_validate(
+        {
+            "state": "CO",
+            "filing_status": "married_filing_jointly",
+            "you": {
+                "birth_year": 1956,
+                "social_security": 12_000.0,
+                "traditional_balance": 200_000.0,
+            },
+            "spouse": {"birth_year": 1956, "social_security": 6_000.0},
+            "draw_amount": 0.0,
+        }
+    )
+    arrays = ENGINE.evaluate(inputs, np.array([0.0, 6_000.0, 12_000.0]))
+    assert list(arrays.programs["household_state_benefits"]) == pytest.approx(
+        [6_504.0, 2_268.0, 0.0], abs=DOLLAR
+    )
+    assert [c for c in caveats_for(inputs) if "3.534 B" in c]
 
 
 @pytest.mark.parametrize("state", ["MD", "RI"])

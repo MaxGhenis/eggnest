@@ -142,6 +142,11 @@ resources together against its limit for a married client (9 CCR 2503-5
 3.520.72 A), so for a Colorado couple with savings the page can show an Old
 Age Pension that Colorado wouldn't pay; a caveat says so. Splitting the
 savings evenly would make that worse, so they stay with the first person.
+PolicyEngine-US also deems the other spouse's unearned income above the
+$1,032 grant standard to the spouse it pays (`co_oap_deemed_income`; 9 CCR
+2503-5 3.534 B), retirement-account withdrawals included, so that pension can
+fall as the other spouse withdraws from a retirement account; the caveat says
+that too where the other spouse has a retirement balance.
 
 What someone receives for a resource is the resource in another form, not
 income (20 CFR 416.1103(c), 416.1207(e); POMS SI 01110.600 B.4). Because SSI
@@ -176,12 +181,43 @@ PolicyEngine-US's rules. Every variable that reads `ssi_unearned_income`,
   needy group (`is_medically_needy_for_medicaid`);
 - state programs PolicyEngine-US builds on SSI's income: California's Cash
   Assistance Program for Immigrants, state supplement and 250 Percent Working
-  Disabled Program; Colorado's Old Age Pension and state supplement;
+  Disabled Program; Colorado's state supplement;
   Connecticut's, Indiana's, Kentucky's and South Carolina's state
   supplementary payments; Florida's and Louisiana's optional state
   supplements; Idaho's Aid to the Aged, Blind and Disabled; Maryland's Public
   Assistance to Adults; Minnesota Supplemental Aid; and Missouri's
   supplementary payments.
+
+Colorado's Old Age Pension reads its own income sources
+(`gov.states.co.ssa.oap.income.sources.unearned`, from PolicyEngine-US
+#10176), so the reform doesn't reach it. That list leaves out interest and
+dividends, as the reform does for SSI (9 CCR 2503-5 3.520.786 K takes in
+SSI's exclusions, which cover interest and dividends on countable resources),
+but counts retirement withdrawals, Roth ones included. Colorado's rules don't
+settle how a withdrawal from your own account counts. They count pension and
+retirement payments as income (3.520.785 B.2) and value a retirement account
+as a resource "regardless of whether the client ... is receiving any monthly
+income from the account" (3.520.73 B.1). Until February 1, 2026 they also
+said money moved from your own retirement account into checking is unearned
+income (3.510). The February 2026 rules struck that sentence in a package
+that says it clarifies "how to categorize income and resources" (basis and
+purpose, tracking number 2025-00414). The same package rewrote the definition
+of resources to take in cash and convertible assets, IRAs and 401(k)s among
+them, "less the value counted as income in the same month" (3.510);
+retirement accounts were countable resources before and after. Colorado
+treats the proceeds from selling a home or personal property as resources
+(3.520.72 B.2-B.4), but no Colorado text we read says that of a withdrawal
+from your own account, as Eggnest reads SSI's rule to (20 CFR 416.1103(c)).
+So the calculator keeps PolicyEngine-US's choice: in Colorado a withdrawal
+leaves SSI as it was and can lower or end the pension. Because a pension
+under $189 a month is raised to $189 (3.530 C, 3.532 B), withdrawals of $38 a
+month or more end it for a single person on SSI whose only other income is
+Social Security. PolicyEngine-US spreads a withdrawal over the year, while
+Colorado counts income in the month received, though it averages over 12
+months income it expects but whose amount varies (3.520.781 G, G.2.d); a
+caveat says both. Colorado also values a retirement account at its balance
+less the tax due, or 80% of it when the tax isn't known (3.520.73 B.1); the
+calculator counts the full balance, as SSI does.
 
 SNAP keeps its own list of sources, which includes all three, so SNAP counts
 withdrawals from both kinds of IRA, and interest and dividends, as unearned

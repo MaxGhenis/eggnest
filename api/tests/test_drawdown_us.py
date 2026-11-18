@@ -77,6 +77,17 @@ Invariants held for every input:
   caveat appears without its note (indep-24 #1, #3; checked on 360
   households, every mix of no balance, a cent and a real one in each account
   for one person or a couple, in two states with notes and two without).
+- Each person's ssi_countable_resources is their own savings (own_savings):
+  their traditional and Roth balances, plus the household's cash and
+  investments for the first person.
+
+Worked cases, not properties:
+
+- Colorado's withdrawal caveat appears where PolicyEngine-US's Old Age
+  Pension can pay someone with a retirement balance in the household: own
+  savings at or under $2,000 alone or $3,000 in a couple, and not a cent
+  over. The couple caveat adds the deeming sentence only where the other
+  spouse holds a retirement balance.
 
 For the grid's test for intervals that may hold a jump (cliff_intervals), on
 a continuous piecewise-linear series on an even grid, moving at most a dollar
@@ -152,6 +163,7 @@ from eggnest.us_year_engine import (
     USYearArrays,
     build_situation,
     latest_year_in_every_file,
+    own_savings,
 )
 
 # Stand-in rules, single filer; a joint return doubles each line.
@@ -2428,8 +2440,8 @@ def test_ssi_caveats_follow_the_inputs():
         filing_status="married_filing_jointly",
         spouse={"birth_year": 1956, "social_security": 6_000.0},
     )
-    assert found("Old Age Pension", colorado)
-    assert not found("Old Age Pension", _inputs(state="CO"))
+    assert found("3.520.72 A", colorado)
+    assert not found("3.520.72 A", _inputs(state="CO"))
     no_savings = _inputs(
         state="CO",
         filing_status="married_filing_jointly",
@@ -2438,7 +2450,114 @@ def test_ssi_caveats_follow_the_inputs():
         draw_source="cash",
         draw_amount=0.0,
     )
-    assert not found("Old Age Pension", no_savings)
+    assert not found("3.520.72 A", no_savings)
+
+
+def test_own_savings_is_what_each_person_brings_to_policyengine_us():
+    """Each person's own savings are their traditional and Roth balances, and
+    for the first person the household's cash and investments too."""
+    inputs = _inputs(
+        filing_status="married_filing_jointly",
+        you={"birth_year": 1956, "traditional_balance": 1_000.0, "roth_balance": 2.0},
+        spouse={"birth_year": 1956, "traditional_balance": 30.0, "roth_balance": 4.0},
+        cash_savings=500.0,
+        taxable_balance=60.0,
+        draw_amount=0.0,
+    )
+    assert own_savings(inputs, "you", inputs.you) == 1_562.0
+    assert own_savings(inputs, "spouse", inputs.spouse) == 34.0
+
+
+@given(households())
+def test_ssi_countable_resources_are_own_savings(inputs):
+    """Each person's ssi_countable_resources is own_savings, the figure the
+    Colorado caveats test, so the two can't drift apart."""
+    situation = build_situation(inputs, np.zeros(1))
+    for who, person in inputs.people:
+        resources = situation["people"][f"{who}_0"]["ssi_countable_resources"]
+        assert resources[str(inputs.tax_year)] == own_savings(inputs, who, person)
+
+
+def test_colorado_withdrawal_caveat_follows_the_old_age_pension_limits():
+    """PolicyEngine-US counts retirement withdrawals, Roth ones included, as
+    income for Colorado's Old Age Pension, which reads its own income sources
+    and so isn't reached by the SSI reform. The withdrawal caveat (it cites
+    9 CCR 2503-5 3.520.785 B.2) appears for a Colorado household where the
+    pension can pay someone, as PolicyEngine-US tests it (co_oap_eligible):
+    a person whose own savings are at or under the limit for their claim,
+    $2,000 alone or $3,000 in a couple (3.520.72 A), with a traditional or
+    Roth balance somewhere in the household. The couple caveat (3.520.72 A)
+    adds that PolicyEngine-US deems the other spouse's withdrawals to that
+    pension (3.534 B) only where the other spouse has a retirement balance:
+    a cash draw sets no income, and nothing is deemed from the spouse who
+    gets the pension."""
+
+    def found(text: str, inputs: USDrawdownYearInput) -> list[str]:
+        return [c for c in caveats_for(inputs) if text in c]
+
+    def single(
+        state: str = "CO",
+        draw_source: str = "traditional",
+        cash: float = 0.0,
+        **accounts,
+    ) -> USDrawdownYearInput:
+        return _inputs(
+            state=state,
+            you={"birth_year": 1956, "social_security": 6_000.0, **accounts},
+            cash_savings=cash,
+            draw_source=draw_source,
+            draw_amount=0.0,
+        )
+
+    withdrawal = "3.520.785 B.2"
+    (caveat,) = found(withdrawal, single(traditional_balance=1_500.0))
+    assert caveat.startswith("PolicyEngine-US counts IRA, 401(k) and Roth")
+    assert found(withdrawal, single(draw_source="roth", roth_balance=1_500.0))
+    # PolicyEngine-US pays at the limit and not a cent over it.
+    assert found(withdrawal, single(traditional_balance=2_000.0))
+    assert not found(withdrawal, single(traditional_balance=2_000.01))
+    assert not found(withdrawal, single(traditional_balance=2_500.0))
+    # The first person's own savings include the household's cash.
+    assert found(withdrawal, single(traditional_balance=1_000.0, cash=1_000.0))
+    assert not found(withdrawal, single(traditional_balance=1_000.0, cash=1_000.01))
+    assert not found(withdrawal, _inputs(state="CO"))
+    assert not found(withdrawal, single(state="TX", traditional_balance=1_500.0))
+    assert not found(withdrawal, single(draw_source="cash", cash=1_500.0))
+
+    def couple(you: dict, spouse: dict, **household) -> USDrawdownYearInput:
+        return _inputs(
+            state="CO",
+            filing_status="married_filing_jointly",
+            you={"birth_year": 1956, "social_security": 6_000.0, **you},
+            spouse={"birth_year": 1956, "social_security": 6_000.0, **spouse},
+            draw_amount=0.0,
+            **household,
+        )
+
+    deeming = "3.534 B"
+    you_hold_it = couple({"traditional_balance": 600_000.0}, {})
+    assert found(withdrawal, you_hold_it)
+    (a1,) = found("3.520.72 A", you_hold_it)
+    assert deeming in a1
+    # The spouse's own savings at the couple limit, and a cent over it.
+    at_limit = couple({"traditional_balance": 600_000.0}, {"roth_balance": 3_000.0})
+    assert found(withdrawal, at_limit)
+    over = couple({"traditional_balance": 600_000.0}, {"roth_balance": 3_000.01})
+    assert not found(withdrawal, over)
+    assert not found(deeming, over)
+    # The A1 pin's household: cash only, so nothing to withdraw.
+    cash_only = couple({}, {}, cash_savings=5_800.0, draw_source="cash")
+    assert found("3.520.72 A", cash_only)
+    assert not found(deeming, cash_only)
+    assert not found(withdrawal, cash_only)
+    # Only the spouse who can get the pension holds a retirement balance:
+    # their own withdrawals lower it, and nothing is deemed from you.
+    spouse_holds_it = couple(
+        {}, {"traditional_balance": 1_000.0}, cash_savings=5_800.0, draw_source="cash"
+    )
+    assert found(withdrawal, spouse_holds_it)
+    assert found("3.520.72 A", spouse_holds_it)
+    assert not found(deeming, spouse_holds_it)
 
 
 def _has_retirement_savings(inputs: USDrawdownYearInput) -> bool:

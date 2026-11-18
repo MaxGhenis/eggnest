@@ -31,11 +31,13 @@ It decides what each PolicyEngine-US input holds (``build_situation``):
   accounts, so each spouse's own state exclusions apply. Household savings
   (brokerage and cash balances) sit with the first person. Most programs that
   test savings add up the couple's or household's, but two PolicyEngine-US
-  tests read each person's own figure: Colorado's Old Age Pension
-  (``co_oap_eligible``), which can then pay a spouse whose own figure falls
-  under the couple limit when the couple's together exceeds it, and Maryland's Public
-  Assistance to Adults (``md_paa_eligible``), which applies only in a care
-  facility.
+  tests read each person's own figure (``own_savings``): Colorado's Old Age
+  Pension (``co_oap_eligible``), which can then pay a spouse whose own figure
+  falls under the couple limit when the couple's together exceeds it, and
+  Maryland's Public Assistance to Adults (``md_paa_eligible``), which applies
+  only in a care facility. PolicyEngine-US also deems the other spouse's
+  unearned income above the Old Age Pension's grant standard to the spouse
+  it pays (``co_oap_deemed_income``), retirement withdrawals included.
 
 Since SSI counts those balances as resources, the calculator reads a
 withdrawal from them as a resource changing form, which is not income. The
@@ -52,8 +54,16 @@ parameter reform is the one change Eggnest makes to PolicyEngine-US's rules.
 Everything that reads ``ssi_unearned_income`` follows it, directly or through
 ``ssi_countable_income``: SSI, the Medicare Savings Programs, Medicaid's
 senior and disability and medically needy groups, and the state programs
-PolicyEngine-US builds on SSI's income. SNAP's own sources keep all three,
-and SNAP moves with any change in the SSI it counts.
+PolicyEngine-US builds on SSI's income. Colorado's Old Age Pension doesn't:
+it reads its own sources (``gov.states.co.ssa.oap.income.sources.unearned``),
+which leave out interest and dividends as the reform does but count
+retirement withdrawals, so a withdrawal leaves SSI as it was and can lower or
+end the pension. Colorado's rules count pension and retirement payments as
+income (9 CCR 2503-5 3.520.785 B.2); until February 2026 they also said
+money moved from one's own retirement account is income (3.510), and they no
+longer say how such a withdrawal counts. The calculator keeps
+PolicyEngine-US's choice. SNAP's own sources keep all three, and SNAP moves
+with any change in the SSI it counts.
 
 The accounting follows ``eggnest.household``: taxes before refundable
 credits (PolicyEngine-US figures Wisconsin's retirement income exclusion
@@ -246,6 +256,18 @@ def entered_market_income(inputs: USDrawdownYearInput, draws: np.ndarray) -> np.
     return base + reported_draw(inputs, draws)
 
 
+def own_savings(
+    inputs: USDrawdownYearInput, who: str, person: USDrawdownPerson
+) -> float:
+    """The savings PolicyEngine-US counts as this person's own
+    (``ssi_countable_resources``): their traditional and Roth balances, and
+    for the first person the household's cash and investments too."""
+    savings = person.traditional_balance + person.roth_balance
+    if who == "you":
+        savings += inputs.cash_savings + inputs.taxable_balance
+    return savings
+
+
 def _person_inputs(
     inputs: USDrawdownYearInput,
     who: str,
@@ -287,7 +309,6 @@ def _person_inputs(
             "long_term_capital_gains": {year: share * gain},
         }
     )
-    resources = person.traditional_balance + person.roth_balance
     if who == "you":
         values.update(
             {
@@ -295,8 +316,7 @@ def _person_inputs(
                 "stock_assets": {year: inputs.taxable_balance},
             }
         )
-        resources += inputs.cash_savings + inputs.taxable_balance
-    values["ssi_countable_resources"] = {year: resources}
+    values["ssi_countable_resources"] = {year: own_savings(inputs, who, person)}
     return values
 
 
