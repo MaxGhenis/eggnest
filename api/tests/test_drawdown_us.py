@@ -34,6 +34,20 @@ Invariants held for every input:
 - Money to spend equals income entered plus the draw, less taxes, plus
   benefits, at every point of the sweep.
 - Bands tile the sweep, from nothing to its top, in order.
+- The engine is asked for every draw at a whole cent, and the sweep's rows
+  are the draws it was asked for, each once: no row shows a draw other than
+  the one evaluated, and no two rows show one draw. Each band and the next
+  $1,000 run between two rows and have width. The sweep's top, the draw plus
+  $1,000, the 24ths of an interval and the draws where Medicare income
+  reaches a line can each fall between cents; _evaluate rounds them first
+  (the US twin of the UK's 93f5753). Tested on the stand-in with Medicare's
+  five lines for one person born 1955 in Texas with no income but $0 or
+  $24,000 of Social Security, drawing whole cents from a balance of whole
+  cents in each source, up to the $100 million the inputs allow, and on a
+  stand-in whose run needs a third evaluation. CI's profile runs four pinned
+  households and 20 drawn ones; without the rounding, the four pinned and 6
+  of the drawn (3 traditional, 2 Roth, 1 taxable, no cash) ask for a draw
+  between cents at this writing, and each of these tests fails.
 - A required minimum's excise tax is 25% of its shortfall, except in the
   first year a minimum is due (age 73 in 2026), when it is nothing.
 - The chosen and no-draw outcomes are points of the sweep, and the account
@@ -1688,6 +1702,162 @@ def test_sweep_reaches_past_the_draw():
     grid = sweep_draws(inputs)
     assert grid[-1] == pytest.approx(500_000.0)
     assert len(grid) <= 400 + 200
+
+
+def _assert_rows_are_the_cents_evaluated(inputs, result, engine) -> None:
+    """Every draw the engine is asked for is a whole cent (the float nearest
+    it, as an amount sent in whole cents arrives), and the sweep's rows are
+    exactly those draws, each once: each row shows the draw the engine was
+    asked for, and no two rows show one draw. Each band and the next $1,000
+    run from one row to a later one."""
+    asked = [float(draw) for call in engine.calls for draw in call]
+    assert all(draw == _from_cents(round(draw * 100)) for draw in asked)
+    rows = [row.draw for row in result.sweep]
+    assert rows == sorted(set(asked))
+    assert result.at_chosen_draw.draw == inputs.draw_amount
+    assert result.with_no_draw.draw == 0.0
+    assert rows[-1] <= source_balance(inputs)
+    for piece in [*result.bands, *([result.next_1000] if result.next_1000 else [])]:
+        assert piece.draw_from in rows and piece.draw_to in rows
+        assert piece.draw_to > piece.draw_from
+
+
+def _traditional(balance: float, draw: float) -> USDrawdownYearInput:
+    return _inputs(
+        you={
+            "birth_year": 1955,
+            "social_security": 24_000.0,
+            "traditional_balance": balance,
+        },
+        draw_amount=draw,
+    )
+
+
+def test_a_top_between_cents_is_asked_for_at_the_cent():
+    """The sweep's top is 125% of a draw over $200,000, between cents unless
+    the draw is a whole number of 4 cents: $250,000.0125 for $200,000.01, as
+    a quarter of £1,000.01 was £250.0025 in the UK (93f5753). The engine is
+    asked for $250,000.01 and the row shows it. When this was written the
+    second run's points also shared a cent twice here, a band edge and a 24th
+    of an interval ($16,333.33 and 16,333.333..., $17,666.67 and
+    17,666.666...), and each pair gave one row."""
+    inputs = _traditional(1_000_000.0, 200_000.01)
+    assert sweep_draws(inputs)[-1] == 250_000.0125
+    engine = StandInEngine()
+    result = run_us_drawdown_year(inputs, engine)
+    _assert_rows_are_the_cents_evaluated(inputs, result, engine)
+    assert result.sweep[-1].draw == 250_000.01
+
+
+def test_a_top_between_cents_rounds_onto_the_balance_and_no_further():
+    """125% of $200,000.03 is $250,000.0375, which rounds up to the
+    $250,000.04 the account holds."""
+    inputs = _traditional(250_000.04, 200_000.03)
+    assert sweep_draws(inputs)[-1] == 250_000.0375
+    engine = StandInEngine()
+    result = run_us_drawdown_year(inputs, engine)
+    _assert_rows_are_the_cents_evaluated(inputs, result, engine)
+    assert result.sweep[-1].draw == 250_000.04 == source_balance(inputs)
+
+
+def test_the_next_draw_is_asked_for_at_the_cent():
+    """$2,041.86 plus $1,000 is 3041.8599999999997 in floats. The engine is
+    asked for $3,041.86, and the next $1,000 ends there."""
+    inputs = _traditional(600_000.0, 2_041.86)
+    assert inputs.draw_amount + NEXT_DRAW_STEP != 3_041.86
+    engine = StandInEngine()
+    result = run_us_drawdown_year(inputs, engine)
+    _assert_rows_are_the_cents_evaluated(inputs, result, engine)
+    assert result.next_1000.draw_to == 3_041.86
+
+
+def test_a_third_run_adds_its_draw_to_the_rows_once():
+    """us-jumps-7's kink at $60,300 beside a $200 jump at $61,500: the kink's
+    edge lands $8.33 from the nearest draw the first two runs evaluated, more
+    than $1, and gets a third run of its own. That draw is a whole cent
+    already, as band edges are, so this pins that the rows are the draws of
+    all three runs, each once; without _evaluate's rounding it fails on the
+    second run's 24ths of an interval."""
+    engine = FunctionEngine(
+        tax=lambda d: np.where(d >= 61_500.0, 200.0, 0.0),
+        programs={"snap": lambda d: 0.5 * np.maximum(60_300.0 - d, 0.0)},
+    )
+    inputs = _inputs(
+        you={"birth_year": 1955, "traditional_balance": 600_000.0},
+        draw_amount=40_000.0,
+    )
+    result = run_us_drawdown_year(inputs, engine)
+    assert len(engine.calls) == 3
+    assert list(engine.calls[2]) == [60_300.0]
+    earlier = np.concatenate(engine.calls[:2])
+    assert np.min(np.abs(earlier - 60_300.0)) > 1.0
+    _assert_rows_are_the_cents_evaluated(inputs, result, engine)
+
+
+@st.composite
+def cent_draws(draw):
+    """A draw of whole cents from a balance of whole cents, in each source:
+    a balance up to $1,000, up to $500,000, or up to the $100 million the
+    inputs allow, and a draw anywhere in it or over $200,000, where the
+    sweep's top is 125% of the draw (the whole balance when it holds $200,000
+    or less).
+    A taxable draw's gain share of 0.37 puts the draws where Medicare income
+    reaches a line between cents."""
+    balance = draw(
+        st.one_of(
+            st.integers(1, 100_000),
+            st.integers(100_000, 50_000_000),
+            st.integers(0, 10_000_000_000),
+        )
+    )
+    amount = draw(
+        st.one_of(
+            st.integers(0, balance), st.integers(min(balance, 20_000_001), balance)
+        )
+    )
+    source = draw(st.sampled_from(["traditional", "roth", "taxable", "cash"]))
+    you = {
+        "birth_year": 1955,
+        "social_security": draw(st.sampled_from([0.0, 24_000.0])),
+    }
+    money = _from_cents(balance)
+    if source == "traditional":
+        accounts = {"you": {**you, "traditional_balance": money}}
+    elif source == "roth":
+        accounts = {"you": {**you, "roth_balance": money}}
+    elif source == "taxable":
+        accounts = {
+            "you": you,
+            "taxable_balance": money,
+            "taxable_gain_share": draw(st.sampled_from([0.37, 1.0])),
+        }
+    else:
+        accounts = {"you": you, "cash_savings": money}
+    return _inputs(**accounts, draw_source=source, draw_amount=_from_cents(amount))
+
+
+@given(cent_draws())
+@example(_traditional(1_000_000.0, 200_000.01))
+@example(_traditional(250_000.04, 200_000.03))
+@example(_traditional(600_000.0, 2_041.86))
+@example(
+    _inputs(
+        you={"birth_year": 1955, "social_security": 24_000.0},
+        taxable_balance=1_000_000.0,
+        taxable_gain_share=0.37,
+        draw_source="taxable",
+        draw_amount=300_000.0,
+    )
+)
+def test_every_draw_is_asked_for_at_a_whole_cent_and_shown_once(inputs):
+    """The sweep's top, the draw plus $1,000, the 24ths of the second run and
+    the draws where Medicare income reaches a line (on Medicare's five lines)
+    can fall between cents; _evaluate rounds each to the cent before the
+    engine sees it, so no row shows a draw other than the one evaluated and
+    no two rows share a draw."""
+    engine = FiveLineEngine()
+    result = run_us_drawdown_year(inputs, engine)
+    _assert_rows_are_the_cents_evaluated(inputs, result, engine)
 
 
 @pytest.mark.parametrize(
