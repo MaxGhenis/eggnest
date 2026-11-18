@@ -31,7 +31,7 @@ so a local credit Eggnest dropped would show as a gap.
 
 These tests compare EggNest against PolicyEngine-US aggregates computed in a
 separate simulation, so any credit counted twice, or any tax or benefit that
-EggNest drops, shows up as a gap. A household that uses the premium tax
+Eggnest drops, shows up as a gap. A household that uses the premium tax
 credit has it left out of net income.
 """
 
@@ -120,8 +120,8 @@ def _reference(situation: dict, year: int, extra=()) -> dict[str, float]:
 
 
 def _expected_net_income(ref: dict[str, float]) -> float:
-    """PolicyEngine household net income with health coverage excluded,
-    the premium tax credit included."""
+    """PolicyEngine household net income without health coverage, which
+    here takes in the premium tax credit."""
     return (
         ref["household_net_income"]
         - ref["household_health_benefits"]
@@ -752,7 +752,8 @@ class TestMarginalTaxRate:
         # policyengine-us 2.15.16, that variable returned -4.70 for this
         # household because its branch found $7,475 of Ohio TANF that a fresh
         # simulation at the same $29,000 of wages did not. Not yet checked on
-        # 2.145.6.
+        # 2.145.6. Both sides leave out health coverage, the premium tax
+        # credit among it, as Eggnest's net income does.
         household, situation = _ohio_single_parent()
         year = household.year
         raised = copy.deepcopy(situation)
@@ -760,8 +761,8 @@ class TestMarginalTaxRate:
         pe_rate = (
             1
             - (
-                _reference(raised, year)["household_net_income"]
-                - _reference(situation, year)["household_net_income"]
+                _expected_net_income(_reference(raised, year))
+                - _expected_net_income(_reference(situation, year))
             )
             / 1_000
         )
