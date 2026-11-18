@@ -13,6 +13,7 @@ from eggnest.models_us_drawdown import (
     USDrawdownYearInput,
     USDrawdownYearResult,
 )
+from eggnest.us_year_engine import medicare_published_year
 
 from .schemas import (
     SCENARIO_SCHEMA_VERSION,
@@ -178,7 +179,7 @@ def _assumptions(
         ),
         "household_savings_owner": "the first person",
         "medicare_premium_year": inputs.tax_year + MEDICARE_PREMIUM_LAG_YEARS,
-        "medicare_lines_and_amounts_year": result.medicare_surcharge.rates_year,
+        "medicare_lines_and_amounts": _medicare_figures(result),
         "medicare_part_d": "we assume everyone on Medicare has Part D",
         "dividends": "qualified",
         "capital_gains": "long-term",
@@ -257,22 +258,45 @@ def _ssi_caveats(inputs: USDrawdownYearInput) -> list[str]:
     return caveats
 
 
+def _medicare_figures(result: USDrawdownYearResult) -> str:
+    surcharge = result.medicare_surcharge
+    if surcharge.published_year < surcharge.premium_year:
+        return (
+            f"PolicyEngine-US's projections for {surcharge.premium_year}; the latest "
+            f"CMS figures it holds are for {surcharge.published_year}"
+        )
+    return f"CMS's {surcharge.premium_year}"
+
+
 def caveats_for(
     inputs: USDrawdownYearInput, result: USDrawdownYearResult | None = None
 ) -> list[str]:
     """What this result leaves out, specific to these inputs where it can be."""
     premium_year = inputs.tax_year + MEDICARE_PREMIUM_LAG_YEARS
-    rates_year = result.medicare_surcharge.rates_year if result else inputs.tax_year
+    published = (
+        result.medicare_surcharge.published_year
+        if result
+        else medicare_published_year()
+    )
     medicare = (
         f"Social Security uses your {inputs.tax_year} income to set the extra you pay "
-        f"for Medicare in {premium_year} (42 USC 1395r(i)(4)). We apply Medicare’s "
-        f"{rates_year} income lines and amounts."
+        f"for Medicare in {premium_year} (42 USC 1395r(i)(4))."
     )
-    if rates_year < premium_year:
+    if published < premium_year:
+        # The premium year's lines index CPI-U for the 12 months ending the
+        # August before (1395r(i)(5)(A)); PolicyEngine-US gives each month BLS
+        # hadn't published the latest month's figure.
         medicare += (
-            " Medicare raises the lines with inflation, as the law requires "
-            f"(42 USC 1395r(i)(5)), so its {premium_year} lines will exceed these."
+            f" Medicare hasn’t set its {premium_year} income lines and amounts, so "
+            "we apply PolicyEngine-US’s projections. The projected lines rise with "
+            "the inflation BLS had published when the PolicyEngine-US release we "
+            "run was built, while the law counts inflation through August "
+            f"{premium_year - 1} (42 USC 1395r(i)(5)). The amounts follow the "
+            "Medicare Trustees’ projected premiums (42 USC 1395r(i)(3), "
+            "1395w-113(a)(7)). Medicare’s own figures can differ."
         )
+    else:
+        medicare += f" We apply Medicare’s {premium_year} income lines and amounts."
     caveats = [
         "We give educational estimates, not financial, tax or legal advice or a benefits decision.",
         "We cover one person filing single or a married couple filing jointly, everyone 65 or older by the end of 2026.",

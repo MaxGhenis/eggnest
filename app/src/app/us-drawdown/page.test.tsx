@@ -668,7 +668,7 @@ describe("USDrawdownPage", () => {
     );
     expect(
       screen.getByText(
-        "That reaches Medicare’s $218,001 income line, so your 2028 Part B and Part D premiums rise by $2,297 for the year between the two of you.",
+        "That reaches the $218,001 income line, so your 2028 Part B and Part D premiums rise by $2,297 for the year between the two of you.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText(/, after paying \$29,116 more in tax\.$/)).toBeInTheDocument();

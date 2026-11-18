@@ -63,11 +63,14 @@ Social Security and health coverage left out of benefits.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from functools import lru_cache
+from importlib.metadata import distribution
 from importlib.metadata import version as package_version
 
 import numpy as np
+import yaml
 
 from .constants import STATE_FIPS
 from .models_us_drawdown import (
@@ -133,6 +136,40 @@ SSI_EXCLUDED_SOURCES = (
 
 def engine_label() -> str:
     return f"{ENGINE} {package_version('policyengine-us')}"
+
+
+# PolicyEngine-US's IRMAA files hold the income lines and amounts CMS
+# published. PolicyEngine-US projects later years when it loads them
+# (parameters/uprating_extensions.py, PolicyEngine-US PR #10103), and a loaded
+# projection looks like a published value, so the year comes from the files.
+IRMAA_FILES = tuple(
+    f"policyengine_us/parameters/gov/hhs/medicare/{part}/irmaa/{status}.yaml"
+    for part in ("part_b", "part_d")
+    for status in ("single", "joint")
+)
+
+
+def latest_year_in_every_file(texts: Iterable[str]) -> int:
+    """The last year for which every threshold and amount in these IRMAA files
+    holds a value."""
+    latest = []
+    for text in texts:
+        for bracket in yaml.safe_load(text)["brackets"]:
+            for name in ("threshold", "amount"):
+                values = bracket[name]
+                values = values.get("values", values)
+                latest.append(max(int(str(instant)[:4]) for instant in values))
+    return min(latest)
+
+
+@lru_cache(maxsize=1)
+def medicare_published_year() -> int:
+    """The latest year of CMS's income lines and amounts that PolicyEngine-US
+    holds for every tier of Part B and Part D, single and joint."""
+    files = distribution(ENGINE)
+    return latest_year_in_every_file(
+        files.locate_file(path).read_text() for path in IRMAA_FILES
+    )
 
 
 def ssi_income_reform(tax_year: int) -> dict:
@@ -329,7 +366,7 @@ class USYearArrays:
     state_tax_election: np.ndarray | None = None
     people_on_medicare: int = 0
     medicare_lines: list[float] = field(default_factory=list)
-    medicare_rates_year: int = 0
+    medicare_published_year: int = 0
 
     @property
     def taxes(self) -> np.ndarray:
@@ -453,7 +490,6 @@ class PolicyEngineUSYear:
         people_on_medicare = int(
             round(float(sim.map_result(enrolled, "person", "household")[0]))
         )
-        lines, rates_year = _medicare_lines(sim, inputs, later)
 
         return USYearArrays(
             federal_income_tax=federal,
@@ -469,33 +505,19 @@ class PolicyEngineUSYear:
             federal_tax_parts={name: household(name) for name in FEDERAL_TAX_PARTS},
             state_tax_election=election,
             people_on_medicare=people_on_medicare,
-            medicare_lines=lines,
-            medicare_rates_year=rates_year,
+            medicare_lines=_medicare_lines(sim, inputs, later),
+            medicare_published_year=medicare_published_year(),
         )
 
 
-def _medicare_lines(
-    sim, inputs: USDrawdownYearInput, premium_year: int
-) -> tuple[list[float], int]:
-    """Where the income-related premium steps up, and the year those lines are from.
-
-    PolicyEngine-US holds CMS's published lines and amounts and does not
-    project them, so a premium year CMS hasn't set uses the latest year it has.
-    """
+def _medicare_lines(sim, inputs: USDrawdownYearInput, premium_year: int) -> list[float]:
+    """Where the income-related premium steps up in the premium year: CMS's
+    lines when PolicyEngine-US holds them, otherwise its projections (42 USC
+    1395r(i)(5)). Part D uses the Part B lines (42 USC 1395w-113(a)(7)(A),
+    (B)(i)(I))."""
     status = "joint" if inputs.filing_status == "married_filing_jointly" else "single"
-    medicare = sim.tax_benefit_system.parameters.gov.hhs.medicare
-    scales = [
-        getattr(medicare.part_b.irmaa, status),
-        getattr(medicare.part_d.irmaa, status),
-    ]
-    cutoff = f"{premium_year}-01-01"
-    years = [
-        int(value.instant_str[:4])
-        for scale in scales
-        for bracket in scale.brackets
-        for parameter in (bracket.threshold, bracket.amount)
-        for value in parameter.values_list
-        if value.instant_str <= cutoff
-    ]
-    thresholds = scales[0](cutoff).thresholds
-    return [float(line) for line in thresholds if line > 0], max(years)
+    scale = getattr(
+        sim.tax_benefit_system.parameters.gov.hhs.medicare.part_b.irmaa, status
+    )
+    thresholds = scale(f"{premium_year}-01-01").thresholds
+    return [float(line) for line in thresholds if line > 0]

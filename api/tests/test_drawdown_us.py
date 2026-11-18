@@ -65,6 +65,10 @@ Invariants held for every input:
 - Each Medicare marker sits where Medicare income reaches its line and
   carries that line's step alone, so the steps add up to the surcharge at the
   top of the sweep (tested on a stand-in with Medicare's five lines).
+- The year of Medicare's own figures is the last year every threshold and
+  amount in PolicyEngine-US's IRMAA files holds (tested on a small file and
+  two copies that stop a year early). Until it reaches the premium year, the
+  Medicare caveat calls the lines and amounts PolicyEngine-US's projections.
 - The same inputs give the same result.
 - A California household with a traditional or Roth balance, and only such a
   California household, gets a coverage note on Medicaid and the Medicare
@@ -144,7 +148,11 @@ from eggnest.models_us_drawdown import (
     USDrawdownYearInput,
     source_balance,
 )
-from eggnest.us_year_engine import USYearArrays, build_situation
+from eggnest.us_year_engine import (
+    USYearArrays,
+    build_situation,
+    latest_year_in_every_file,
+)
 
 # Stand-in rules, single filer; a joint return doubles each line.
 SS_FIRST_TIER = 25_000.0
@@ -264,7 +272,7 @@ class StandInEngine:
             coverage={"medicaid": unearned < MEDICAID_LIMIT * scale},
             people_on_medicare=len(people),
             medicare_lines=[line * scale for line in MEDICARE_LINES],
-            medicare_rates_year=2026,
+            medicare_published_year=2026,
         )
 
 
@@ -836,7 +844,7 @@ class FunctionEngine:
             coverage={name: f(draws) for name, f in self.coverage.items()},
             people_on_medicare=1,
             medicare_lines=[],
-            medicare_rates_year=2026,
+            medicare_published_year=2026,
         )
 
 
@@ -1292,7 +1300,7 @@ def test_medicare_steps_sit_where_income_crosses_each_line():
     )
     surcharge = result.medicare_surcharge
     assert surcharge.premium_year == 2028
-    assert surcharge.rates_year == 2026
+    assert surcharge.published_year == 2026
     assert surcharge.at_chosen_draw == pytest.approx(sum(m.amount for m in steps))
     assert surcharge.with_no_draw == 0.0
 
@@ -2265,17 +2273,29 @@ def test_the_minimum_caveat_pools_iras_and_403bs_each_apart():
     assert "each workplace plan" not in pooling
 
 
-def test_medicare_caveat_expects_higher_lines_only_until_medicare_publishes_them():
+def test_medicare_caveat_names_projections_until_policyengine_us_holds_the_year():
+    """The stand-in, like PolicyEngine-US 2.145.6, holds Medicare's own figures
+    through 2026, so the 2028 caveat calls its lines and amounts projections and
+    says what they rest on. Once PolicyEngine-US holds the premium year's, the
+    caveat names Medicare's."""
     inputs = _inputs()
     result = _run(inputs)
-    assert result.medicare_surcharge.rates_year < result.medicare_surcharge.premium_year
-    assert [
-        c for c in caveats_for(inputs, result) if "2028 lines will exceed these" in c
+    surcharge = result.medicare_surcharge
+    assert surcharge.published_year < surcharge.premium_year
+    assert [c for c in caveats_for(inputs, result) if "1395r(i)(4)" in c] == [
+        "Social Security uses your 2026 income to set the extra you pay for Medicare "
+        "in 2028 (42 USC 1395r(i)(4)). Medicare hasn’t set its 2028 income lines and "
+        "amounts, so we apply PolicyEngine-US’s projections. The projected lines "
+        "rise with the inflation BLS had published when the PolicyEngine-US release "
+        "we run was built, while the law counts inflation through August 2027 "
+        "(42 USC 1395r(i)(5)). The amounts follow the Medicare Trustees’ projected "
+        "premiums (42 USC 1395r(i)(3), 1395w-113(a)(7)). Medicare’s own figures can "
+        "differ."
     ]
     published = result.model_copy(
         update={
-            "medicare_surcharge": result.medicare_surcharge.model_copy(
-                update={"rates_year": result.medicare_surcharge.premium_year}
+            "medicare_surcharge": surcharge.model_copy(
+                update={"published_year": surcharge.premium_year}
             )
         }
     )
@@ -2283,6 +2303,41 @@ def test_medicare_caveat_expects_higher_lines_only_until_medicare_publishes_them
         "Social Security uses your 2026 income to set the extra you pay for Medicare "
         "in 2028 (42 USC 1395r(i)(4)). We apply Medicare’s 2028 income lines and amounts."
     ]
+
+
+# Two brackets of an IRMAA file as PolicyEngine-US writes them: a field lists
+# its values by date, or under ``values`` beside its uprating metadata.
+_IRMAA_FILE = """
+brackets:
+  - threshold:
+      2015-01-01: 0
+      2026-01-01: 0
+    amount:
+      2015-01-01: 0
+      2026-01-01: 0
+  - threshold:
+      2025-01-01: 106_001
+      2026-01-01: 109_001
+    amount:
+      values:
+        2025-01-01: 74.0
+        2026-01-01: 81.2
+      metadata:
+        uprating:
+          parameter: calibration.gov.hhs.cms.medicare_part_b_premium_per_enrollee
+"""
+
+
+def test_medicare_published_year_is_the_last_year_every_irmaa_file_holds():
+    """PolicyEngine-US projects the IRMAA lines and amounts when it loads them,
+    so a loaded value can't show whether Medicare published it; the files can.
+    The published year is the last year every threshold and amount in every
+    file holds, so a file or field that stops a year early sets it."""
+    assert latest_year_in_every_file([_IRMAA_FILE, _IRMAA_FILE]) == 2026
+    amount_ends_early = _IRMAA_FILE.replace("        2026-01-01: 81.2\n", "")
+    assert latest_year_in_every_file([_IRMAA_FILE, amount_ends_early]) == 2025
+    line_ends_early = _IRMAA_FILE.replace("      2026-01-01: 109_001\n", "")
+    assert latest_year_in_every_file([line_ends_early, _IRMAA_FILE]) == 2025
 
 
 @pytest.mark.parametrize("who", ["you", "spouse"])

@@ -241,8 +241,9 @@ PROGRAMS: list[ProgramSpec] = [
                 unit="USD/year",
                 description=(
                     "The income-related Part B and Part D premiums Social Security "
-                    "sets for 2028 from this year's income, at the latest lines "
-                    "and amounts PolicyEngine-US holds (now 2026)."
+                    "sets for 2028 from this year's income, at PolicyEngine-US's "
+                    "projections of the 2028 lines and amounts until it holds "
+                    "Medicare's own."
                 ),
             ),
             ProgramOutput(
@@ -260,7 +261,7 @@ PROGRAMS: list[ProgramSpec] = [
             "Covers one person filing single or a married couple filing jointly, everyone 65 or older by the end of 2026.",
             "Counts savings at their balances on January 1, 2026, and doesn't count the value of Medicaid or the Medicare Savings Programs.",
             "Changes one PolicyEngine-US rule: since IRA and 401(k) balances count as SSI resources, withdrawals from them aren't SSI income (20 CFR 416.1103(c)); SNAP still counts them.",
-            "Applies Medicare’s 2026 income lines and amounts to 2028 premiums.",
+            "Applies PolicyEngine-US’s projections of Medicare’s 2028 income lines and amounts, which Medicare hasn’t set yet.",
         ],
     ),
 ]

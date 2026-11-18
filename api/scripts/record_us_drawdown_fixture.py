@@ -106,7 +106,7 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         },
         "spouse": {**_NOBODY, "birth_year": 1956, "social_security": 25000.0},
         "dividends": 20000.0,
-        "draw_amount": 150000.0,
+        "draw_amount": 165000.0,
     },
 }
 

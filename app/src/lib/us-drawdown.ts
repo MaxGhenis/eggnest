@@ -608,7 +608,7 @@ export function describeMedicare(
   ];
   if (Math.round(row.later_medicare_surcharge) > 0 && passed.length) {
     sentences.push(
-      `That reaches Medicare’s ${dollars(passed[passed.length - 1])} income line, so your ${year} Part B and Part D premiums rise by ${dollars(row.later_medicare_surcharge)} for the year${shared}.`,
+      `That reaches the ${dollars(passed[passed.length - 1])} income line, so your ${year} Part B and Part D premiums rise by ${dollars(row.later_medicare_surcharge)} for the year${shared}.`,
     );
   }
   if (nextLine !== null) {
@@ -620,10 +620,12 @@ export function describeMedicare(
       `Your ${year} premiums rise ${again}once it reaches ${dollars(nextLine)}${where}.`,
     );
   }
+  // Medicare's own figures only once the API says PolicyEngine-US holds them;
+  // a response without published_year gets the projection copy.
   sentences.push(
-    surcharge.rates_year < year
-      ? `We apply Medicare’s ${surcharge.rates_year} income lines and amounts. Medicare raises the lines with inflation, so its ${year} lines will exceed these.`
-      : `We apply Medicare’s ${surcharge.rates_year} income lines and amounts.`,
+    (surcharge.published_year ?? 0) >= year
+      ? `We apply Medicare’s ${year} income lines and amounts.`
+      : `We apply PolicyEngine-US’s projections of Medicare’s ${year} income lines and amounts, which Medicare hasn’t set yet. The projected lines rise with the inflation BLS had published when the PolicyEngine-US release we run was built, while the law counts inflation through August ${year - 1}. The amounts follow the Medicare Trustees’ projected premiums. Medicare’s own figures can differ.`,
   );
   return sentences;
 }

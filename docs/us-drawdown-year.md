@@ -254,10 +254,28 @@ asks PolicyEngine-US for 2028:
 each enrolled person's Part B premium less the base premium, plus
 `income_adjusted_part_d_premium_surcharge`, against
 `medicare_irmaa_magi_two_years_prior`, which adds tax-exempt interest to 2026
-adjusted gross income. PolicyEngine-US holds the lines and amounts CMS
-published up to its release and doesn't project them, so the calculator applies
-the latest year it holds, now 2026, even after CMS publishes a later year's,
-and `medicare_surcharge.rates_year` names that year.
+adjusted gross income.
+
+CMS hasn't set the 2028 lines and amounts, so PolicyEngine-US projects them
+(PolicyEngine-US PR #10103). The lines are 42 USC 1395r(i)(5)'s $85,000,
+$107,000, $133,500 and $160,000 raised by average CPI-U for the 12 months
+ending August 2027 over the 12 months ending August 2018, and $500,000 raised
+by the same average over the 12 months ending August 2026 (1395r(i)(5)(C)(ii)),
+each rounded to the nearest $1,000. PolicyEngine-US gives each month BLS
+hadn't published the latest month's figure: on 2.145.6, October 2026's, for ten
+of the twelve months, so its lines count no inflation after October 2026. The
+Part B amounts keep CMS's 2026 multiples of the standard premium and grow with
+the Medicare Trustees' projected premium ($224.50 in 2028). The Part D amounts
+follow 42 USC 1395w-113(a)(7)(B) on the Trustees' projected $43.81 base
+beneficiary premium, which equals CMS's $41.33 for 2027 raised by the 6% that
+1395w-113(a)(8)(A)(v) allows at most. On 2.145.6 the 2028 single lines are
+$115,001, $145,001, $181,001, $217,001 and $512,000, and the joint lines
+$230,001, $290,001, $362,001, $434,001 and $768,000.
+`medicare_surcharge.published_year` names the latest year of CMS's figures
+PolicyEngine-US holds, read from its parameter files: 2026 on 2.145.6, though
+CMS published 2027's on November 17, 2026. While that year comes before the
+premium year, the page and the caveat call the lines and amounts
+PolicyEngine-US's projections and say Medicare's own figures can differ.
 
 Required minimum distributions come from the IRS Uniform Lifetime Table in
 `api/eggnest/rmd.py`. From age 73, a person owes their traditional balance on
@@ -345,9 +363,9 @@ and leaves it out of taxes and money to spend.
   the grid puts Medicare income at each line and halfway between neighbouring
   lines, so no interval of the sweep spans two lines and each
   `medicare_surcharge_step` carries its own line's step.
-- `medicare_surcharge`: the lines for this filing status, the year they come
-  from, the number of people on Medicare, and the yearly surcharge at the chosen
-  draw and at none.
+- `medicare_surcharge`: the lines for this filing status, the latest year of
+  CMS's figures PolicyEngine-US holds (`published_year`), the number of people
+  on Medicare, and the yearly surcharge at the chosen draw and at none.
 - `required_minimums`: each person's 2026 minimum, what they withdraw, any
   shortfall, whether 2026 is their first year with one, the day it's due and
   the excise tax on a shortfall.
@@ -454,10 +472,11 @@ rules put them:
 `api/tests/test_drawdown_us_policyengine.py` runs the real engine. It checks
 federal tax and taxable Social Security against hand calculations under 2026
 law (Rev. Proc. 2025-32, 26 USC 86 and 151(d)(5)(C)), and the Medicare steps
-against CMS's 2026 lines and amounts. It also ties money to spend to
-`household_net_income`, checks that one simulation of many households gives
-each the result it gets alone, and follows each kind of draw to the programs
-that count it.
+against PolicyEngine-US's projected 2028 lines and amounts, worked from 42 USC
+1395r(i)(5), 1395w-113(a)(7) and the Medicare Trustees' projected premiums. It
+also ties money to `household_net_income`, checks that one simulation of many
+households gives each the result it gets alone, and follows each kind of draw
+to the programs that count it.
 
 `app/src/lib/us-drawdown.test.ts` tests the page's arithmetic with fast-check
 and checks it against runs recorded from the real engine, and

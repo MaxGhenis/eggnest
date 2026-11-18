@@ -932,48 +932,60 @@ describe("wording", () => {
     ]);
   });
 
+  // PolicyEngine-US 2.145.6 holds CMS's figures through 2026 and projects
+  // 2028's lines.
   const SURCHARGE: USMedicareSurcharge = {
     premium_year: 2028,
-    rates_year: 2026,
+    published_year: 2026,
     people_on_medicare: 1,
-    lines: [109_001, 137_001, 171_001, 205_001, 500_000],
+    lines: [115_001, 145_001, 181_001, 217_001, 512_000],
     at_chosen_draw: 0,
     with_no_draw: 0,
   };
+  const PROJECTED =
+    "We apply PolicyEngine-US’s projections of Medicare’s 2028 income lines and amounts, which Medicare hasn’t set yet. The projected lines rise with the inflation BLS had published when the PolicyEngine-US release we run was built, while the law counts inflation through August 2027. The amounts follow the Medicare Trustees’ projected premiums. Medicare’s own figures can differ.";
 
   it("explains Medicare premiums below the first line", () => {
     const markers: USDrawdownMarker[] = [
-      { kind: "medicare_surcharge_step", draw: 88_601, program: null, amount: 1_148.4 },
+      { kind: "medicare_surcharge_step", draw: 94_601, program: null, amount: 1_273.2 },
     ];
     expect(
       describeMedicare(outcome(30_000, {}, 0, { medicare_income: 41_300 }), SURCHARGE, markers),
     ).toEqual([
       "This draw puts your 2026 income for Medicare at $41,300: adjusted gross income plus tax-exempt interest.",
-      "Your 2028 premiums rise once it reaches $109,001, which a draw of about $88,601 would do, adding $1,148 a year.",
-      "We apply Medicare’s 2026 income lines and amounts. Medicare raises the lines with inflation, so its 2028 lines will exceed these.",
+      "Your 2028 premiums rise once it reaches $115,001, which a draw of about $94,601 would do, adding $1,273 a year.",
+      PROJECTED,
     ]);
   });
 
   it("explains Medicare premiums above a line, for a couple", () => {
-    const couple = { ...SURCHARGE, people_on_medicare: 2, lines: [218_001, 274_001] };
-    const row = outcome(150_000, {}, 0, {
-      medicare_income: 225_250,
-      later_medicare_surcharge: 2_296.8,
+    const couple = { ...SURCHARGE, people_on_medicare: 2, lines: [230_001, 290_001] };
+    const row = outcome(165_000, {}, 0, {
+      medicare_income: 240_250,
+      later_medicare_surcharge: 2_546.4,
     });
     expect(describeMedicare(row, couple, [])).toEqual([
-      "This draw puts your 2026 income for Medicare at $225,250: adjusted gross income plus tax-exempt interest.",
-      "That reaches Medicare’s $218,001 income line, so your 2028 Part B and Part D premiums rise by $2,297 for the year between the two of you.",
-      "Your 2028 premiums rise again once it reaches $274,001.",
-      "We apply Medicare’s 2026 income lines and amounts. Medicare raises the lines with inflation, so its 2028 lines will exceed these.",
+      "This draw puts your 2026 income for Medicare at $240,250: adjusted gross income plus tax-exempt interest.",
+      "That reaches the $230,001 income line, so your 2028 Part B and Part D premiums rise by $2,546 for the year between the two of you.",
+      "Your 2028 premiums rise again once it reaches $290,001.",
+      PROJECTED,
     ]);
   });
 
-  it("drops the inflation sentence once Medicare publishes the premium year's lines", () => {
-    const published = { ...SURCHARGE, rates_year: 2028 };
+  it("names Medicare’s own figures once PolicyEngine-US holds the premium year’s", () => {
+    const published = { ...SURCHARGE, published_year: 2028 };
     const row = outcome(30_000, {}, 0, { medicare_income: 41_300 });
     expect(describeMedicare(row, published, []).at(-1)).toBe(
       "We apply Medicare’s 2028 income lines and amounts.",
     );
+  });
+
+  it("calls the figures projections when an older API sends no published_year", () => {
+    // The page and the API deploy separately; an API from before the field
+    // sent rates_year instead.
+    const older = { ...SURCHARGE, published_year: undefined };
+    const row = outcome(30_000, {}, 0, { medicare_income: 41_300 });
+    expect(describeMedicare(row, older, []).at(-1)).toBe(PROJECTED);
   });
 
   it("explains a required minimum the draw covers and one it misses", () => {

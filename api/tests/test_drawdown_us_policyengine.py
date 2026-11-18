@@ -2,8 +2,11 @@
 
 - Federal tax and taxable Social Security match 2026 law worked by hand
   (Rev. Proc. 2025-32 amounts, 26 USC 86 and 151(d)(5)(C)).
-- Medicare's income-related premiums step up where 2026 income crosses CMS's
-  2026 lines, by CMS's 2026 amounts.
+- Medicare's income-related premiums step up where 2026 income crosses
+  PolicyEngine-US's projected 2028 lines (42 USC 1395r(i)(5)), by its
+  projected 2028 amounts, for one person and for both spouses of a couple.
+- The latest year of CMS's figures PolicyEngine-US 2.145.6 holds is 2026,
+  though its loaded parameters hold projected 2027 lines.
 - Money to spend ties to PolicyEngine-US's own household_net_income, under
   the calculator's SSI reform: it is that figure plus the part of the draw
   that isn't income, in Wisconsin on the retirement income exclusion path
@@ -55,6 +58,7 @@ from eggnest.us_year_engine import (
     OTHER_TAX_PARTS,
     PolicyEngineUSYear,
     build_situation,
+    medicare_published_year,
     reported_draw,
     simulation,
     tax_benefit_system,
@@ -66,9 +70,16 @@ DOLLAR = 1.0
 # The fine part of the grid steps $250 and the second run cuts a jump's
 # interval into 24.
 LOCATED = 250.0 / 24 + 0.01
-# CMS 2026 monthly income-related amounts at the first two lines.
-PART_B_FIRST, PART_B_SECOND = 81.20, 202.90
-PART_D_FIRST, PART_D_SECOND = 14.50, 37.50
+# PolicyEngine-US's projected 2028 monthly income-related amounts at the first
+# two lines. Part B: CMS's 2026 $81.20 and $202.90 times the Medicare
+# Trustees' projected 2028 standard premium over 2026's ($224.50 / $202.90),
+# to 10 cents. Part D: 42 USC 1395w-113(a)(7)(B), the base beneficiary premium
+# times (35% - 25.5%) / 25.5% and (50% - 25.5%) / 25.5%, to 10 cents.
+# PolicyEngine-US's 2028 base beneficiary premium, $43.81, is the Trustees'
+# estimate, which equals the 2027 $41.33 CMS announced (as its calibration
+# file records) raised by the 6% that 1395w-113(a)(8)(A)(v) allows at most.
+PART_B_FIRST, PART_B_SECOND = 89.80, 224.50
+PART_D_FIRST, PART_D_SECOND = 16.30, 42.10
 
 
 def _single_texan(
@@ -114,13 +125,26 @@ def test_federal_tax_matches_2026_law_worked_by_hand(
     assert arrays.state_income_tax[0] == 0.0  # Texas has no income tax.
 
 
-def test_medicare_steps_follow_cms_lines_and_amounts():
+def test_medicare_steps_follow_projected_2028_lines_and_amounts():
     """Once all $20,400 of taxable Social Security counts, Medicare income is
-    the draw plus $20,400, so it reaches $109,001 at a draw of $88,601 and
-    $137,001 at $116,601."""
-    result = run_us_drawdown_year(_single_texan(120_000.0), ENGINE)
+    the draw plus $20,400, so it reaches $115,001 at a draw of $94,601 and
+    $145,001 at $124,601; a $135,000 draw puts it at $155,400, in the second
+    tier.
+
+    CMS hasn't set the 2028 lines, so these are PolicyEngine-US's projections:
+    42 USC 1395r(i)(5)'s $85,000, $107,000, $133,500 and $160,000 times average
+    CPI-U for September 2026 to August 2027 over September 2017 to August 2018
+    (337.463 / 249.280, with October 2026's figure standing in for the ten
+    months BLS hadn't published), rounded to the nearest $1,000, plus $1; and
+    $500,000 times the same average over September 2025 to August 2026's
+    (329.252), rounded to $512,000 (1395r(i)(5)(C)(ii)).
+
+    These pins move when PolicyEngine-US adds a BLS CPI-U month to the
+    September 2026 to August 2027 window, or adds CMS's 2027 figures (CMS
+    published them on November 17, 2026)."""
+    result = run_us_drawdown_year(_single_texan(135_000.0), ENGINE)
     steps = [m for m in result.markers if m.kind == "medicare_surcharge_step"]
-    assert [m.draw for m in steps[:2]] == pytest.approx([88_601.0, 116_601.0], abs=0.01)
+    assert [m.draw for m in steps[:2]] == pytest.approx([94_601.0, 124_601.0], abs=0.01)
     assert [m.amount for m in steps[:2]] == pytest.approx(
         [
             12 * (PART_B_FIRST + PART_D_FIRST),
@@ -130,9 +154,9 @@ def test_medicare_steps_follow_cms_lines_and_amounts():
     )
     surcharge = result.medicare_surcharge
     assert surcharge.premium_year == 2028
-    assert surcharge.rates_year == 2026
+    assert surcharge.published_year == 2026
     assert surcharge.people_on_medicare == 1
-    assert surcharge.lines == [109_001.0, 137_001.0, 171_001.0, 205_001.0, 500_000.0]
+    assert surcharge.lines == [115_001.0, 145_001.0, 181_001.0, 217_001.0, 512_000.0]
     assert surcharge.at_chosen_draw == pytest.approx(
         12 * (PART_B_SECOND + PART_D_SECOND), abs=0.01
     )
@@ -141,7 +165,9 @@ def test_medicare_steps_follow_cms_lines_and_amounts():
 def test_both_spouses_pay_the_surcharge():
     """$40,000 and $25,000 of Social Security (85% taxable at these
     incomes) and $20,000 of dividends: Medicare income is the draw plus
-    $75,250, so it reaches the joint line of $218,001 at $142,751."""
+    $75,250, so it reaches the joint line of $230,001 at $154,751. That line
+    is twice the projected single $115,000 (42 USC 1395r(i)(3)(C)(ii)), plus
+    $1, so it moves with the single test's lines."""
     inputs = USDrawdownYearInput.model_validate(
         {
             "state": "FL",
@@ -153,15 +179,27 @@ def test_both_spouses_pay_the_surcharge():
             },
             "spouse": {"birth_year": 1956, "social_security": 25_000.0},
             "dividends": 20_000.0,
-            "draw_amount": 150_000.0,
+            "draw_amount": 160_000.0,
         }
     )
-    arrays = ENGINE.evaluate(inputs, np.array([142_750.0, 142_751.0]))
+    arrays = ENGINE.evaluate(inputs, np.array([154_750.0, 154_751.0]))
     assert arrays.people_on_medicare == 2
-    assert arrays.medicare_lines[0] == 218_001.0
+    assert arrays.medicare_lines[0] == 230_001.0
     assert arrays.later_medicare_surcharge[1] - arrays.later_medicare_surcharge[
         0
     ] == pytest.approx(2 * 12 * (PART_B_FIRST + PART_D_FIRST), abs=0.01)
+
+
+def test_medicare_published_year_is_the_last_cms_year_policyengine_us_holds():
+    """PolicyEngine-US 2.145.6's IRMAA files end in 2026. CMS published its
+    2027 lines and amounts on November 17, 2026, and this release doesn't hold
+    them, so the pin moves when PolicyEngine-US adds them. Loaded, the
+    parameters hold a projected 2027 line all the same, which is why the
+    published year comes from the files."""
+    assert medicare_published_year() == 2026
+    medicare = tax_benefit_system(2026).parameters.gov.hhs.medicare
+    single = medicare.part_b.irmaa.single
+    assert single("2027-01-01").thresholds[1] > single("2026-01-01").thresholds[1]
 
 
 IDENTITY_CASES = {

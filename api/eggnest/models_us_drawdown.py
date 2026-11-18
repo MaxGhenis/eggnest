@@ -290,7 +290,8 @@ class USDrawdownOutcome(BaseModel):
     later_medicare_surcharge: float = Field(
         description=(
             "Part B and Part D income-related premiums this year's income sets "
-            "for the household two years later, at this year's rates and lines."
+            "for the household two years later, at the premium year's lines and "
+            "amounts: PolicyEngine-US's projections until it holds CMS's."
         )
     )
     money_to_spend: float = Field(
@@ -391,10 +392,15 @@ class USMedicareSurcharge(BaseModel):
     """How this year's income moves Medicare premiums two years later."""
 
     premium_year: int
-    rates_year: int = Field(
+    published_year: int = Field(
         description=(
-            "Year whose income lines and surcharges stand in for the premium "
-            "year's, which CMS has not yet set."
+            "Latest year of CMS's income lines and amounts that PolicyEngine-US "
+            "holds, read from its parameter files. While it is before "
+            "premium_year, the lines and amounts are PolicyEngine-US's "
+            "projections for the premium year: the lines indexed to CPI-U under "
+            "42 USC 1395r(i)(5), with each month BLS hadn't published taking "
+            "the latest month's figure, and the amounts following the Medicare "
+            "Trustees' projected premiums."
         )
     )
     people_on_medicare: int

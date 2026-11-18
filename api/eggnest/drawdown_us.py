@@ -402,7 +402,7 @@ class _Run:
     evaluated: _Evaluated
     people_on_medicare: int
     medicare_lines: list[float]
-    medicare_rates_year: int
+    medicare_published_year: int
 
 
 def _evaluate(
@@ -438,7 +438,7 @@ def _evaluate(
         ),
         people_on_medicare=arrays.people_on_medicare,
         medicare_lines=list(arrays.medicare_lines),
-        medicare_rates_year=arrays.medicare_rates_year,
+        medicare_published_year=arrays.medicare_published_year,
     )
 
 
@@ -855,7 +855,7 @@ def run_us_drawdown_year(
         ),
         medicare_surcharge=USMedicareSurcharge(
             premium_year=inputs.tax_year + MEDICARE_PREMIUM_LAG_YEARS,
-            rates_year=first_run.medicare_rates_year,
+            published_year=first_run.medicare_published_year,
             people_on_medicare=first_run.people_on_medicare,
             lines=[_money(line) for line in first_run.medicare_lines],
             at_chosen_draw=_money(merged.later_medicare_surcharge[chosen]),
