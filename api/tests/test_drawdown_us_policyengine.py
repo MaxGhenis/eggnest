@@ -25,6 +25,9 @@
   recipient with interest under the reform, South Dakota for a couple only
   when neither spouse has other income, and the caveat appears exactly where
   one pays.
+- California's Medicare Savings Programs stop at $130,000 of savings for one
+  person and $195,000 for a couple; past them the person pays the Part B
+  premium, which SNAP counts as a medical expense, so SNAP rises.
 - One simulation of many households gives each household the result it gets
   in a simulation of its own.
 - Each kind of draw reaches the programs the way ``us_year_engine`` says, and
@@ -975,6 +978,86 @@ def test_snap_leaves_retirement_accounts_out_of_its_asset_test():
     assert modest > 0
     assert snap(traditional_balance=300_000.0) == pytest.approx(modest)
     assert snap(cash=300_000.0, traditional_balance=30_000.0) == 0.0
+
+
+# CMS's 2026 standard Part B premium, $202.90 a month, for the year.
+PART_B_2026 = 12 * 202.90
+
+
+def _californian(cash: float, couple: bool = False) -> USDrawdownYearInput:
+    """California, born 1959, $12,000 of Social Security and cash savings,
+    no draw; a couple adds a spouse born 1959 with $6,000 of Social Security.
+    These are the households verify-r1/ca ran for indep-24 #2."""
+    values = {
+        "state": "CA",
+        "you": {"birth_year": 1959, "social_security": 12_000.0},
+        "cash_savings": cash,
+        "draw_source": "cash",
+        "draw_amount": 0.0,
+    }
+    if couple:
+        values["filing_status"] = "married_filing_jointly"
+        values["spouse"] = {"birth_year": 1959, "social_security": 6_000.0}
+    return USDrawdownYearInput.model_validate(values)
+
+
+@pytest.mark.parametrize(
+    ("couple", "cash", "covered"),
+    [
+        (False, 200_000.0, False),
+        (False, 120_000.0, True),
+        (True, 190_000.0, True),
+        (True, 200_000.0, False),
+    ],
+)
+def test_californias_medicare_savings_program_asset_limit(couple, cash, covered):
+    """From January 1, 2026, California's Medicare Savings Programs limit
+    assets to $130,000 for an individual and $195,000 for a couple (DHCS
+    ACWDL 25-27; Medi-Cal Eligibility Division Information Letter 26-03).
+    PolicyEngine-US applies those limits from 2.79.6 (PolicyEngine-US PR
+    #10360). Each person here meets QMB's income limit, so savings decide.
+    Where a program pays, it pays the $202.90 monthly Part B premium; where
+    none does, the person pays $2,434.80 for the year, and SNAP counts it as
+    a medical expense (snap_allowable_medical_expenses).
+
+    indep-24 #2: PolicyEngine-US 2.15.16 had no California limit from 2024
+    on, so the two cases over the limit fail there. verify-r1/ca's log
+    (probe_ca.log, probe_ca_msp_dollars.log) shows the single at $200,000
+    with the program and no Part B premium; no logged run covers the couple
+    at $200,000, but 2.15.16's applies.yaml turns California's test off from
+    2024 with no later entry, so any savings pass. The two cases under the
+    limit pass on both versions, and fail if PolicyEngine-US applies the
+    federal $9,950 and $14,910 instead."""
+    inputs = _californian(cash, couple)
+    arrays = ENGINE.evaluate(inputs, np.zeros(1))
+    assert arrays.coverage["msp"].tolist() == [covered]
+    sim = simulation(inputs, np.zeros(1))
+    paid = 0.0 if covered else PART_B_2026
+    people = 2 if couple else 1
+    assert _year(sim, "msp_part_b_premium_coverage") == pytest.approx(
+        [PART_B_2026 - paid] * people, abs=CENT
+    )
+    assert _year(sim, "medicare_part_b_premium") == pytest.approx(
+        [paid] * people, abs=CENT
+    )
+    assert _year(sim, "snap_allowable_medical_expenses") == pytest.approx(
+        [paid] * people, abs=CENT
+    )
+
+
+def test_losing_californias_medicare_savings_program_raises_snap():
+    """The single above pays the Part B premium at $200,000 of savings and
+    not at $120,000, and SNAP's medical deduction makes SNAP larger at
+    $200,000. verify-r1/ca switched California's asset test on in 2.15.16
+    for the $200,000 single and found $912 more SNAP for the year
+    (probe_ca_msp_dollars.log). This pins only the direction, since no run
+    on 2.145.6 has measured the amount."""
+
+    def snap(cash: float) -> float:
+        arrays = ENGINE.evaluate(_californian(cash), np.zeros(1))
+        return float(arrays.programs.get("snap", np.zeros(1))[0])
+
+    assert snap(200_000.0) > snap(120_000.0)
 
 
 def test_small_snap_steps_and_its_end_are_placed_to_a_few_dollars():
