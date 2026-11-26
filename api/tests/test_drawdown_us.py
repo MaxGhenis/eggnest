@@ -79,15 +79,18 @@ Invariants held for every input:
   for one person or a couple, in two states with notes and two without).
 - Each person's ssi_countable_resources is their own savings (own_savings):
   their traditional and Roth balances, plus the household's cash and
-  investments for the first person.
+  investments for the first person, summed to exactly the decimal total of
+  those cents (with, as an explicit example, four accounts that float
+  addition put a fraction of a cent over $2,000; review-w W1).
 
 Worked cases, not properties:
 
 - Colorado's withdrawal caveat appears where PolicyEngine-US's Old Age
   Pension can pay someone with a retirement balance in the household: own
   savings at or under $2,000 alone or $3,000 in a couple, and not a cent
-  over. The couple caveat adds the deeming sentence only where the other
-  spouse holds a retirement balance.
+  over, four accounts that add to exactly the limit included. The couple
+  caveat adds the deeming sentence only where the other spouse holds a
+  retirement balance.
 - South Dakota's and Wyoming's no-other-income caveat appears with interest
   or dividends when, in South Dakota, nobody has Social Security, a pension
   or wages, and in Wyoming someone has none; given a result, only where SSI
@@ -2482,6 +2485,37 @@ def test_ssi_countable_resources_are_own_savings(inputs):
         assert resources[str(inputs.tax_year)] == own_savings(inputs, who, person)
 
 
+# Four accounts whose cents add to exactly $2,000.00. Added as floats in the
+# order own_savings once took them, (165.43 + 186.79) + (1,139.91 + 507.87),
+# they come to 2000.0000000000002, over Colorado's limit (review-w W1).
+_AT_THE_LIMIT_IN_FOUR_ACCOUNTS = {
+    "state": "CO",
+    "you": {
+        "birth_year": 1956,
+        "social_security": 6_000.0,
+        "traditional_balance": 165.43,
+        "roth_balance": 186.79,
+    },
+    "cash_savings": 1_139.91,
+    "taxable_balance": 507.87,
+    "draw_amount": 0.0,
+}
+
+
+@example(_inputs(**_AT_THE_LIMIT_IN_FOUR_ACCOUNTS))
+@given(households())
+def test_own_savings_add_up_exactly(inputs):
+    """Each person's own savings are the exact decimal sum of their accounts,
+    as eggnest.money adds amounts in whole cents, so savings that add to
+    exactly a limit equal it."""
+    for who, person in inputs.people:
+        amounts = [person.traditional_balance, person.roth_balance]
+        if who == "you":
+            amounts += [inputs.cash_savings, inputs.taxable_balance]
+        exact = sum(Decimal(repr(amount)) for amount in amounts)
+        assert own_savings(inputs, who, person) == float(exact)
+
+
 def test_colorado_withdrawal_caveat_follows_the_old_age_pension_limits():
     """PolicyEngine-US counts retirement withdrawals, Roth ones included, as
     income for Colorado's Old Age Pension, which reads its own income sources
@@ -2524,6 +2558,10 @@ def test_colorado_withdrawal_caveat_follows_the_old_age_pension_limits():
     # The first person's own savings include the household's cash.
     assert found(withdrawal, single(traditional_balance=1_000.0, cash=1_000.0))
     assert not found(withdrawal, single(traditional_balance=1_000.0, cash=1_000.01))
+    # Four accounts whose cents add to exactly the limit (review-w W1).
+    four = _inputs(**_AT_THE_LIMIT_IN_FOUR_ACCOUNTS)
+    assert own_savings(four, "you", four.you) == 2_000.0
+    assert found(withdrawal, four)
     assert not found(withdrawal, _inputs(state="CO"))
     assert not found(withdrawal, single(state="TX", traditional_balance=1_500.0))
     assert not found(withdrawal, single(draw_source="cash", cash=1_500.0))
@@ -2549,6 +2587,19 @@ def test_colorado_withdrawal_caveat_follows_the_old_age_pension_limits():
     over = couple({"traditional_balance": 600_000.0}, {"roth_balance": 3_000.01})
     assert not found(withdrawal, over)
     assert not found(deeming, over)
+    # Your four accounts add to exactly the couple limit, which float addition
+    # put at 3000.0000000000005, and your spouse is a cent over it, so only
+    # you are within it (review-w W1).
+    four_in_a_couple = couple(
+        {"traditional_balance": 112.79, "roth_balance": 259.01},
+        {"roth_balance": 3_000.01},
+        cash_savings=22.09,
+        taxable_balance=2_606.11,
+    )
+    assert own_savings(four_in_a_couple, "you", four_in_a_couple.you) == 3_000.0
+    assert found(withdrawal, four_in_a_couple)
+    (a1,) = found("3.520.72 A", four_in_a_couple)
+    assert deeming in a1
     # The A1 pin's household: cash only, so nothing to withdraw.
     cash_only = couple({}, {}, cash_savings=5_800.0, draw_source="cash")
     assert found("3.520.72 A", cash_only)

@@ -97,6 +97,7 @@ from .models_us_drawdown import (
     USDrawdownPerson,
     USDrawdownYearInput,
 )
+from .money import cents
 
 ENGINE = "policyengine-us"
 
@@ -277,11 +278,16 @@ def own_savings(
 ) -> float:
     """The savings PolicyEngine-US counts as this person's own
     (``ssi_countable_resources``): their traditional and Roth balances, and
-    for the first person the household's cash and investments too."""
-    savings = person.traditional_balance + person.roth_balance
+    for the first person the household's cash and investments too.
+
+    The sum goes through whole cents (``eggnest.money.cents``), so it is the
+    exact decimal sum: four balances whose cents add to $2,000.00 come to
+    2,000.0, not the 2000.0000000000002 float addition can give, and the
+    Colorado caveats compare the figure PolicyEngine-US is sent."""
+    amounts = [person.traditional_balance, person.roth_balance]
     if who == "you":
-        savings += inputs.cash_savings + inputs.taxable_balance
-    return savings
+        amounts += [inputs.cash_savings, inputs.taxable_balance]
+    return sum(cents(amount) for amount in amounts) / 100
 
 
 def _person_inputs(
