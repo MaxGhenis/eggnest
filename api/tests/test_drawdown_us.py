@@ -68,7 +68,9 @@ Invariants held for every input:
 - The year of Medicare's own figures is the last year every threshold and
   amount in PolicyEngine-US's IRMAA files holds (tested on a small file and
   two copies that stop a year early). Until it reaches the premium year, the
-  Medicare caveat calls the lines and amounts PolicyEngine-US's projections.
+  Medicare caveat and the envelope's medicare_lines_and_amounts assumption
+  call the lines and amounts PolicyEngine-US's projections; from then on
+  both name Medicare's figures for the premium year.
 - The same inputs give the same result.
 - A California household with a traditional or Roth balance, and only such a
   California household, gets a coverage note on Medicaid and the Medicare
@@ -2301,11 +2303,22 @@ def test_medicare_caveat_names_projections_until_policyengine_us_holds_the_year(
     """The stand-in, like PolicyEngine-US 2.145.6, holds Medicare's own figures
     through 2026, so the 2028 caveat calls its lines and amounts projections and
     says what they rest on. Once PolicyEngine-US holds the premium year's, the
-    caveat names Medicare's."""
+    caveat names Medicare's. The envelope's medicare_lines_and_amounts
+    assumption follows the same two branches (review-w W5)."""
+
+    def lines_and_amounts(result) -> str:
+        scenario = build_us_drawdown_year_scenario(inputs)
+        envelope = build_us_drawdown_year_result(scenario, inputs, result)
+        return envelope.assumptions["medicare_lines_and_amounts"]
+
     inputs = _inputs()
     result = _run(inputs)
     surcharge = result.medicare_surcharge
     assert surcharge.published_year < surcharge.premium_year
+    assert lines_and_amounts(result) == (
+        "PolicyEngine-US's projections for 2028; the latest CMS figures it holds "
+        "are for 2026"
+    )
     assert [c for c in caveats_for(inputs, result) if "1395r(i)(4)" in c] == [
         "Social Security uses your 2026 income to set the extra you pay for Medicare "
         "in 2028 (42 USC 1395r(i)(4)). We apply PolicyEngine-US’s projections of "
@@ -2327,6 +2340,16 @@ def test_medicare_caveat_names_projections_until_policyengine_us_holds_the_year(
         "Social Security uses your 2026 income to set the extra you pay for Medicare "
         "in 2028 (42 USC 1395r(i)(4)). We apply Medicare’s 2028 income lines and amounts."
     ]
+    assert lines_and_amounts(published) == "CMS's 2028"
+    # A release that holds a later year still applies the premium year's.
+    later = result.model_copy(
+        update={
+            "medicare_surcharge": surcharge.model_copy(
+                update={"published_year": surcharge.premium_year + 1}
+            )
+        }
+    )
+    assert lines_and_amounts(later) == "CMS's 2028"
 
 
 # What every Medicare projection sentence says of the inflation the
