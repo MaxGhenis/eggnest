@@ -176,16 +176,36 @@ IRMAA_FILES = tuple(
 )
 
 
+class _DatesAsText(yaml.SafeLoader):
+    """A YAML loader that keeps dates as written, as PolicyEngine-core loads
+    its parameter files (policyengine_core/parameters/config.py), so a
+    0000-01-01 key loads instead of raising."""
+
+
+_DatesAsText.add_constructor(
+    "tag:yaml.org,2002:timestamp", lambda _loader, node: node.value
+)
+
+
 def latest_year_in_every_file(texts: Iterable[str]) -> int:
     """The last year for which every threshold and amount in these IRMAA files
-    holds a value."""
+    holds a value.
+
+    A bracket whose threshold and amount are zero in every year, the first
+    bracket of each file (no surcharge below the first line), holds none of
+    Medicare's figures, and PolicyEngine-US has skipped years in it, so it
+    doesn't count."""
     latest = []
     for text in texts:
-        for bracket in yaml.safe_load(text)["brackets"]:
-            for name in ("threshold", "amount"):
-                values = bracket[name]
-                values = values.get("values", values)
+        for bracket in yaml.load(text, Loader=_DatesAsText)["brackets"]:
+            fields = [bracket[name] for name in ("threshold", "amount")]
+            fields = [values.get("values", values) for values in fields]
+            if all(value == 0 for values in fields for value in values.values()):
+                continue
+            for values in fields:
                 latest.append(max(int(str(instant)[:4]) for instant in values))
+    if not latest:
+        raise ValueError("No IRMAA bracket holds a nonzero threshold or amount")
     return min(latest)
 
 

@@ -66,11 +66,13 @@ Invariants held for every input:
   carries that line's step alone, so the steps add up to the surcharge at the
   top of the sweep (tested on a stand-in with Medicare's five lines).
 - The year of Medicare's own figures is the last year every threshold and
-  amount in PolicyEngine-US's IRMAA files holds (tested on a small file and
-  two copies that stop a year early). Until it reaches the premium year, the
-  Medicare caveat and the envelope's medicare_lines_and_amounts assumption
-  call the lines and amounts PolicyEngine-US's projections; from then on
-  both name Medicare's figures for the premium year.
+  amount in PolicyEngine-US's IRMAA files holds, the all-zero first bracket
+  left out and dates read as text (tested on a small file, two copies that
+  stop a year early, one whose zero bracket stops in 2015 and one with a
+  0000-01-01 key). Until it reaches the premium year, the Medicare caveat
+  and the envelope's medicare_lines_and_amounts assumption call the lines
+  and amounts PolicyEngine-US's projections; from then on both name
+  Medicare's figures for the premium year.
 - The same inputs give the same result.
 - A California household with a traditional or Roth balance, and only such a
   California household, gets a coverage note on Medicaid and the Medicare
@@ -2414,6 +2416,31 @@ def test_medicare_published_year_is_the_last_year_every_irmaa_file_holds():
     assert latest_year_in_every_file([_IRMAA_FILE, amount_ends_early]) == 2025
     line_ends_early = _IRMAA_FILE.replace("      2026-01-01: 109_001\n", "")
     assert latest_year_in_every_file([line_ends_early, _IRMAA_FILE]) == 2025
+
+
+def test_the_zero_bracket_and_undated_keys_leave_the_published_year_alone():
+    """The first bracket of each IRMAA file, no surcharge below the first
+    line, holds only zeros, and PolicyEngine-US's files have skipped years
+    in it (part_b/irmaa/single.yaml goes from 2015 to 2024), so it carries
+    no year of Medicare's figures; a stale one leaves the published year
+    where the other brackets put it. Dates load as text, as
+    PolicyEngine-core loads its parameter files
+    (policyengine_core/parameters/config.py), so a 0000-01-01 key, which
+    other PolicyEngine-US files use, reads as year 0 instead of raising
+    (review-w W3)."""
+    zero_bracket = """      2015-01-01: 0
+      2026-01-01: 0
+"""
+    stale = _IRMAA_FILE.replace(zero_bracket, "      2015-01-01: 0\n")
+    assert latest_year_in_every_file([stale, _IRMAA_FILE]) == 2026
+    undated = _IRMAA_FILE.replace(zero_bracket, "      0000-01-01: 0\n")
+    assert latest_year_in_every_file([undated, _IRMAA_FILE]) == 2026
+    # A bracket with figures still sets the year, whatever its keys.
+    figures_undated = _IRMAA_FILE.replace(
+        "      2025-01-01: 106_001\n      2026-01-01: 109_001\n",
+        "      0000-01-01: 106_001\n",
+    )
+    assert latest_year_in_every_file([figures_undated, _IRMAA_FILE]) == 0
 
 
 @pytest.mark.parametrize("who", ["you", "spouse"])
