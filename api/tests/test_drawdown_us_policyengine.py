@@ -22,7 +22,8 @@
   Social Security alone is over its grant standard.
 - Iowa's, Virginia's and Ohio's care budgets, which take interest and
   dividends out a second time under the reform, pay a single living in the
-  community nothing.
+  community nothing: Iowa's and Virginia's with interest, Ohio's without
+  any, so Ohio's row doesn't exercise the double exclusion.
 - South Dakota's and Wyoming's no-other-income supplements still pay an SSI
   recipient with interest under the reform, South Dakota for a couple only
   when neither spouse has other income, and the caveat appears exactly where
@@ -845,7 +846,9 @@ def test_care_budgets_that_drop_interest_again_pay_nothing_here(
     Iowa $12,000 of Social Security and $1,200 of interest, so SSI is 12 x
     ($994 - ($1,000 - $20)) = $168; in Virginia $18,000 and $1,200, so no
     SSI; in Ohio neither, so SSI is 12 x $994 = $11,928. Each program pays
-    nothing all year. When this fails, PolicyEngine-US pays one of them to a
+    nothing all year. Ohio's row has no interest, so it doesn't exercise the
+    double exclusion: it pins that oh_rss, a care budget, pays a household
+    in the community nothing, which holds with or without interest. When this fails, PolicyEngine-US pays one of them to a
     household living in the community: check its income against the reform
     (PolicyEngine-US PR 10382 subtracts them only while SSI counts them)."""
     inputs = USDrawdownYearInput.model_validate(
