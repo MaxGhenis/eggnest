@@ -754,9 +754,9 @@ def test_colorado_withdrawal_caveat_follows_the_pension_on_the_engine(
     that ended it in the colorado checker's run of a $600 draw (PolicyEngine-US
     2.145.6; test_colorado_old_age_pension_counts_a_retirement_withdrawal),
     so it pays $0 at every draw while SSI stays $6,168, and the caveat stays:
-    Colorado would count a one-time withdrawal in one month (3.520.781 G).
-    The first case's figures are worked from PolicyEngine-US's co_oap source;
-    the second's are inferred from that run. Not yet run."""
+    Colorado would count a one-time withdrawal in the month it arrives
+    (3.520.781 G). The first case's figures are worked from PolicyEngine-US's
+    co_oap source; the second's are inferred from that run. Not yet run."""
     inputs = USDrawdownYearInput.model_validate(
         {
             "state": "CO",

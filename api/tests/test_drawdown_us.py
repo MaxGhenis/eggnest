@@ -2553,6 +2553,8 @@ def test_colorado_withdrawal_caveat_follows_the_old_age_pension_limits():
     withdrawal = "3.520.785 B.2"
     (caveat,) = found(withdrawal, single(traditional_balance=1_500.0))
     assert caveat.startswith("PolicyEngine-US counts IRA, 401(k) and Roth")
+    # The 12-month average for income that varies is G.2.d (review-w F6).
+    assert "varies (3.520.781 G, G.2.d)" in caveat
     assert found(withdrawal, single(draw_source="roth", roth_balance=1_500.0))
     # PolicyEngine-US pays at the limit and not a cent over it.
     assert found(withdrawal, single(traditional_balance=2_000.0))
