@@ -515,10 +515,15 @@ here.
 
 The calculator needs `policyengine-us`, which `api/pyproject.toml` requires at
 2.145.6 or later and `api/uv.lock` pins at 2.145.6, with policyengine-core
-3.36.1. The Modal image installs its own list in `api/modal_app.py`, including
-`policyengine-us>=2.145.6`, on Python 3.11. The page calls the API at
-`NEXT_PUBLIC_API_URL`, tells search engines not to index it, and no other page
-links to it.
+3.36.1. The Modal image in `api/modal_app.py` runs Python 3.11 and pins every
+package it installs to its `api/uv.lock` version: the project's dependencies
+and everything they need on that Python, PolicyEngine-US's own
+(policyengine-core, pandas, numpy, microdf-python, spm-calculator, tables,
+h5py) among them, so a deploy runs the versions the tests ran.
+`api/tests/test_modal_image.py` reads both files and fails when the image's
+list and the lock differ, so a lock bump can't leave the image behind. The
+page calls the API at `NEXT_PUBLIC_API_URL`, tells search engines not to index
+it, and no other page links to it.
 
 ## Invariants and tests
 

@@ -20,8 +20,8 @@ uv run pytest tests/ -n 4 --dist loadfile --ignore=tests/test_simulation.py --ig
 uv run pytest tests/test_simulation.py -v  # Single test file
 HYPOTHESIS_PROFILE=thorough uv run pytest tests/test_household_net_income.py  # 400 examples per property
 
-# The Modal image installs its own package list (api/modal_app.py); keep it
-# in step with pyproject.toml
+# The Modal image (api/modal_app.py) pins every package it installs to
+# uv.lock; after a lock change, tests/test_modal_image.py prints the new list
 
 # Linting
 uv run black .
