@@ -581,11 +581,11 @@ federal tax and taxable Social Security against hand calculations under 2026
 law (Rev. Proc. 2025-32, 26 USC 86 and 151(d)(5)(C)), and the Medicare steps
 against PolicyEngine-US's projected 2028 lines and amounts, worked from 42 USC
 1395r(i)(5), 1395w-113(a)(7) and the Medicare Trustees' projected premiums. It
-also ties money to `household_net_income`, checks that one simulation of many
-households gives each the result it gets alone, follows each kind of draw to
-the programs that count it, and checks California's Medicare Savings Program
-asset limits of $130,000 and $195,000 (DHCS ACWDL 25-27), with the SNAP
-medical expense the Part B premium becomes past them. None of its checks
+also ties money to spend to `household_net_income`, checks that one simulation
+of many households gives each the result it gets alone, follows each kind of
+draw to the programs that count it, and checks California's Medicare Savings
+Program asset limits of $130,000 and $195,000 (DHCS ACWDL 25-27), with the
+SNAP medical expense the Part B premium becomes past them. None of its checks
 depends on the engine telling apart two draws a cent apart above $131,072.
 
 `app/src/lib/us-drawdown.test.ts` tests the page's arithmetic with fast-check
