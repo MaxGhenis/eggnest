@@ -887,9 +887,9 @@ def test_sole_income_supplements_ignore_interest_under_the_reform(
     pays neither, while Wyoming reads each person's own (wy_ssp_eligible) and
     pays your spouse. The figures are from the readers researcher's and
     checker's runs on PolicyEngine-US 2.145.6. The caveat appears exactly
-    where the supplement pays. When this fails, PolicyEngine-US counts
-    interest there again (PR 10382): drop the caveat
-    (core.us_drawdown_year.SOLE_INCOME_SUPPLEMENTS)."""
+    where the supplement pays, on the inputs alone and given the result.
+    When this fails, PolicyEngine-US counts interest there again (PR 10382):
+    drop the caveat (core.us_drawdown_year.SOLE_INCOME_SUPPLEMENTS)."""
     values = {
         "state": state,
         "you": {"birth_year": 1955},
@@ -908,6 +908,11 @@ def test_sole_income_supplements_ignore_interest_under_the_reform(
     assert _year(sim, program) == pytest.approx(paid, abs=DOLLAR)
     caveat = [c for c in caveats_for(inputs) if "no other income" in c]
     assert bool(caveat) == any(amount > 0 for amount in paid)
+    # Given the result too, as the API gives it: SSI pays in every case here,
+    # so the SSI gate keeps the caveat where the inputs put it (review-w W4).
+    result = run_us_drawdown_year(inputs, ENGINE)
+    gated = [c for c in caveats_for(inputs, result) if "no other income" in c]
+    assert gated == caveat
 
 
 @pytest.mark.parametrize("state", ["MD", "RI"])

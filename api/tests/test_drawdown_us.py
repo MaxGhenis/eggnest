@@ -2701,12 +2701,14 @@ def test_colorado_withdrawal_caveat_follows_the_old_age_pension_limits():
     assert not found(deeming, spouse_holds_it)
 
 
-def _with_state_benefits(result, chosen: float, no_draw: float):
-    """``result`` with household_state_benefits set by hand at the chosen
-    draw and with no draw; the stand-in pays no state benefits."""
+def _with_state_benefits(
+    result, chosen: float, no_draw: float, program: str = "household_state_benefits"
+):
+    """``result`` with ``program`` set by hand at the chosen draw and with no
+    draw; the stand-in pays no state benefits."""
 
     def paid(outcome, amount: float):
-        programs = {**outcome.benefits_by_program, "household_state_benefits": amount}
+        programs = {**outcome.benefits_by_program, program: amount}
         return outcome.model_copy(update={"benefits_by_program": programs})
 
     return result.model_copy(
@@ -2796,7 +2798,9 @@ def test_sole_income_supplement_caveat_depends_on_the_state():
     eligible couple's income (sd_ssp_independent), when nobody has Social
     Security, a pension or wages; in Wyoming, which reads each person's own
     (wy_ssp_eligible), when someone has none. Given a result, it also needs
-    SSI to pay at the chosen draw or with no draw."""
+    SSI to pay at the chosen draw or with no draw: either one alone is enough
+    (one case where the stand-in's SSI pays only with no draw, one where SSI
+    is set by hand to pay only at the chosen draw)."""
 
     def found(inputs: USDrawdownYearInput, result=None) -> list[str]:
         return [c for c in caveats_for(inputs, result) if "no other income" in c]
@@ -2848,6 +2852,24 @@ def test_sole_income_supplement_caveat_depends_on_the_state():
     over_the_limit = household("SD", cash_savings=50_000.0)
     assert found(over_the_limit)
     assert not found(over_the_limit, _run(over_the_limit))
+    # SSI pays only with no draw: $11,900 of interest leaves the stand-in's
+    # SSI $268, and a $500 sale, all gain, ends it (review-w W4).
+    no_draw_only = household(
+        "SD",
+        taxable_interest=11_900.0,
+        cash_savings=500.0,
+        taxable_balance=1_000.0,
+        taxable_gain_share=1.0,
+        draw_source="taxable",
+        draw_amount=500.0,
+    )
+    result = _run(no_draw_only)
+    assert result.with_no_draw.benefits_by_program["ssi"] == 268.0
+    assert result.at_chosen_draw.benefits_by_program["ssi"] == 0.0
+    assert found(no_draw_only, result)
+    # SSI pays only at the chosen draw (set by hand), and at neither.
+    assert found(paid, _with_state_benefits(_run(paid), 268.0, 0.0, "ssi"))
+    assert not found(paid, _with_state_benefits(_run(paid), 0.0, 0.0, "ssi"))
 
 
 def _has_retirement_savings(inputs: USDrawdownYearInput) -> bool:
