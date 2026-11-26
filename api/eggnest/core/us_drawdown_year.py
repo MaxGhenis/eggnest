@@ -274,7 +274,7 @@ def _ssi_caveats(
             "SSI leaves out interest and dividends only when they come from savings it counts (42 USC 1382a(b)(23)), and we leave out all you enter. You entered interest or dividends but no cash or investments, so enter the savings they come from, or SSI here may be too high."
         )
     if inputs.state == "CO":
-        caveats.extend(_colorado_caveats(inputs, savings))
+        caveats.extend(_colorado_caveats(inputs, savings, result))
     if inputs.state in SOLE_INCOME_SUPPLEMENTS and investment_income > 0:
         name, law, who_must = SOLE_INCOME_SUPPLEMENTS[inputs.state]
         # Income from SSI's sources that the reform leaves in.
@@ -286,17 +286,18 @@ def _ssi_caveats(
             <= 0
             for _, person in people
         ]
-        if who_must(without_income) and (result is None or _ssi_pays(result)):
+        if who_must(without_income) and (result is None or _pays(result, "ssi")):
             caveats.append(
                 f"{name} goes only to SSI recipients with no other income ({law}). PolicyEngine-US tests that against SSI’s income sources, so when we take interest and dividends out of SSI income, the test leaves them out too, and the page can show the supplement though you have interest or dividends. The state may not pay it."
             )
     return caveats
 
 
-def _ssi_pays(result: USDrawdownYearResult) -> bool:
-    """Whether SSI pays at the chosen draw or with no draw."""
+def _pays(result: USDrawdownYearResult, program: str) -> bool:
+    """Whether ``program``, a key of benefits_by_program, pays at the chosen
+    draw or with no draw."""
     return any(
-        outcome.benefits_by_program.get("ssi", 0.0) > 0
+        outcome.benefits_by_program.get(program, 0.0) > 0
         for outcome in (result.at_chosen_draw, result.with_no_draw)
     )
 
@@ -305,9 +306,31 @@ def _retirement_balance(person: USDrawdownPerson) -> float:
     return person.traditional_balance + person.roth_balance
 
 
-def _colorado_caveats(inputs: USDrawdownYearInput, savings: float) -> list[str]:
+def _withdrawals_can_move_the_pension(
+    inputs: USDrawdownYearInput, result: USDrawdownYearResult | None
+) -> bool:
+    """Whether a withdrawal can move Colorado's Old Age Pension in this
+    result: it pays at the chosen draw or with no draw, or someone has other
+    traditional withdrawals, which every draw includes and which can have
+    ended it in every row. In Colorado, household_state_benefits holds the
+    pension (co_oap) and a supplement for people under 60
+    (co_state_supplement), which nobody here is. Without a result, the inputs
+    alone decide."""
+    if result is None:
+        return True
+    if any(person.other_traditional_withdrawals > 0 for _, person in inputs.people):
+        return True
+    return _pays(result, "household_state_benefits")
+
+
+def _colorado_caveats(
+    inputs: USDrawdownYearInput,
+    savings: float,
+    result: USDrawdownYearResult | None = None,
+) -> list[str]:
     """Where Colorado's Old Age Pension, as PolicyEngine-US runs it, can differ
-    from Colorado's rules for these inputs."""
+    from Colorado's rules for these inputs, and for this result when there is
+    one."""
     caveats = []
     people = inputs.people
     limit = COLORADO_OAP_LIMITS["couple" if inputs.spouse is not None else "single"]
@@ -323,7 +346,11 @@ def _colorado_caveats(inputs: USDrawdownYearInput, savings: float) -> list[str]:
         if any(_retirement_balance(other[who]) > 0 for who in within):
             caveat += " PolicyEngine-US also counts the other spouse’s unearned income above $1,032 a month toward that pension (3.534 B), retirement-account withdrawals included, so it can fall as that spouse takes money from a retirement account."
         caveats.append(caveat)
-    if within and any(_retirement_balance(person) > 0 for _, person in people):
+    if (
+        within
+        and any(_retirement_balance(person) > 0 for _, person in people)
+        and _withdrawals_can_move_the_pension(inputs, result)
+    ):
         caveats.append(
             "PolicyEngine-US counts IRA, 401(k) and Roth withdrawals as income for Colorado’s Old Age Pension, and we keep that, though we don’t count them for SSI. Colorado counts pension and retirement payments as income (9 CCR 2503-5 3.520.785 B.2), and until February 2026 its rules said money moved from your own retirement account is income (3.510); the current rules don’t say how a withdrawal you choose counts. Colorado counts income in the month you receive it, though it averages over 12 months income it expects but whose amount varies (3.520.781 G), while we spread a withdrawal over the year, so a one-time withdrawal may lower the pension in fewer months than we show. A pension under $189 a month is raised to $189 (3.530 C, 3.532 B), so a small withdrawal can end a payment worth more than the withdrawal."
         )

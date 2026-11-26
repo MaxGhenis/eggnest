@@ -17,7 +17,9 @@
   withdrawal, traditional or Roth, from the owner and, through deeming, from
   the other spouse, while SSI stays as it was; and it tests each spouse's own
   savings. Each case pins PolicyEngine-US's figures and the caveat that
-  explains them.
+  explains them. Given a result, the withdrawal caveat appears where the
+  pension pays, or where other withdrawals can have ended it, and not where
+  Social Security alone is over its grant standard.
 - Iowa's, Virginia's and Ohio's care budgets, which take interest and
   dividends out a second time under the reform, pay a single living in the
   community nothing.
@@ -723,6 +725,62 @@ def test_colorado_old_age_pension_counts_a_retirement_withdrawal(
         pension, abs=DOLLAR
     )
     assert [c for c in caveats_for(inputs) if "3.520.785 B.2" in c]
+    # Given the result, too: the pension pays with no draw (review-w F1).
+    result = run_us_drawdown_year(inputs, ENGINE)
+    assert [c for c in caveats_for(inputs, result) if "3.520.785 B.2" in c]
+
+
+@pytest.mark.parametrize(
+    ("social_security", "other_withdrawals", "draws", "caveat"),
+    [
+        (24_000.0, 0.0, [0.0, 600.0], False),
+        (6_000.0, 600.0, [0.0, 400.0], True),
+    ],
+)
+def test_colorado_withdrawal_caveat_follows_the_pension_on_the_engine(
+    social_security, other_withdrawals, draws, caveat
+):
+    """Given a result, the Colorado withdrawal caveat appears only where the
+    Old Age Pension pays at the chosen draw or with no draw, or someone has
+    other traditional withdrawals (review-w F1). A Colorado single born 1956
+    with $1,500 in an IRA. With $24,000 of Social Security, the pension
+    counts $2,000 - $20 = $1,980 a month, over its $1,032 grant standard
+    (9 CCR 2503-5 3.530 A, 3.533 A.2), and SSI pays nothing ($1,980 is over
+    $994 + $20), so household_state_benefits is $0 at every draw and no
+    withdrawal can move it: the caveat shows on the inputs alone and not
+    given the result. With $6,000 of Social Security and $600 of other IRA
+    withdrawals, which reach PolicyEngine-US as taxable_ira_distributions as
+    a draw does (us_year_engine._person_inputs), the pension sees the $600
+    that ended it in the colorado checker's run of a $600 draw (PolicyEngine-US
+    2.145.6; test_colorado_old_age_pension_counts_a_retirement_withdrawal),
+    so it pays $0 at every draw while SSI stays $6,168, and the caveat stays:
+    Colorado would count a one-time withdrawal in one month (3.520.781 G).
+    The first case's figures are worked from PolicyEngine-US's co_oap source;
+    the second's are inferred from that run. Not yet run."""
+    inputs = USDrawdownYearInput.model_validate(
+        {
+            "state": "CO",
+            "you": {
+                "birth_year": 1956,
+                "social_security": social_security,
+                "traditional_balance": 1_500.0,
+                "other_traditional_withdrawals": other_withdrawals,
+            },
+            "draw_amount": draws[-1],
+        }
+    )
+    arrays = ENGINE.evaluate(inputs, np.array(draws))
+    assert list(arrays.programs.get("household_state_benefits", [0.0] * 2)) == (
+        pytest.approx([0.0, 0.0], abs=DOLLAR)
+    )
+    ssi = 0.0 if social_security > 12 * (994 + 20) else 6_168.0
+    assert list(arrays.programs.get("ssi", [0.0] * 2)) == pytest.approx(
+        [ssi, ssi], abs=DOLLAR
+    )
+    withdrawal = "3.520.785 B.2"
+    assert [c for c in caveats_for(inputs) if withdrawal in c]
+    result = run_us_drawdown_year(inputs, ENGINE)
+    assert bool([c for c in caveats_for(inputs, result) if withdrawal in c]) is caveat
 
 
 def test_colorado_old_age_pension_counts_the_other_spouses_withdrawals():

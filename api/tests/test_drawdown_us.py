@@ -90,7 +90,10 @@ Worked cases, not properties:
   savings at or under $2,000 alone or $3,000 in a couple, and not a cent
   over, four accounts that add to exactly the limit included. The couple
   caveat adds the deeming sentence only where the other spouse holds a
-  retirement balance.
+  retirement balance. Given a result, the withdrawal caveat also needs the
+  state benefits that hold the pension to pay at the chosen draw or with no
+  draw, or someone to have other traditional withdrawals (checked on
+  stand-in results whose state benefits are set by hand; review-w F1).
 - South Dakota's and Wyoming's no-other-income caveat appears with interest
   or dividends when, in South Dakota, nobody has Social Security, a pension
   or wages, and in Wyoming someone has none; given a result, only where SSI
@@ -2613,6 +2616,92 @@ def test_colorado_withdrawal_caveat_follows_the_old_age_pension_limits():
     assert found(withdrawal, spouse_holds_it)
     assert found("3.520.72 A", spouse_holds_it)
     assert not found(deeming, spouse_holds_it)
+
+
+def _with_state_benefits(result, chosen: float, no_draw: float):
+    """``result`` with household_state_benefits set by hand at the chosen
+    draw and with no draw; the stand-in pays no state benefits."""
+
+    def paid(outcome, amount: float):
+        programs = {**outcome.benefits_by_program, "household_state_benefits": amount}
+        return outcome.model_copy(update={"benefits_by_program": programs})
+
+    return result.model_copy(
+        update={
+            "at_chosen_draw": paid(result.at_chosen_draw, chosen),
+            "with_no_draw": paid(result.with_no_draw, no_draw),
+        }
+    )
+
+
+def test_colorado_withdrawal_caveat_needs_the_pension_given_a_result():
+    """Given a result, the Colorado withdrawal caveat (9 CCR 2503-5
+    3.520.785 B.2) appears only where it can bear on that result: where
+    PolicyEngine-US's state benefits, which in Colorado hold the Old Age
+    Pension (co_oap), pay at the chosen draw or with no draw, or where
+    someone in the household has other traditional withdrawals, which no
+    draw leaves out and which can have ended the pension in every row.
+    Without a result the inputs alone decide, as before. The stand-in pays
+    no state benefits, so the cases where the pension pays set
+    household_state_benefits on the stand-in's result by hand (review-w F1).
+    """
+    withdrawal = "3.520.785 B.2"
+
+    def found(inputs: USDrawdownYearInput, result=None) -> list[str]:
+        return [c for c in caveats_for(inputs, result) if withdrawal in c]
+
+    def single(social_security: float, **person) -> USDrawdownYearInput:
+        return _inputs(
+            state="CO",
+            you={
+                "birth_year": 1956,
+                "social_security": social_security,
+                "traditional_balance": 1_500.0,
+                **person,
+            },
+            draw_amount=600.0,
+        )
+
+    # $24,000 of Social Security is over the pension's $1,032 a month at every
+    # draw, so given a result nothing a withdrawal does moves it.
+    over = single(24_000.0)
+    assert found(over)
+    assert not found(over, _run(over))
+    assert not found(over, _with_state_benefits(_run(over), 0.0, 0.0))
+    # The pension pays with no draw, at the chosen draw, or both.
+    paid = single(6_000.0)
+    result = _run(paid)
+    assert found(paid, _with_state_benefits(result, 0.0, 2_268.0))
+    assert found(paid, _with_state_benefits(result, 2_268.0, 0.0))
+    assert found(paid, _with_state_benefits(result, 2_268.0, 2_268.0))
+    assert not found(paid, _with_state_benefits(result, 0.0, 0.0))
+    # Other traditional withdrawals the pension counts in every row keep it,
+    # whoever takes them.
+    planned = single(6_000.0, other_traditional_withdrawals=600.0)
+    assert found(planned, _with_state_benefits(_run(planned), 0.0, 0.0))
+    couple = _inputs(
+        state="CO",
+        filing_status="married_filing_jointly",
+        you={"birth_year": 1956, "social_security": 24_000.0},
+        spouse={
+            "birth_year": 1956,
+            "traditional_balance": 1_500.0,
+            "other_traditional_withdrawals": 600.0,
+        },
+        draw_source="cash",
+        cash_savings=500.0,
+        draw_amount=0.0,
+    )
+    assert found(couple, _with_state_benefits(_run(couple), 0.0, 0.0))
+    no_plan = couple.model_copy(
+        update={
+            "spouse": couple.spouse.model_copy(
+                update={"other_traditional_withdrawals": 0.0}
+            )
+        }
+    )
+    assert found(no_plan)
+    assert not found(no_plan, _with_state_benefits(_run(no_plan), 0.0, 0.0))
 
 
 def test_sole_income_supplement_caveat_depends_on_the_state():
