@@ -943,7 +943,7 @@ describe("wording", () => {
     with_no_draw: 0,
   };
   const PROJECTED =
-    "We apply PolicyEngine-US’s projections of Medicare’s 2028 income lines and amounts, which Medicare hasn’t set yet. The projected lines rise with the inflation BLS had published when the PolicyEngine-US release we run was built, while the law counts inflation through August 2027. The amounts follow the Medicare Trustees’ projected premiums. Medicare’s own figures can differ.";
+    "We apply PolicyEngine-US’s projections of Medicare’s 2028 income lines and amounts. The projected lines count only the inflation figures PolicyEngine-US holds, while the law counts inflation through August 2027. The amounts follow the Medicare Trustees’ projected premiums. Medicare’s own figures can differ.";
 
   it("explains Medicare premiums below the first line", () => {
     const markers: USDrawdownMarker[] = [

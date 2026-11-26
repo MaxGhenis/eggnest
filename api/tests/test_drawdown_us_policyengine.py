@@ -148,16 +148,16 @@ def test_medicare_steps_follow_projected_2028_lines_and_amounts():
     $145,001 at $124,601; a $135,000 draw puts it at $155,400, in the second
     tier.
 
-    CMS hasn't set the 2028 lines, so these are PolicyEngine-US's projections:
-    42 USC 1395r(i)(3)(C)(i)(III)'s $85,000, $107,000, $133,500 and $160,000,
-    indexed under (i)(5): times average CPI-U for September 2026 to August 2027
-    over September 2017 to August 2018
-    (337.463 / 249.280, with October 2026's figure standing in for the ten
-    months BLS hadn't published), rounded to the nearest $1,000, plus $1; and
+    PolicyEngine-US 2.145.6 holds CMS's lines through 2026, so these are its
+    projections: 42 USC 1395r(i)(3)(C)(i)(III)'s $85,000, $107,000, $133,500
+    and $160,000, indexed under (i)(5): times average CPI-U for September 2026
+    to August 2027 over September 2017 to August 2018 (337.463 / 249.280, with
+    October 2026's figure, the last CPI-U month 2.145.6 holds, standing in for
+    the ten months after it), rounded to the nearest $1,000, plus $1; and
     $500,000 times the same average over September 2025 to August 2026's
     (329.252), rounded to $512,000 (1395r(i)(5)(C)(ii)).
 
-    These pins move when PolicyEngine-US adds a BLS CPI-U month to the
+    These pins move when PolicyEngine-US adds a CPI-U month to the
     September 2026 to August 2027 window, or adds CMS's 2027 figures (CMS
     published them on November 17, 2026)."""
     result = run_us_drawdown_year(_single_texan(135_000.0), ENGINE)

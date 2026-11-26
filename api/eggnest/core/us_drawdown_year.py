@@ -383,15 +383,18 @@ def caveats_for(
     )
     if published < premium_year:
         # The premium year's lines index CPI-U for the 12 months ending the
-        # August before (1395r(i)(5)(A)); PolicyEngine-US gives each month BLS
-        # hadn't published the latest month's figure.
+        # August before (1395r(i)(5)(A)). PolicyEngine-US averages the monthly
+        # CPI-U figures its release holds, gives each later month the last of
+        # them, and grows a window with none at CBO's projected rate
+        # (parameters/uprating_extensions.py), so its lines count only the
+        # figures it holds, whenever it last added one.
         medicare += (
-            f" Medicare hasn’t set its {premium_year} income lines and amounts, so "
-            "we apply PolicyEngine-US’s projections. The projected lines rise with "
-            "the inflation BLS had published when the PolicyEngine-US release we "
-            "run was built, while the law counts inflation through August "
-            f"{premium_year - 1} (42 USC 1395r(i)(5)). The amounts follow the "
-            "Medicare Trustees’ projected premiums (42 USC 1395r(i)(3), "
+            f" We apply PolicyEngine-US’s projections of Medicare’s {premium_year} "
+            f"income lines and amounts. PolicyEngine-US holds Medicare’s figures "
+            f"through {published}. The projected lines count only the inflation "
+            "figures PolicyEngine-US holds, while the law counts inflation through "
+            f"August {premium_year - 1} (42 USC 1395r(i)(5)). The amounts follow "
+            "the Medicare Trustees’ projected premiums (42 USC 1395r(i)(3), "
             "1395w-113(a)(7)). Medicare’s own figures can differ."
         )
     else:

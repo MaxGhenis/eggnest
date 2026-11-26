@@ -167,8 +167,10 @@ from eggnest.drawdown_us import (
 from eggnest.models_us_drawdown import (
     USDrawdownPerson,
     USDrawdownYearInput,
+    USMedicareSurcharge,
     source_balance,
 )
+from eggnest.programs import list_programs
 from eggnest.us_year_engine import (
     USYearArrays,
     build_situation,
@@ -2306,10 +2308,10 @@ def test_medicare_caveat_names_projections_until_policyengine_us_holds_the_year(
     assert surcharge.published_year < surcharge.premium_year
     assert [c for c in caveats_for(inputs, result) if "1395r(i)(4)" in c] == [
         "Social Security uses your 2026 income to set the extra you pay for Medicare "
-        "in 2028 (42 USC 1395r(i)(4)). Medicare hasn’t set its 2028 income lines and "
-        "amounts, so we apply PolicyEngine-US’s projections. The projected lines "
-        "rise with the inflation BLS had published when the PolicyEngine-US release "
-        "we run was built, while the law counts inflation through August 2027 "
+        "in 2028 (42 USC 1395r(i)(4)). We apply PolicyEngine-US’s projections of "
+        "Medicare’s 2028 income lines and amounts. PolicyEngine-US holds Medicare’s "
+        "figures through 2026. The projected lines count only the inflation figures "
+        "PolicyEngine-US holds, while the law counts inflation through August 2027 "
         "(42 USC 1395r(i)(5)). The amounts follow the Medicare Trustees’ projected "
         "premiums (42 USC 1395r(i)(3), 1395w-113(a)(7)). Medicare’s own figures can "
         "differ."
@@ -2325,6 +2327,35 @@ def test_medicare_caveat_names_projections_until_policyengine_us_holds_the_year(
         "Social Security uses your 2026 income to set the extra you pay for Medicare "
         "in 2028 (42 USC 1395r(i)(4)). We apply Medicare’s 2028 income lines and amounts."
     ]
+
+
+# What every Medicare projection sentence says of the inflation the
+# projected lines count (review-w F5): true for any PolicyEngine-US release,
+# whenever it last added a CPI-U month.
+_PROJECTED_LINES = (
+    "The projected lines count only the inflation figures PolicyEngine-US holds, "
+    "while the law counts inflation through August 2027"
+)
+
+
+def test_every_medicare_projection_sentence_says_what_policyengine_us_holds():
+    """The program catalog's caveat, the medicare_surcharge output and the
+    published_year field say what PolicyEngine-US holds, not what Medicare
+    has or hasn't set (review-w F2), and the caveat and field name the
+    inflation the projected lines count in the same words (F5). The page
+    says the same (app/src/lib/us-drawdown.test.ts)."""
+    program = {p.id: p for p in list_programs()}["us_drawdown_year"]
+    (medicare,) = [c for c in program.caveats if "Medicare’s 2028" in c]
+    assert medicare == (
+        "Applies PolicyEngine-US’s projections of Medicare’s 2028 income lines and "
+        f"amounts until it holds Medicare’s own. {_PROJECTED_LINES}."
+    )
+    (surcharge,) = [o for o in program.outputs if o.name == "medicare_surcharge"]
+    assert "until it holds Medicare's own" in surcharge.description
+    field = USMedicareSurcharge.model_fields["published_year"].description
+    assert "count only the inflation figures PolicyEngine-US holds" in field
+    texts = [*program.caveats, surcharge.description, field]
+    assert not [t for t in texts if "hasn" in t or "BLS" in t]
 
 
 # Two brackets of an IRMAA file as PolicyEngine-US writes them: a field lists

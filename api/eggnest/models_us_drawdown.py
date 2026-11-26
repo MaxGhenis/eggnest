@@ -395,12 +395,13 @@ class USMedicareSurcharge(BaseModel):
     published_year: int = Field(
         description=(
             "Latest year of CMS's income lines and amounts that PolicyEngine-US "
-            "holds, read from its parameter files. While it is before "
-            "premium_year, the lines and amounts are PolicyEngine-US's "
-            "projections for the premium year: the lines indexed to CPI-U under "
-            "42 USC 1395r(i)(5), with each month BLS hadn't published taking "
-            "the latest month's figure, and the amounts following the Medicare "
-            "Trustees' projected premiums."
+            "holds, read from its parameter files. While it comes before "
+            "premium_year, the calculator applies PolicyEngine-US's projections "
+            "for the premium year: lines indexed to CPI-U under 42 USC "
+            "1395r(i)(5), which count only the inflation figures PolicyEngine-US "
+            "holds, while the law counts inflation through the August before "
+            "the premium year, and amounts that follow the Medicare Trustees' "
+            "projected premiums."
         )
     )
     people_on_medicare: int

@@ -356,21 +356,27 @@ by default and here. For the calculator's households, whose inputs start in
 plus tax-exempt interest. Medicare income on the page reads
 `medicare_irmaa_magi_two_years_prior` directly.
 
-CMS hasn't set the 2028 lines and amounts, so PolicyEngine-US projects them
-(PolicyEngine-US PR #10103). The lines are the $85,000, $107,000, $133,500
-and $160,000 of 42 USC 1395r(i)(3)(C)(i)(III), raised under (i)(5) by average
-CPI-U for the 12 months ending August 2027 over the 12 months ending August
-2018, and its $500,000 raised by the same average over the 12 months ending
-August 2026 ((i)(5)(C)(ii)), each rounded to the nearest $1,000. PolicyEngine-US gives each month BLS
-hadn't published the latest month's figure: on 2.145.6, October 2026's, for ten
-of the twelve months, so its lines count no inflation after October 2026. The
-Part B amounts keep CMS's 2026 multiples of the standard premium and grow with
-the Medicare Trustees' projected premium ($224.50 in 2028). The Part D amounts
-follow 42 USC 1395w-113(a)(7)(B) on the Trustees' projected $43.81 base
-beneficiary premium, which equals CMS's $41.33 for 2027 raised by the 6% that
-1395w-113(a)(8)(A)(v) allows at most. On 2.145.6 the 2028 single lines are
-$115,001, $145,001, $181,001, $217,001 and $512,000, and the joint lines
-$230,001, $290,001, $362,001, $434,001 and $768,000.
+PolicyEngine-US's IRMAA files end at 2026 on 2.145.6, and PolicyEngine-US
+projects every later year when it loads them (PolicyEngine-US PR #10103), 2027
+included, so it projects 2028's lines and amounts until a release adds CMS's
+own. The lines are the $85,000, $107,000, $133,500 and $160,000 of 42 USC
+1395r(i)(3)(C)(i)(III), raised under (i)(5) by average CPI-U for the 12 months
+ending August 2027 over the 12 months ending August 2018, and its $500,000
+raised by the same average over the 12 months ending August 2026
+((i)(5)(C)(ii)), each rounded to the nearest $1,000. The projected lines count
+only the inflation figures PolicyEngine-US holds, while the law counts
+inflation through August 2027: PolicyEngine-US gives each month after the last
+CPI-U figure its release holds that figure
+(`parameters/uprating_extensions.py`). On 2.145.6 the last is October 2026's,
+which stands in for ten of the twelve months, so its lines count no inflation
+after October 2026. The Part B amounts keep CMS's 2026 multiples of the
+standard premium and grow with the Medicare Trustees' projected premium
+($224.50 in 2028). The Part D amounts follow 42 USC 1395w-113(a)(7)(B) on the
+Trustees' projected $43.81 base beneficiary premium, which equals CMS's $41.33
+for 2027 raised by the 6% that 1395w-113(a)(8)(A)(v) allows at most. On
+2.145.6 the 2028 single lines are $115,001, $145,001, $181,001, $217,001 and
+$512,000, and the joint lines $230,001, $290,001, $362,001, $434,001 and
+$768,000.
 `medicare_surcharge.published_year` names the latest year of CMS's figures
 PolicyEngine-US holds, read from its parameter files: 2026 on 2.145.6, though
 CMS published 2027's on November 17, 2026. While that year comes before the
