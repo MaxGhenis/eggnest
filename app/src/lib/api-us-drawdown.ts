@@ -112,9 +112,12 @@ export interface USRequiredMinimum {
 export interface USMedicareSurcharge {
   premium_year: number;
   /**
-   * Latest year of CMS's income lines and amounts PolicyEngine-US holds. Before
-   * premium_year, the lines and amounts are its projections. An API older than
-   * this field leaves it out, and the page then calls them projections too.
+   * Latest year of CMS's income lines and amounts PolicyEngine-US holds; before
+   * premium_year, the API applies PolicyEngine-US's projections. Every released
+   * API sends it. It is optional only for skew between deploys of this
+   * calculator before its first release: an API built from an earlier commit of
+   * its pull request sent rates_year instead, and the page then gives the
+   * projection copy, though that API applied 2026's lines.
    */
   published_year?: number;
   people_on_medicare: number;

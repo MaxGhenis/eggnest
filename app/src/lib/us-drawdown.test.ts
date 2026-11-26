@@ -981,8 +981,8 @@ describe("wording", () => {
   });
 
   it("calls the figures projections when an older API sends no published_year", () => {
-    // The page and the API deploy separately; an API from before the field
-    // sent rates_year instead.
+    // Only an API from an earlier commit of this calculator's pull request
+    // leaves the field out (it sent rates_year); no released API does.
     const older = { ...SURCHARGE, published_year: undefined };
     const row = outcome(30_000, {}, 0, { medicare_income: 41_300 });
     expect(describeMedicare(row, older, []).at(-1)).toBe(PROJECTED);
