@@ -95,5 +95,6 @@ export const URL_PARAM_MAP = {
   spSS: "spouse_ss_monthly",
   spSSAge: "spouse_ss_start_age",
   spPension: "spouse_pension",
+  spEmp: "spouse_employment_income",
   spRet: "spouse_retirement_age",
 } as const;

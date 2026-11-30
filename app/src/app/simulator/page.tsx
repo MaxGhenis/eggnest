@@ -17,6 +17,7 @@ import { SimulationProvider, useSimulationContext } from "../../contexts/Simulat
 import { ComparisonProvider } from "../../contexts/ComparisonContext";
 import { ScenarioProvider } from "../../contexts/ScenarioContext";
 import { EXAMPLE_PERSONAS } from "../../lib/simulatorUtils";
+import { validateSpouseEmployment } from "../../lib/validation";
 
 export default function SimulatorPage() {
   return (
@@ -79,6 +80,7 @@ function SimulatorShell() {
             isLoading={sim.simulation.isLoading}
             completeButtonText="Run simulation"
             loadingButtonText="Running simulation..."
+            validationErrors={sim.params.has_spouse ? validateSpouseEmployment(sim.spouse) : []}
             loadingContent={
               <SimulationProgress
                 currentYear={sim.simulation.progress.currentYear}

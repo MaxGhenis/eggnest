@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import type { WizardStep } from "../Wizard";
 import type {
   SimulationInput,
@@ -9,7 +9,8 @@ import type {
   Holding,
 } from "../../lib/api";
 import { HoldingsEditor } from "../HoldingsEditor";
-import { US_STATES } from "../../lib/constants";
+import { MAX_AGE, MIN_AGE, US_STATES } from "../../lib/constants";
+import { isValidRetirementAge } from "../../lib/validation";
 import type { PortfolioMode, WithdrawalStrategy } from "../../hooks/usePortfolio";
 import {
   formatCurrency,
@@ -357,6 +358,9 @@ function SpouseStep({ params, updateParam, spouse, setSpouse, isSpouseReceivingS
   isSpouseReceivingSS: boolean;
   setIsSpouseReceivingSS: React.Dispatch<React.SetStateAction<boolean>>;
 }) {
+  const employmentIncomeId = useId();
+  const retirementAgeId = useId();
+
   return (
     <div className="space-y-5">
       <label className="flex cursor-pointer items-start gap-3 rounded-[var(--radius-md)] border border-[var(--color-border-light)] p-4 transition-colors hover:bg-[var(--color-gray-50)]">
@@ -428,6 +432,25 @@ function SpouseStep({ params, updateParam, spouse, setSpouse, isSpouseReceivingS
                 className="w-full border-none bg-transparent px-2 py-2.5 text-sm focus:outline-none" />
             </div>
           </div>
+          <div className={fieldCls}>
+            <label htmlFor={employmentIncomeId} className={labelCls}>Spouse annual employment income</label>
+            <div className="flex items-center rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-white focus-within:border-[var(--color-primary)]">
+              <span className="pl-3 text-sm text-[var(--color-text-light)]">$</span>
+              <input id={employmentIncomeId} type="number" value={spouse.employment_income}
+                onChange={(e) => setSpouse({ ...spouse, employment_income: Number(e.target.value) })}
+                min={0} step={5000}
+                className="w-full border-none bg-transparent px-2 py-2.5 text-sm focus:outline-none" />
+            </div>
+          </div>
+          {(spouse.employment_income > 0 || !isValidRetirementAge(spouse.retirement_age)) && (
+            <div className={fieldCls}>
+              <label htmlFor={retirementAgeId} className={labelCls}>Spouse retirement age</label>
+              <input id={retirementAgeId} type="number" value={spouse.retirement_age}
+                onChange={(e) => setSpouse({ ...spouse, retirement_age: Number(e.target.value) })}
+                min={spouse.employment_income > 0 ? spouse.age + 1 : MIN_AGE} max={MAX_AGE} className={inputCls} />
+              <div className={hintCls}>When employment income will stop</div>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -532,6 +555,12 @@ function ReviewStep({ params, spouse, annuity, portfolioMode, holdings, error }:
             <div className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-light)]">Spouse</div>
             <ReviewRow label="Age" value={String(spouse.age)} />
             <ReviewRow label="Social Security" value={`$${spouse.social_security_monthly.toLocaleString()}/mo`} />
+            {spouse.employment_income > 0 && (
+              <>
+                <ReviewRow label="Starting annual employment income" value={formatCurrency(spouse.employment_income)} />
+                <ReviewRow label="Retirement age" value={String(spouse.retirement_age)} />
+              </>
+            )}
           </div>
         )}
         {params.has_annuity && (
