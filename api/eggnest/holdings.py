@@ -222,7 +222,7 @@ class HoldingsTracker:
             "total": np.zeros(self.n_simulations),
         }
 
-        remaining = amount.copy()
+        remaining = np.where(alive, amount, 0.0) if alive is not None else amount.copy()
 
         # Step 1: Handle RMDs first (must be taken from traditional)
         if apply_rmd:
@@ -236,8 +236,8 @@ class HoldingsTracker:
         result["traditional_rmd"] = rmd_withdrawal
         remaining = np.maximum(0, remaining - rmd_withdrawal)
 
-        # Step 2: If RMD exceeds spending need, we're done (excess stays in taxable)
-        # Otherwise, continue with withdrawal strategy
+        # Step 2: Withdraw any remaining need. Excess RMD cash leaves the
+        # tracked portfolio with the rest of the distribution.
 
         if self.withdrawal_strategy == "pro_rata":
             # Withdraw proportionally from all account types
@@ -253,7 +253,12 @@ class HoldingsTracker:
             ]:
                 cat_balance = self.get_balance_by_account_category(category)
                 # Proportion of portfolio in this category
-                proportion = np.where(total_bal > 0, cat_balance / total_bal, 0)
+                proportion = np.divide(
+                    cat_balance,
+                    total_bal,
+                    out=np.zeros_like(cat_balance),
+                    where=total_bal > 0,
+                )
                 # Use original amount_to_distribute for all categories (not decremented remaining)
                 withdrawal = np.minimum(amount_to_distribute * proportion, cat_balance)
                 self._withdraw_from_category(category, withdrawal)
