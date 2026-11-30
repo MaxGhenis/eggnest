@@ -524,23 +524,38 @@ describe("withDrawInBounds", () => {
   });
 
   it("matches the API's source balance for any traditional figures", () => {
-    const amount = fc.integer({ min: 0, max: 100_000_000 }).map((cents) => cents / 100);
+    const cents = fc.integer({ min: 0, max: 100_000_000 });
     fc.assert(
-      fc.property(amount, amount, amount, (balance, other, conversion) => {
+      fc.property(cents, cents, cents, (balance, other, conversion) => {
         const inputs: USDrawdownYearInput = {
           ...EXAMPLE_INPUTS,
           you: {
             ...EXAMPLE_INPUTS.you,
-            traditional_balance: balance,
-            other_traditional_withdrawals: other,
-            roth_conversion: conversion,
+            traditional_balance: balance / 100,
+            other_traditional_withdrawals: other / 100,
+            roth_conversion: conversion / 100,
           },
         };
-        // models_us_drawdown.source_balance: max(balance - other - conversion, 0).
-        expect(sourceBalance(inputs)).toBe(Math.max(balance - other - conversion, 0));
+        expect(sourceBalance(inputs)).toBe(Math.max(balance - other - conversion, 0) / 100);
         expect(withDrawInBounds(inputs).draw_amount).toBeLessThanOrEqual(sourceBalance(inputs));
       }),
     );
+  });
+
+  it.each([[0.3, 0], [0.7, 0.4]])("allows a cent-exact remaining draw from $%s", (balance, draw) => {
+    const inputs = {
+      ...EXAMPLE_INPUTS,
+      you: {
+        ...EXAMPLE_INPUTS.you,
+        traditional_balance: balance,
+        other_traditional_withdrawals: 0.1,
+        roth_conversion: 0.2,
+      },
+      draw_amount: draw,
+    };
+    expect(inputProblem(inputs)).toBeNull();
+    expect(sourceBalance(inputs)).toBe(draw);
+    expect(withDrawInBounds(inputs)).toBe(inputs);
   });
 });
 
@@ -900,7 +915,7 @@ describe("wording", () => {
     ).toEqual([
       "This draw puts your 2026 income for Medicare at $41,300: adjusted gross income plus tax-exempt interest.",
       "Your 2028 premiums rise once it reaches $109,001, which a draw of about $88,601 would do, adding $1,148 a year.",
-      "We apply Medicare’s 2026 income lines and amounts. Medicare raises the lines with inflation, so its 2028 lines will exceed these.",
+      "We estimate 2028 premiums using Medicare’s 2026 income lines and amounts.",
     ]);
   });
 
@@ -914,7 +929,7 @@ describe("wording", () => {
       "This draw puts your 2026 income for Medicare at $225,250: adjusted gross income plus tax-exempt interest.",
       "That reaches Medicare’s $218,001 income line, so your 2028 Part B and Part D premiums rise by $2,297 for the year between the two of you.",
       "Your 2028 premiums rise again once it reaches $274,001.",
-      "We apply Medicare’s 2026 income lines and amounts. Medicare raises the lines with inflation, so its 2028 lines will exceed these.",
+      "We estimate 2028 premiums using Medicare’s 2026 income lines and amounts.",
     ]);
   });
 
@@ -931,7 +946,7 @@ describe("wording", () => {
     expect(
       describeRequiredMinimum(covered, requiredMinimumAt(covered, EXAMPLE_INPUTS), EXAMPLE_INPUTS),
     ).toEqual([
-      "You must take at least $9,804 from traditional IRAs and 401(k)s in 2026. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74. We figure one minimum on that whole balance. You can take an IRA’s minimum from any of your IRAs, but each 401(k) or other workplace plan must pay out its own.",
+      "Your estimated IRA minimum is $9,804 in 2026. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74. This assumes that whole balance is in IRAs. You can take an IRA’s minimum from any of your IRAs. Each 401(k) must pay its own minimum.",
       "This draw covers it.",
     ]);
     const roth = { ...EXAMPLE_INPUTS, draw_source: "roth" as const };
@@ -942,7 +957,7 @@ describe("wording", () => {
     expect(
       describeRequiredMinimum(spouse, requiredMinimumAt(spouse, EXAMPLE_INPUTS), EXAMPLE_INPUTS),
     ).toEqual([
-      "Your spouse must take at least $10,000 from traditional IRAs and 401(k)s in 2026. We divide their $246,000 balance at the end of 2025 by 24.6, the IRS Uniform Lifetime Table’s factor for age 75. We figure one minimum on that whole balance. They can take an IRA’s minimum from any of their IRAs, but each 401(k) or other workplace plan must pay out its own.",
+      "Your spouse’s estimated IRA minimum is $10,000 in 2026. We divide their $246,000 balance at the end of 2025 by 24.6, the IRS Uniform Lifetime Table’s factor for age 75. This assumes that whole balance is in IRAs. They can take an IRA’s minimum from any of their IRAs. Each 401(k) must pay its own minimum.",
       "Their other withdrawals cover it.",
     ]);
     const spouseShort = minimum({ person: "spouse", other_withdrawals: 2_000 });
@@ -972,7 +987,7 @@ describe("wording", () => {
     expect(atDraw).toEqual({ withdrawn: 2_000, shortfall: 8_000, excise: 0 });
     const words = describeRequiredMinimum(first, atDraw, { ...EXAMPLE_INPUTS, draw_amount: 2_000 });
     expect(words[0]).toBe(
-      "You must take at least $10,000 from traditional IRAs and 401(k)s for 2026, by April 1, 2027. We divide your $265,000 balance at the end of 2025 by 26.5, the IRS Uniform Lifetime Table’s factor for age 73. We figure one minimum on that whole balance. You can take an IRA’s minimum from any of your IRAs, but each 401(k) or other workplace plan must pay out its own.",
+      "Your estimated IRA minimum is $10,000 for 2026, by April 1, 2027. We divide your $265,000 balance at the end of 2025 by 26.5, the IRS Uniform Lifetime Table’s factor for age 73. This assumes that whole balance is in IRAs. You can take an IRA’s minimum from any of your IRAs. Each 401(k) must pay its own minimum.",
     );
     expect(words[1]).toBe(
       "Withdrawals of $2,000 fall $8,000 short. It’s your first required minimum, so you can take the rest by April 1, 2027 and owe no excise tax. We count only what you take in 2026.",

@@ -341,9 +341,12 @@ def _assert_invariants(inputs: USDrawdownYearInput, result) -> None:
     if inputs.draw_source == "traditional":
         owner = inputs.person(inputs.draw_owner)
         assert source_balance(inputs) == max(
-            owner.traditional_balance
-            - owner.other_traditional_withdrawals
-            - owner.roth_conversion,
+            round(
+                owner.traditional_balance
+                - owner.other_traditional_withdrawals
+                - owner.roth_conversion,
+                2,
+            ),
             0.0,
         )
     for marker in result.markers:
@@ -1169,9 +1172,10 @@ def test_medicare_steps_sit_where_income_crosses_each_line():
     assert surcharge.with_no_draw == 0.0
 
 
-# Medicare's five 2026 lines for a single filer, and the Part B plus Part D
-# amount a month above each, from PolicyEngine-US's IRMAA tables.
+# Medicare's five 2026 lines by filing status, and the Part B plus Part D
+# amount a month above each, from CMS's full-coverage IRMAA tables.
 CMS_LINES = (109_001.0, 137_001.0, 171_001.0, 205_001.0, 500_000.0)
+CMS_JOINT_LINES = (218_001.0, 274_001.0, 342_001.0, 410_001.0, 750_000.0)
 CMS_MONTHLY = (0.0, 95.7, 240.4, 385.0, 529.6, 578.0)
 
 
@@ -1182,13 +1186,12 @@ class FiveLineEngine(StandInEngine):
 
     def evaluate(self, inputs: USDrawdownYearInput, draws: np.ndarray) -> USYearArrays:
         arrays = super().evaluate(inputs, draws)
-        scale = 2.0 if inputs.spouse is not None else 1.0
-        lines = np.array(CMS_LINES) * scale
+        lines = CMS_JOINT_LINES if inputs.spouse is not None else CMS_LINES
         tier = np.searchsorted(lines, arrays.medicare_income, side="right")
         arrays.later_medicare_surcharge = (
             12.0 * np.array(CMS_MONTHLY)[tier] * arrays.people_on_medicare
         )
-        arrays.medicare_lines = [float(line) for line in lines]
+        arrays.medicare_lines = list(lines)
         return arrays
 
 
@@ -1251,9 +1254,8 @@ def test_each_medicare_marker_carries_its_own_lines_step(
     inputs = _inputs(you=person, draw_amount=balance, **joint_fields)
     engine = FiveLineEngine()
     result = run_us_drawdown_year(inputs, engine)
-    scale = 2.0 if joint else 1.0
     people = 2 if joint else 1
-    lines = [line * scale for line in CMS_LINES]
+    lines = CMS_JOINT_LINES if joint else CMS_LINES
     no_draw = result.with_no_draw.medicare_income
     top = result.sweep[-1].medicare_income
     crossed = [i for i, line in enumerate(lines) if no_draw < line <= top]
@@ -1440,6 +1442,26 @@ def test_next_1000_stops_at_the_end_of_the_account():
     emptied = _run(inputs.model_copy(update={"draw_amount": 40_500.0}))
     assert emptied.next_1000 is None
     assert emptied.account_left == 0.0
+
+
+@pytest.mark.parametrize(("balance", "draw"), [(0.3, 0.0), (0.7, 0.4)])
+def test_a_draw_can_use_the_exact_remaining_balance_in_cents(balance, draw):
+    inputs = _inputs(
+        you={
+            "birth_year": 1955,
+            "traditional_balance": balance,
+            "other_traditional_withdrawals": 0.1,
+            "roth_conversion": 0.2,
+        },
+        draw_amount=draw,
+    )
+    assert source_balance(inputs) == draw
+    assert _run(inputs).account_left == 0.0
+
+
+def test_next_1000_includes_a_dollar_across_a_power_of_two():
+    inputs = _inputs(draw_source="cash", cash_savings=1_024.07, draw_amount=1_023.07)
+    assert _run(inputs).next_1000.draw_to == 1_024.07
 
 
 class Float32Engine(StandInEngine):
@@ -1819,7 +1841,7 @@ def test_rmd_caveats_follow_the_first_year_and_earnings():
     caveats = caveats_for(first, _run(first))
     assert not [c for c in caveats if "you owe an excise tax of 25%" in c]
     assert [c for c in caveats if "April 1, 2027" in c]
-    assert [c for c in caveats if "each workplace plan" in c]
+    assert [c for c in caveats if "each 401(k) must pay its own minimum" in c]
     assert not [c for c in caveats if "still work" in c]
     working = first.model_copy(
         update={"you": first.you.model_copy(update={"earnings": 20_000.0})}
@@ -1828,12 +1850,12 @@ def test_rmd_caveats_follow_the_first_year_and_earnings():
     assert "401(a)(9)(C)" in still and "April 1" in still
 
 
-def test_medicare_caveat_expects_higher_lines_only_until_medicare_publishes_them():
+def test_medicare_caveat_labels_older_rates_as_estimates():
     inputs = _inputs()
     result = _run(inputs)
     assert result.medicare_surcharge.rates_year < result.medicare_surcharge.premium_year
     assert [
-        c for c in caveats_for(inputs, result) if "2028 lines will exceed these" in c
+        c for c in caveats_for(inputs, result) if "These are estimates for 2028" in c
     ]
     published = result.model_copy(
         update={
@@ -1846,6 +1868,26 @@ def test_medicare_caveat_expects_higher_lines_only_until_medicare_publishes_them
         "Social Security uses your 2026 income to set the extra you pay for Medicare "
         "in 2028 (42 USC 1395r(i)(4)). We apply Medicare’s 2028 income lines and amounts."
     ]
+
+
+@pytest.mark.parametrize("workplace_draw", [True, False])
+def test_workplace_withdrawals_do_not_satisfy_a_pooled_minimum(workplace_draw):
+    inputs = _inputs(
+        filing_status="married_filing_jointly",
+        you={
+            "birth_year": 1952,
+            "traditional_balance": 255_000,
+            "other_traditional_withdrawals": 5_000,
+            "other_withdrawals_account": "ira" if workplace_draw else "workplace_plan",
+        },
+        spouse={"birth_year": 1952, "traditional_balance": 255_000},
+        draw_account="workplace_plan" if workplace_draw else "ira",
+        draw_amount=5_000,
+    )
+    result = _run(inputs)
+    assert [minimum.person for minimum in result.required_minimums] == ["spouse"]
+    assert not any(m.kind == "required_minimum_reached" for m in result.markers)
+    assert any(c.startswith("Your workplace plan") for c in caveats_for(inputs, result))
 
 
 @pytest.mark.parametrize("who", ["you", "spouse"])

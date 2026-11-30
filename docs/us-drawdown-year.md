@@ -2,9 +2,8 @@
 
 The calculator answers one question for one household in one tax year: if we
 take this much from this account in 2026, what do we keep after taxes and any
-benefits we lose? It also shows what the draw adds to the household's Medicare
-premiums in 2028 and whether it covers each person's required minimum
-distribution.
+benefits we lose? It also estimates the impact on the household's 2028
+Medicare premiums and shows whether the draw covers an estimated IRA minimum.
 
 It covers a single filer or a married couple filing jointly, everyone 65 or
 older by the end of 2026, drawing from a traditional IRA or 401(k), a Roth IRA,
@@ -213,27 +212,30 @@ published up to its release and doesn't project them, so the calculator applies
 the latest year it holds, now 2026, even after CMS publishes a later year's,
 and `medicare_surcharge.rates_year` names that year.
 
-Required minimum distributions come from the IRS Uniform Lifetime Table in
-`api/eggnest/rmd.py`. From age 73, a person owes their traditional balance on
-December 31, 2025 divided by the table's factor for their age at the end of
-2026. The calculator figures one minimum on that whole balance and compares it
-with their other traditional withdrawals plus any traditional draw from their
-own account. That pooling holds among IRAs, whose minimums can come from any
-of the owner's IRAs (26 CFR 1.408-8(e)); each 401(k) or other workplace plan
-must pay out its own, and the page and caveats say so. Someone still working
-for the employer whose plan they're in, owning 5% or less of it, can wait until
+IRA required minimum estimates use the IRS Uniform Lifetime Table in
+`api/eggnest/rmd.py`. From age 73, the calculator divides the December 31, 2025
+balance by the table's factor for the person's age at the end of 2026. It
+assumes the person's entire traditional balance is in their own IRAs, whose
+minimums can come from any of those IRAs (26 CFR 1.408-8(e)). A 401(k) must pay
+its own minimum (26 CFR 1.401(a)(9)-8). Owners can aggregate their 403(b)
+minimums across their own 403(b) contracts (26 CFR 1.403(b)-6(e)(7)). When the
+inputs identify a person's draw or other withdrawal as coming from a workplace
+plan, the calculator omits their minimum, shortfall, and excise estimate
+because it has only their combined balance. If the plan allows it, someone
+still working for the employer and owning 5% or less of it can wait until
 April 1 after the year they retire to take that plan's minimum
 (26 USC 401(a)(9)(C)); a caveat names this whenever a person with a minimum has
 earnings.
 
-On a shortfall the person owes an excise tax of 25%, or 10% if they correct it
-in time (26 USC 4974), due by December 31, 2026. The first minimum, for someone
+The withdrawal deadline for an ongoing minimum is December 31, 2026. An
+excise tax of 25% can apply to a shortfall, or 10% if corrected in time
+(26 USC 4974). The first minimum, for someone
 who turns 73 in 2026, can wait until the required beginning date, April 1, 2027
 (26 USC 401(a)(9)(C)(i)), and the excise tax on it falls in 2027
 (26 CFR 54.4974-1(f)). For that person `first_year` is true, `due_by` is
-2027-04-01 and the excise tax on a 2026 shortfall is nothing; they then take
-both the 2026 and 2027 minimums in 2027. The calculator reports the excise tax
-and leaves it out of taxes and money to spend.
+2027-04-01 and the estimated excise tax for 2026 is zero. Any remaining 2026
+minimum and the 2027 minimum are then both due in 2027. The calculator reports
+the estimated excise tax separately from taxes and money to spend.
 
 ## What each result holds
 
@@ -247,8 +249,8 @@ and leaves it out of taxes and money to spend.
   larger of $250,000 and 125% of the draw, within what the account holds for
   the draw. A traditional draw can take the owner's balance less their other
   traditional withdrawals and Roth conversion, and `account_left` is what
-  remains after all three. A grid of at
-  most 400 round steps covers that range, with $250 steps up to $40,000, where
+  remains after all three. A coarse grid of up to 400 intervals covers that
+  range, supplemented by $250 steps up to $40,000, where
   benefits for older households end. The page reads between rows in a straight
   line, so it answers as the slider moves, and asks the API again 300 ms after
   the figures stop changing.
@@ -290,9 +292,9 @@ and leaves it out of taxes and money to spend.
 - `medicare_surcharge`: the lines for this filing status, the year they come
   from, the number of people on Medicare, and the yearly surcharge at the chosen
   draw and at none.
-- `required_minimums`: each person's 2026 minimum, what they withdraw, any
-  shortfall, whether 2026 is their first year with one, the day it's due and
-  the excise tax on a shortfall.
+- `required_minimums`: the estimated 2026 minimum for each eligible IRA
+  owner, what they withdraw, any shortfall, whether 2026 is their first year
+  with one, the day it's due and the estimated excise tax on a shortfall.
 - `next_1000`: where the next $1,000 of draw goes, a smaller step near the end
   of the account, and null once less than $1 is left, where rounding would
   swamp the rate, as it would a band's.

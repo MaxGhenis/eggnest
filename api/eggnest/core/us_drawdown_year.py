@@ -13,6 +13,7 @@ from eggnest.models_us_drawdown import (
     USDrawdownYearInput,
     USDrawdownYearResult,
 )
+from eggnest.rmd import RMD_START_AGE
 
 from .schemas import (
     SCENARIO_SCHEMA_VERSION,
@@ -272,8 +273,8 @@ def caveats_for(
     )
     if rates_year < premium_year:
         medicare += (
-            " Medicare raises the lines with inflation, as the law requires "
-            f"(42 USC 1395r(i)(5)), so its {premium_year} lines will exceed these."
+            f" These are estimates for {premium_year}. The statutory inflation "
+            "adjustment can change the income lines (42 USC 1395r(i)(5))."
         )
     caveats = [
         "We give educational estimates, not financial, tax or legal advice or a benefits decision.",
@@ -301,9 +302,21 @@ def caveats_for(
             "We treat the gain on investments you sell as long-term and apply the lower long-term capital gains rates to it."
         )
     minimums = result.required_minimums if result else []
+    for who, person in inputs.people:
+        if (
+            person.age >= RMD_START_AGE
+            and person.traditional_balance > 0
+            and inputs.uses_workplace_plan(who)
+        ):
+            whose = "Your" if who == "you" else "Your spouse’s"
+            caveats.append(
+                f"{whose} workplace plan may have its own required minimum distribution. "
+                "The combined traditional balance cannot tell us what each plan owes, "
+                "so we leave out the minimum, shortfall and excise tax for that person."
+            )
     if minimums:
         caveats.append(
-            "We figure required minimum distributions from the IRS Uniform Lifetime Table, on each person’s whole traditional balance. You can take an IRA’s minimum from any of your IRAs, but each workplace plan, such as a 401(k), must pay out its own (26 CFR 1.408-8(e))."
+            "We estimate required minimum distributions from the IRS Uniform Lifetime Table, assuming the person’s entire traditional balance is in their own IRAs. You can take an IRA’s minimum from any of your IRAs, but each 401(k) must pay its own minimum (26 CFR 1.408-8(e); 26 CFR 1.401(a)(9)-8)."
         )
         if any(minimum.first_year for minimum in minimums):
             caveats.append(
@@ -317,7 +330,7 @@ def caveats_for(
             else:
                 who = "you still work for the employer whose plan holds part of your balance, and own"
             caveats.append(
-                f"If {who} 5% or less of the business, that plan’s minimum can wait until April 1 of the year after retirement (26 USC 401(a)(9)(C)). IRAs get no such delay, and we figure the minimum on the whole balance."
+                f"If {who} 5% or less of the business, and the plan allows a delay, that plan’s minimum can wait until April 1 of the year after retirement (26 USC 401(a)(9)(C)). IRAs get no such delay, and we figure the minimum on the whole balance."
             )
         if inputs.spouse is not None:
             # How much older each owner is than the other, in years at the end

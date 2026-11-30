@@ -8,8 +8,8 @@ PolicyEngine-US computes every tax and benefit (``us_year_engine``). This
 module decides which draw amounts to evaluate, splits each extra dollar into
 what the household keeps, what goes to tax and what benefits take back, and
 marks the draw amounts where a benefit or health coverage ends, where the
-later Medicare premium steps up and where withdrawals reach the required
-minimum distribution.
+later Medicare premium steps up and where withdrawals reach the estimated IRA
+minimum.
 
 It evaluates the year two or three times. The first run covers a grid of
 round draw amounts. The second cuts into 24 pieces each grid interval that may
@@ -62,6 +62,7 @@ from .models_us_drawdown import (
     USRequiredMinimum,
     source_balance,
 )
+from .money import money_cents
 from .rmd import RMD_START_AGE, UNIFORM_LIFETIME_TABLE, calculate_rmd
 from .us_year_engine import (
     CENT,
@@ -519,9 +520,12 @@ def _due_by(minimum: _RequiredMinimum, tax_year: int) -> date:
 
 
 def required_minimums(inputs: USDrawdownYearInput) -> list[_RequiredMinimum]:
-    """2026 required minimum distributions from the Uniform Lifetime Table."""
+    """Estimate 2026 IRA minimums from the Uniform Lifetime Table."""
     found = []
     for who, person in inputs.people:
+        # The combined balance cannot tell us which plan owes which minimum.
+        if inputs.uses_workplace_plan(who):
+            continue
         amount = calculate_rmd(person.traditional_balance, person.age)
         if amount <= 0:
             continue
@@ -691,7 +695,7 @@ def _other_tax_keys(merged: _Evaluated, chosen: int, no_draw: int) -> list[str]:
 def run_us_drawdown_year(
     inputs: USDrawdownYearInput, engine: USYearEngine | None = None
 ) -> USDrawdownYearResult:
-    """Cost out one year's draw and every other draw this account allows."""
+    """Cost out one year's chosen draw and sample other draws in the sweep."""
     engine = engine or default_engine()
     balance = source_balance(inputs)
     next_draw = min(inputs.draw_amount + NEXT_DRAW_STEP, balance)
@@ -781,7 +785,8 @@ def run_us_drawdown_year(
         # Under $1 left, rounding swamps the rate, as it does a band's.
         next_1000=(
             _slice(merged, chosen, upcoming)
-            if merged.draws[upcoming] - merged.draws[chosen] >= _BAND_MIN_WIDTH
+            if money_cents(merged.draws[upcoming]) - money_cents(merged.draws[chosen])
+            >= money_cents(_BAND_MIN_WIDTH)
             else None
         ),
         medicare_surcharge=USMedicareSurcharge(

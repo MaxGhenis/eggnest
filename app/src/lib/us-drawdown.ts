@@ -474,14 +474,13 @@ export function describeRequiredMinimum(
   const spouse = minimum.person === "spouse";
   const when = minimum.first_year ? `for 2026, by ${dateInWords(minimum.due_by)}` : "in 2026";
   const opening =
-    `${spouse ? "Your spouse" : "You"} must take at least ${dollars(minimum.amount)} from ` +
-    `traditional IRAs and 401(k)s ${when}. We divide ${spouse ? "their" : "your"} ` +
+    `${spouse ? "Your spouse’s" : "Your"} estimated IRA minimum is ${dollars(minimum.amount)} ${when}. ` +
+    `We divide ${spouse ? "their" : "your"} ` +
     `${dollars(minimum.balance)} balance at the end of 2025 by ${minimum.divisor}, ` +
     `the IRS Uniform Lifetime Table’s factor for age ${minimum.age}. ` +
     // IRA minimums may come from any of the owner's IRAs (26 CFR 1.408-8(e)).
-    `We figure one minimum on that whole balance. ${spouse ? "They" : "You"} can take an ` +
-    `IRA’s minimum from any of ${spouse ? "their" : "your"} IRAs, but each 401(k) or other ` +
-    "workplace plan must pay out its own.";
+    `This assumes that whole balance is in IRAs. ${spouse ? "They" : "You"} can take an ` +
+    `IRA’s minimum from any of ${spouse ? "their" : "your"} IRAs. Each 401(k) must pay its own minimum.`;
   if (Math.round(atDraw.shortfall) <= 0) {
     const fromDraw =
       inputs.draw_source === "traditional" &&
@@ -571,7 +570,7 @@ export function describeMedicare(
   }
   sentences.push(
     surcharge.rates_year < year
-      ? `We apply Medicare’s ${surcharge.rates_year} income lines and amounts. Medicare raises the lines with inflation, so its ${year} lines will exceed these.`
+      ? `We estimate ${year} premiums using Medicare’s ${surcharge.rates_year} income lines and amounts.`
       : `We apply Medicare’s ${surcharge.rates_year} income lines and amounts.`,
   );
   return sentences;
@@ -629,10 +628,14 @@ export function sourceBalance(inputs: USDrawdownYearInput): number {
   const owner = inputs.draw_owner === "spouse" ? inputs.spouse : inputs.you;
   if (!owner) return 0;
   if (inputs.draw_source === "roth") return owner.roth_balance;
-  // The same order of subtraction as the API, so both get the same number.
-  return Math.max(
-    owner.traditional_balance - owner.other_traditional_withdrawals - owner.roth_conversion,
-    0,
+  return Math.max(traditionalCentsLeft(owner), 0) / 100;
+}
+
+function traditionalCentsLeft(person: USDrawdownPerson): number {
+  return (
+    Math.round(person.traditional_balance * 100) -
+    Math.round(person.other_traditional_withdrawals * 100) -
+    Math.round(person.roth_conversion * 100)
   );
 }
 
@@ -759,10 +762,8 @@ export function inputProblem(inputs: USDrawdownYearInput): string | null {
     inputs.cash_savings,
   ];
   if (amounts.some((amount) => amount > LARGEST_AMOUNT)) return "Enter amounts up to $100 million.";
-  // Withdrawals and conversions come out of the traditional balance; the API
-  // refuses more than it holds, adding in the same order.
   for (const [whose, person] of people) {
-    if (person.other_traditional_withdrawals + person.roth_conversion > person.traditional_balance) {
+    if (traditionalCentsLeft(person) < 0) {
       return `${whose === "your" ? "Your" : "Your spouse’s"} other traditional withdrawals and Roth conversion add up to more than ${whose === "your" ? "your" : "their"} traditional balance. Enter a balance that covers them.`;
     }
   }

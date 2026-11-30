@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .citations import Citation
 from .constants import STATE_FIPS
-from .money import Money
+from .money import Money, money_cents
 
 USDrawdownSource = Literal["traditional", "roth", "taxable", "cash"]
 USDrawdownFilingStatus = Literal["single", "married_filing_jointly"]
@@ -89,6 +89,14 @@ class USDrawdownPerson(BaseModel):
         """Age at the end of the tax year."""
         return SUPPORTED_TAX_YEAR - self.birth_year
 
+    @property
+    def traditional_cents_left(self) -> int:
+        return (
+            money_cents(self.traditional_balance)
+            - money_cents(self.other_traditional_withdrawals)
+            - money_cents(self.roth_conversion)
+        )
+
 
 class USDrawdownYearInput(BaseModel):
     """One household, one tax year, one amount drawn from one account."""
@@ -165,8 +173,8 @@ class USDrawdownYearInput(BaseModel):
             # Withdrawals and conversions come out of the traditional balance;
             # past it, SSI would leave out of income money that no counted
             # resource stands behind.
-            taken = person.other_traditional_withdrawals + person.roth_conversion
-            if taken > person.traditional_balance:
+            if person.traditional_cents_left < 0:
+                taken = person.other_traditional_withdrawals + person.roth_conversion
                 whose = "the spouse's" if who == "spouse" else "your"
                 raise ValueError(
                     f"{whose.capitalize()} other traditional withdrawals and Roth "
@@ -193,6 +201,17 @@ class USDrawdownYearInput(BaseModel):
             return self.spouse
         return self.you
 
+    def uses_workplace_plan(self, who: USDrawdownOwner) -> bool:
+        person = self.person(who)
+        return (
+            person.other_traditional_withdrawals > 0
+            and person.other_withdrawals_account == "workplace_plan"
+        ) or (
+            self.draw_source == "traditional"
+            and self.draw_owner == who
+            and self.draw_account == "workplace_plan"
+        )
+
     @property
     def people(self) -> list[tuple[USDrawdownOwner, USDrawdownPerson]]:
         members: list[tuple[USDrawdownOwner, USDrawdownPerson]] = [("you", self.you)]
@@ -213,13 +232,7 @@ def source_balance(inputs: USDrawdownYearInput) -> float:
     if owner is None:
         return 0.0
     if inputs.draw_source == "traditional":
-        # The page subtracts in the same order, so both get the same float.
-        return max(
-            owner.traditional_balance
-            - owner.other_traditional_withdrawals
-            - owner.roth_conversion,
-            0.0,
-        )
+        return max(owner.traditional_cents_left, 0) / 100
     return owner.roth_balance
 
 
@@ -329,7 +342,7 @@ class USDrawdownMarker(BaseModel):
 
 
 class USRequiredMinimum(BaseModel):
-    """One person's 2026 required minimum distribution."""
+    """One person's estimated 2026 IRA required minimum distribution."""
 
     person: USDrawdownOwner
     age: int
@@ -363,7 +376,7 @@ class USRequiredMinimum(BaseModel):
     excise_tax_on_shortfall: float = Field(
         description=(
             "25% of the shortfall (26 USC 4974(a)); 10% if corrected in time. "
-            "None in the first year, when a 2026 shortfall can still be taken by "
+            "Zero in the first year, when a 2026 shortfall can still be taken by "
             "April 1, 2027 (26 CFR 54.4974-1(f))."
         )
     )
@@ -434,7 +447,9 @@ class USDrawdownYearResult(BaseModel):
         )
     )
     medicare_surcharge: USMedicareSurcharge
-    required_minimums: list[USRequiredMinimum]
+    required_minimums: list[USRequiredMinimum] = Field(
+        description="IRA minimum estimates for people with no modeled workplace withdrawal."
+    )
     sweep: list[USDrawdownOutcome]
     bands: list[USDrawdownSlice]
     markers: list[USDrawdownMarker]

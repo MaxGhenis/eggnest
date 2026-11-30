@@ -347,7 +347,7 @@ function Results({
     Math.min(inputs.draw_amount + NEXT_STEP, balance),
     result.bands,
   );
-  const showNext = next !== null && next.draw_to - next.draw_from >= 1;
+  const showNext = next !== null && Math.round((next.draw_to - next.draw_from) * 100) >= 100;
   const comparison = comparedWithNoDraw(chosen, none);
   const coverage = coverageAt(result.coverage_with_no_draw, result.markers, inputs.draw_amount);
   const lost = coverageLost(result.coverage_with_no_draw, coverage);

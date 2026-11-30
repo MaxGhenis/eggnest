@@ -25,5 +25,10 @@ def to_the_cent(value: float) -> float:
     return float(Decimal(repr(value)).quantize(_CENT, rounding=ROUND_HALF_UP)) + 0.0
 
 
+def money_cents(value: float) -> int:
+    """Convert a dollar or pound amount already rounded to whole cents."""
+    return round(value * 100)
+
+
 # An amount of money, in dollars or pounds, rounded to the cent on the way in.
 Money = Annotated[float, AfterValidator(to_the_cent)]
