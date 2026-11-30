@@ -9,7 +9,8 @@ import type {
   Holding,
 } from "../../lib/api";
 import { HoldingsEditor } from "../HoldingsEditor";
-import { MAX_AGE, US_STATES } from "../../lib/constants";
+import { MAX_AGE, MIN_AGE, US_STATES } from "../../lib/constants";
+import { isValidRetirementAge } from "../../lib/validation";
 import type { PortfolioMode, WithdrawalStrategy } from "../../hooks/usePortfolio";
 import {
   formatCurrency,
@@ -441,12 +442,12 @@ function SpouseStep({ params, updateParam, spouse, setSpouse, isSpouseReceivingS
                 className="w-full border-none bg-transparent px-2 py-2.5 text-sm focus:outline-none" />
             </div>
           </div>
-          {spouse.employment_income > 0 && (
+          {(spouse.employment_income > 0 || !isValidRetirementAge(spouse.retirement_age)) && (
             <div className={fieldCls}>
               <label htmlFor={retirementAgeId} className={labelCls}>Spouse retirement age</label>
               <input id={retirementAgeId} type="number" value={spouse.retirement_age}
                 onChange={(e) => setSpouse({ ...spouse, retirement_age: Number(e.target.value) })}
-                min={spouse.age} max={MAX_AGE} className={inputCls} />
+                min={spouse.employment_income > 0 ? spouse.age + 1 : MIN_AGE} max={MAX_AGE} className={inputCls} />
               <div className={hintCls}>When employment income will stop</div>
             </div>
           )}
