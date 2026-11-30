@@ -55,7 +55,13 @@ describe("simulator URL parameters", () => {
     const encoded = new URLSearchParams(query);
     expectRoundTrip(query, params, spouse);
     expect([...encoded.keys()].sort()).toEqual(Object.keys(URL_PARAM_MAP).sort());
-    expect(encoded.get("stocks")).toBe("55");
+    expect(Object.fromEntries(encoded)).toStrictEqual({
+      cap: "825000", spend: "72000", home: "350000", age: "58", max: "99",
+      gen: "female", state: "TX", status: "married_filing_jointly", ss: "2750",
+      ssAge: "68", pension: "12000", emp: "95000", ret: "63", stocks: "55",
+      spouse: "1", spAge: "55", spGen: "male", spSS: "1800", spSSAge: "70",
+      spPension: "8000", spEmp: "48000", spRet: "62",
+    });
   });
 
   it("shares spouse employment income under its own key", () => {
@@ -94,7 +100,7 @@ describe("simulator URL parameters", () => {
   it.each([
     "?age=abc", "?age=", "?spAge=abc", "?spAge=", "?age=%20&spAge=%20",
     "?age=Infinity&spAge=-Infinity&stocks=Infinity", "?stocks=150", "?stocks=-1",
-    "?gen=other", "?spGen=other", "?state=ZZ", "?status=bogus",
+    "?gen=other", "?spGen=other", "?state=ZZ", "?status=bogus", "?spEmp=-1", "?spouse=bogus",
   ])("ignores malformed values in %s", (query) => {
     expect(readQuery(query)).toStrictEqual({ params: {}, spouse: {} });
   });
@@ -102,6 +108,11 @@ describe("simulator URL parameters", () => {
   it("retains the last valid value for repeated keys and ignores unknown keys", () => {
     const query = "?age=55&age=56&age=abc&spAge=59&spAge=60&spAge=abc&unknown=2&__proto__=1";
     expect(readQuery(query)).toStrictEqual({ params: { current_age: 56 }, spouse: { age: 60 } });
+  });
+
+  it("retains the last valid value for repeated spouse flags", () => {
+    expect(readQuery("?spouse=1&spouse=bogus").params).toStrictEqual({ has_spouse: true });
+    expect(readQuery("?spouse=1&spouse=0").params).toStrictEqual({ has_spouse: false });
   });
 
   it("normalizes supported state codes and reads legacy spouse flags", () => {

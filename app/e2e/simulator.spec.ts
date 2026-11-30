@@ -213,3 +213,23 @@ test.describe('Simulator Wizard', () => {
     await expect(genderSelect).toHaveValue('female');
   });
 });
+
+test('shows and edits spouse employment inputs from a shared link', async ({ page }) => {
+  await page.goto('/simulator?age=50&spouse=1&spAge=48&spEmp=150000&spRet=60');
+  const next = page.getByRole('button', { name: 'Go to next step' });
+  for (let i = 0; i < 3; i++) {
+    await next.click();
+  }
+
+  const employmentIncome = page.getByRole('spinbutton', { name: 'Spouse annual employment income' });
+  const retirementAge = page.getByRole('spinbutton', { name: 'Spouse retirement age' });
+  await expect(employmentIncome).toHaveValue('150000');
+  await expect(retirementAge).toHaveValue('60');
+  await employmentIncome.fill('95000');
+  await retirementAge.fill('61');
+
+  await next.click();
+  await next.click();
+  await expect(page.getByRole('heading', { level: 2, name: 'Review' })).toBeVisible();
+  await expect(page.getByText('$95K/yr until age 61', { exact: true })).toBeVisible();
+});

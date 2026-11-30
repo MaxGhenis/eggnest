@@ -412,7 +412,8 @@ export function parseUrlParams(): { params: Partial<SimulationInput>; spouse: Pa
         params.filing_status = value;
       }
     } else if (key === "spouse") {
-      params.has_spouse = value === "1" || value === "true";
+      if (value === "1" || value === "true") params.has_spouse = true;
+      else if (value === "0" || value === "false") params.has_spouse = false;
     } else {
       const numValue = Number(value);
       if (value.trim() === "" || !Number.isFinite(numValue)) continue;
@@ -422,7 +423,9 @@ export function parseUrlParams(): { params: Partial<SimulationInput>; spouse: Pa
         case "spSS": spouse.social_security_monthly = numValue; break;
         case "spSSAge": spouse.social_security_start_age = numValue; break;
         case "spPension": spouse.pension_annual = numValue; break;
-        case "spEmp": spouse.employment_income = numValue; break;
+        case "spEmp":
+          if (numValue >= 0) spouse.employment_income = numValue;
+          break;
         case "spRet": spouse.retirement_age = numValue; break;
         case "stocks":
           if (numValue >= 0 && numValue <= 100) params.stock_allocation = numValue / 100;
