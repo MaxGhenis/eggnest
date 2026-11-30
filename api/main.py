@@ -48,7 +48,7 @@ from eggnest.models import (
     WithdrawalStrategyComparisonInput,
     WithdrawalStrategyComparisonResult,
 )
-from eggnest.mortality import calculate_survival_curve, get_mortality_rates
+from eggnest.mortality import calculate_survival_curve, interpolate_mortality_rate
 from eggnest.programs import list_programs
 from eggnest.returns import get_historical_stats
 from eggnest.simulation import MonteCarloSimulator, compare_to_annuity
@@ -277,15 +277,9 @@ def get_mortality(
             status_code=400, detail="end_age must be at least start_age"
         )
 
-    mortality_rates = get_mortality_rates(gender)
     ages = list(range(start_age, end_age + 1))
-    rates = [
-        mortality_rates.get(
-            age, mortality_rates[max(k for k in mortality_rates if k <= age)]
-        )
-        for age in ages
-    ]
-    survival = calculate_survival_curve(start_age, end_age + 1, gender)
+    rates = [interpolate_mortality_rate(age, gender) for age in ages]
+    survival = calculate_survival_curve(start_age, end_age, gender)
 
     return MortalityRates(ages=ages, rates=rates, survival_curve=survival)
 
