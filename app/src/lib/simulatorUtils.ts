@@ -9,7 +9,7 @@ import {
   SimulationError,
   ApiError,
 } from "./api";
-import { URL_PARAM_MAP } from "./constants";
+import { DEFAULT_PARAMS, DEFAULT_SPOUSE, URL_PARAM_MAP, US_STATES } from "./constants";
 import type { PortfolioMode, WithdrawalStrategy } from "../hooks/usePortfolio";
 
 // ============================================
@@ -207,13 +207,18 @@ export const EXAMPLE_PERSONAS: Persona[] = [
 // ============================================
 
 export function formatCurrency(value: number): string {
-  if (Math.abs(value) >= 1_000_000) {
-    return `$${(value / 1_000_000).toFixed(1)}M`;
+  if (!Number.isFinite(value)) return "—";
+
+  const amount = Math.abs(value);
+  const prefix = value < 0 ? "-$" : "$";
+  // Promote values that round to 1,000 in the smaller unit.
+  if (amount >= 999_500) {
+    return `${prefix}${(amount / 1_000_000).toFixed(1)}M`;
   }
-  if (Math.abs(value) >= 1_000) {
-    return `$${(value / 1_000).toFixed(0)}K`;
+  if (amount >= 999.5) {
+    return `${prefix}${(amount / 1_000).toFixed(0)}K`;
   }
-  return `$${value.toFixed(0)}`;
+  return `${prefix}${amount.toFixed(0)}`;
 }
 
 export function formatPercent(value: number): string {
@@ -304,12 +309,12 @@ export function getErrorInfo(error: unknown): ErrorInfo {
 
   if (error instanceof ValidationError) {
     const fieldHint = error.field
-      ? `The issue is with "${error.field.replace(/_/g, " ")}".`
+      ? `The issue is with "${error.field.replace(/_/g, " ")}". `
       : "";
     return {
       title: "Invalid input",
       message: error.message,
-      suggestion: `${fieldHint} Please review your inputs and make sure all values are reasonable.`,
+      suggestion: `${fieldHint}Please review your inputs and make sure all values are reasonable.`,
       field: error.field,
       technical: error.message,
     };
@@ -391,44 +396,40 @@ export function parseUrlParams(): { params: Partial<SimulationInput>; spouse: Pa
   const params: Partial<SimulationInput> = {};
   const spouse: Partial<SpouseInput> = {};
 
-  // Number params (short keys)
-  const numParams = ["cap", "spend", "home", "age", "max", "ss", "ssAge", "pension", "emp", "ret", "stocks"];
-
   for (const [shortKey, value] of urlParams.entries()) {
-    if (!(shortKey in URL_PARAM_MAP)) continue;
+    if (!Object.hasOwn(URL_PARAM_MAP, shortKey)) continue;
+    const key = shortKey as keyof typeof URL_PARAM_MAP;
 
-    const longKey = URL_PARAM_MAP[shortKey as keyof typeof URL_PARAM_MAP];
-
-    // Handle spouse params separately
-    if (shortKey.startsWith("sp") && shortKey !== "spouse") {
-      if (shortKey === "spAge") spouse.age = Number(value);
-      else if (shortKey === "spGen") spouse.gender = value as "male" | "female";
-      else if (shortKey === "spSS") spouse.social_security_monthly = Number(value);
-      else if (shortKey === "spSSAge") spouse.social_security_start_age = Number(value);
-      else if (shortKey === "spPension") spouse.pension_annual = Number(value);
-      else if (shortKey === "spRet") spouse.retirement_age = Number(value);
-      continue;
-    }
-
-    // Handle main params
-    if (numParams.includes(shortKey)) {
-      const numValue = Number(value);
-      if (!isNaN(numValue)) {
-        if (shortKey === "stocks") {
-          // stocks is 0-100 in URL, 0-1 in params
-          (params as Record<string, number>)[longKey] = numValue / 100;
-        } else {
-          (params as Record<string, number>)[longKey] = numValue;
-        }
+    if (key === "gen" || key === "spGen") {
+      if (value !== "male" && value !== "female") continue;
+      if (key === "gen") params.gender = value;
+      else spouse.gender = value;
+    } else if (key === "state") {
+      const state = value.toUpperCase();
+      if (US_STATES.some((code) => code === state)) params.state = state;
+    } else if (key === "status") {
+      if (value === "single" || value === "married_filing_jointly" || value === "head_of_household") {
+        params.filing_status = value;
       }
-    } else if (shortKey === "gen") {
-      params.gender = value as "male" | "female";
-    } else if (shortKey === "state") {
-      params.state = value;
-    } else if (shortKey === "status") {
-      params.filing_status = value as SimulationInput["filing_status"];
-    } else if (shortKey === "spouse") {
+    } else if (key === "spouse") {
       params.has_spouse = value === "1" || value === "true";
+    } else {
+      const numValue = Number(value);
+      if (value.trim() === "" || !Number.isFinite(numValue)) continue;
+
+      switch (key) {
+        case "spAge": spouse.age = numValue; break;
+        case "spSS": spouse.social_security_monthly = numValue; break;
+        case "spSSAge": spouse.social_security_start_age = numValue; break;
+        case "spPension": spouse.pension_annual = numValue; break;
+        case "spEmp": spouse.employment_income = numValue; break;
+        case "spRet": spouse.retirement_age = numValue; break;
+        case "stocks":
+          if (numValue >= 0 && numValue <= 100) params.stock_allocation = numValue / 100;
+          break;
+        default:
+          params[URL_PARAM_MAP[key]] = numValue;
+      }
     }
   }
 
@@ -439,58 +440,69 @@ export function buildUrlParams(params: SimulationInput, spouse?: SpouseInput): s
   const urlParams = new URLSearchParams();
 
   // Only include non-default values
-  if (params.initial_capital !== undefined && params.initial_capital !== 500000) {
+  if (params.initial_capital !== undefined && params.initial_capital !== DEFAULT_PARAMS.initial_capital) {
     urlParams.set("cap", String(params.initial_capital));
   }
-  if (params.annual_spending !== 60000) {
+  if (params.annual_spending !== DEFAULT_PARAMS.annual_spending) {
     urlParams.set("spend", String(params.annual_spending));
   }
-  if (params.home_value && params.home_value !== 0) {
+  if (params.home_value !== DEFAULT_PARAMS.home_value) {
     urlParams.set("home", String(params.home_value));
   }
-  if (params.current_age !== 65) {
+  if (params.current_age !== DEFAULT_PARAMS.current_age) {
     urlParams.set("age", String(params.current_age));
   }
-  if (params.max_age !== 95) {
+  if (params.max_age !== DEFAULT_PARAMS.max_age) {
     urlParams.set("max", String(params.max_age));
   }
-  if (params.gender !== "male") {
+  if (params.gender !== DEFAULT_PARAMS.gender) {
     urlParams.set("gen", params.gender);
   }
-  if (params.state !== "CA") {
+  if (params.state !== DEFAULT_PARAMS.state) {
     urlParams.set("state", params.state);
   }
-  if (params.filing_status !== "single") {
+  if (params.filing_status !== DEFAULT_PARAMS.filing_status) {
     urlParams.set("status", params.filing_status);
   }
-  if (params.social_security_monthly !== 2000) {
+  if (params.social_security_monthly !== DEFAULT_PARAMS.social_security_monthly) {
     urlParams.set("ss", String(params.social_security_monthly));
   }
-  if (params.social_security_start_age !== 67) {
+  if (params.social_security_start_age !== DEFAULT_PARAMS.social_security_start_age) {
     urlParams.set("ssAge", String(params.social_security_start_age));
   }
-  if (params.pension_annual && params.pension_annual !== 0) {
+  if (params.pension_annual !== DEFAULT_PARAMS.pension_annual) {
     urlParams.set("pension", String(params.pension_annual));
   }
-  if (params.employment_income && params.employment_income !== 0) {
+  if (params.employment_income !== DEFAULT_PARAMS.employment_income) {
     urlParams.set("emp", String(params.employment_income));
   }
-  if (params.retirement_age !== 65) {
+  if (params.retirement_age !== DEFAULT_PARAMS.retirement_age) {
     urlParams.set("ret", String(params.retirement_age));
   }
-  if (params.stock_allocation !== 0.8) {
+  if (params.stock_allocation !== DEFAULT_PARAMS.stock_allocation) {
     urlParams.set("stocks", String(Math.round(params.stock_allocation * 100)));
   }
 
   // Spouse params
+  if (params.has_spouse !== DEFAULT_PARAMS.has_spouse) {
+    urlParams.set("spouse", params.has_spouse ? "1" : "0");
+  }
   if (params.has_spouse && spouse) {
-    urlParams.set("spouse", "1");
-    if (spouse.age !== 63) urlParams.set("spAge", String(spouse.age));
-    if (spouse.gender !== "female") urlParams.set("spGen", spouse.gender);
-    if (spouse.social_security_monthly !== 1500) urlParams.set("spSS", String(spouse.social_security_monthly));
-    if (spouse.social_security_start_age !== 67) urlParams.set("spSSAge", String(spouse.social_security_start_age));
-    if (spouse.pension_annual && spouse.pension_annual !== 0) urlParams.set("spPension", String(spouse.pension_annual));
-    if (spouse.retirement_age !== 65) urlParams.set("spRet", String(spouse.retirement_age));
+    if (spouse.age !== DEFAULT_SPOUSE.age) urlParams.set("spAge", String(spouse.age));
+    if (spouse.gender !== DEFAULT_SPOUSE.gender) urlParams.set("spGen", spouse.gender);
+    if (spouse.social_security_monthly !== DEFAULT_SPOUSE.social_security_monthly) {
+      urlParams.set("spSS", String(spouse.social_security_monthly));
+    }
+    if (spouse.social_security_start_age !== DEFAULT_SPOUSE.social_security_start_age) {
+      urlParams.set("spSSAge", String(spouse.social_security_start_age));
+    }
+    if (spouse.pension_annual !== DEFAULT_SPOUSE.pension_annual) {
+      urlParams.set("spPension", String(spouse.pension_annual));
+    }
+    if (spouse.employment_income !== DEFAULT_SPOUSE.employment_income) {
+      urlParams.set("spEmp", String(spouse.employment_income));
+    }
+    if (spouse.retirement_age !== DEFAULT_SPOUSE.retirement_age) urlParams.set("spRet", String(spouse.retirement_age));
   }
 
   return urlParams.toString();
