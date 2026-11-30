@@ -18,11 +18,7 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
-from eggnest.earnings_grid import (
-    MAX_GRID_ROWS,
-    earnings_grid_too_large,
-    earnings_grid_values,
-)
+from eggnest.earnings_grid import MAX_GRID_ROWS, earnings_grid_values
 from eggnest.models import EarningsGridInput, HouseholdInput, PersonInput
 
 # Pure arithmetic: cheap enough for many more examples than the profile's 20.
@@ -62,9 +58,11 @@ def _grid_input(income_min: float, income_max: float, step: float) -> EarningsGr
 @given(income_min=cents, span=spans, step=steps)
 def test_grid_levels_hold_their_invariants(income_min, span, step):
     income_max = income_min + span
-    if earnings_grid_too_large(income_min, income_max, step):
+    try:
+        values = earnings_grid_values(income_min, income_max, step)
+    except ValueError as error:
+        assert "cannot exceed 501 rows" in str(error)
         return
-    values = earnings_grid_values(income_min, income_max, step)
 
     assert all(b > a for a, b in pairwise(values))
     assert values[0] == round(income_min, 2)
@@ -155,6 +153,8 @@ def test_a_step_rounded_past_income_max_is_dropped():
 def test_limit_includes_the_income_max_row():
     # 500 whole steps reach $50,000, and income_max adds a 502nd row.
     assert len(earnings_grid_values(0, 50_000, 100)) == MAX_GRID_ROWS
+    with pytest.raises(ValueError, match="cannot exceed 501 rows"):
+        earnings_grid_values(0, 50_050, 100)
     with pytest.raises(ValidationError, match="cannot exceed 501 rows"):
         _grid_input(0, 50_050, 100)
 

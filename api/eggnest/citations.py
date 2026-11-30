@@ -32,10 +32,12 @@ def _statute(usc_title: str, section: str, title: str) -> Citation:
     )
 
 
-def _policyengine_variable(variable: str, title: str | None = None) -> Citation:
+def _policyengine_variable(
+    variable: str, title: str | None = None, *, url: str = POLICYENGINE_US_URL
+) -> Citation:
     return Citation(
         id=f"policyengine-us:variables/{variable}",
-        url=POLICYENGINE_US_URL,
+        url=url,
         title=title or variable,
         source="PolicyEngine-US variable",
     )
@@ -166,6 +168,11 @@ _STATE_INCOME_TAX_ELECTIONS = _policyengine_variable(
     "state_income_tax",
     "State income tax after refundable credits, which applies elections such "
     "as Wisconsin's retirement income exclusion",
+    # This revision matches the formula in the locked PolicyEngine-US version.
+    url=(
+        f"{POLICYENGINE_US_URL}/blob/eb27050230f23f2f5c46c21d80a6d0980539049e/"
+        "policyengine_us/variables/gov/states/tax/income/state_income_tax.py"
+    ),
 )
 
 # Taxes cited for every household, whatever their amount.

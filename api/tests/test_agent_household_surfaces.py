@@ -2,6 +2,7 @@
 
 import json
 
+import pytest
 from click.testing import CliRunner
 from fastapi.testclient import TestClient
 
@@ -116,6 +117,30 @@ def test_compare_earnings_grid_endpoint_returns_rows():
     assert len(data["rows"]) == 3
     assert data["income_max"] == 2_000
     assert any(citation["id"] == "us:statutes/7/2017" for citation in data["citations"])
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("income_min", "NaN"),
+        ("income_max", "1e309"),
+        ("step", "Infinity"),
+    ],
+)
+def test_compare_earnings_grid_endpoint_rejects_nonfinite_numbers(field, value):
+    body = (
+        f'{{"base_input": {household_input().model_dump_json()}, "{field}": {value}}}'
+    )
+    response = client.post(
+        "/compare-earnings-grid",
+        content=body,
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 422
+    error = response.json()["detail"][0]
+    assert error["loc"] == ["body", field]
+    assert error["type"] == "finite_number"
 
 
 def test_programs_list_cli_outputs_json():

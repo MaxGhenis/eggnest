@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from eggnest.citations import Citation
 from eggnest.constants import STATE_FIPS
-from eggnest.earnings_grid import MAX_GRID_ROWS, earnings_grid_too_large
+from eggnest.earnings_grid import earnings_grid_values
 
 # Account types for tax treatment
 AccountType = Literal[
@@ -983,11 +983,7 @@ class EarningsGridInput(BaseModel):
         """Keep grids bounded and aligned with the household shape."""
         if self.person_index >= len(self.base_input.people):
             raise ValueError("person_index must refer to an existing household member")
-        if self.income_max < self.income_min:
-            raise ValueError("income_max must be greater than or equal to income_min")
-        # Counts the grid's own levels, including an income_max the steps miss.
-        if earnings_grid_too_large(self.income_min, self.income_max, self.step):
-            raise ValueError(f"earnings grid cannot exceed {MAX_GRID_ROWS} rows")
+        earnings_grid_values(self.income_min, self.income_max, self.step)
         return self
 
 
