@@ -556,7 +556,10 @@ function ReviewStep({ params, spouse, annuity, portfolioMode, holdings, error }:
             <ReviewRow label="Age" value={String(spouse.age)} />
             <ReviewRow label="Social Security" value={`$${spouse.social_security_monthly.toLocaleString()}/mo`} />
             {spouse.employment_income > 0 && (
-              <ReviewRow label="Employment income" value={`${formatCurrency(spouse.employment_income)}/yr until age ${spouse.retirement_age}`} />
+              <>
+                <ReviewRow label="Starting annual employment income" value={formatCurrency(spouse.employment_income)} />
+                <ReviewRow label="Retirement age" value={String(spouse.retirement_age)} />
+              </>
             )}
           </div>
         )}

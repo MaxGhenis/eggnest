@@ -248,7 +248,10 @@ test('shows and edits spouse employment inputs from a shared link', async ({ pag
   await next.click();
   await next.click();
   await expect(page.getByRole('heading', { level: 2, name: 'Review' })).toBeVisible();
-  await expect(page.getByText('$95K/yr until age 61', { exact: true })).toBeVisible();
+  await expect(page.getByText('Starting annual employment income', { exact: true })).toBeVisible();
+  await expect(page.getByText('$95K', { exact: true })).toBeVisible();
+  await expect(page.getByText('Retirement age', { exact: true })).toBeVisible();
+  await expect(page.getByText('61', { exact: true })).toBeVisible();
 
   const jobRequest = page.waitForRequest((request) =>
     request.method() === 'POST' && new URL(request.url()).pathname === '/simulate/jobs',
