@@ -25,6 +25,17 @@ def household_input() -> HouseholdInput:
     )
 
 
+def test_openapi_uses_eggnest_branding():
+    response = client.get("/openapi.json")
+
+    assert response.status_code == 200
+    openapi = response.json()
+    assert openapi["info"]["title"] == "Eggnest API"
+    schemas = openapi["components"]["schemas"]
+    for name in ("EngineScenario", "EngineResult", "ProgramOutput"):
+        assert "Eggnest" in schemas[name]["description"]
+
+
 def test_program_catalog_exposes_household_resources():
     programs = list_programs(jurisdiction="us")
 
