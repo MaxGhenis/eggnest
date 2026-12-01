@@ -1,11 +1,11 @@
-"""Mortality tables and survival calculations from SSA Period Life Tables."""
+"""Mortality assumptions and survival calculations."""
 
 from typing import Literal
 
 import numpy as np
 
-# SSA Period Life Table 2021 - Probability of death within one year
-# Source: https://www.ssa.gov/oact/STATS/table4c6.html
+# Embedded annual death probabilities of unknown provenance.
+# SSA 2021 comparison: https://www.ssa.gov/oact/STATS/table4c6_2021_TR2024.html
 MALE_MORTALITY = {
     0: 0.00546,
     1: 0.00038,
@@ -73,12 +73,19 @@ FEMALE_MORTALITY = {
 
 def get_mortality_rates(gender: Literal["male", "female"]) -> dict[int, float]:
     """Get mortality rates by age for given gender."""
-    return MALE_MORTALITY if gender == "male" else FEMALE_MORTALITY
+    if gender == "male":
+        return MALE_MORTALITY
+    if gender == "female":
+        return FEMALE_MORTALITY
+    raise ValueError("Gender must be 'male' or 'female'")
 
 
 def interpolate_mortality_rate(age: int, gender: Literal["male", "female"]) -> float:
-    """Get interpolated mortality rate for a specific age."""
-    mortality_rates = get_mortality_rates(gender)
+    """Get the interpolated death probability, clamped at the table endpoints."""
+    return _interpolate_mortality_rate(age, get_mortality_rates(gender))
+
+
+def _interpolate_mortality_rate(age: int, mortality_rates: dict[int, float]) -> float:
     ages = sorted(mortality_rates.keys())
     rates = [mortality_rates[a] for a in ages]
     return float(np.interp(age, ages, rates))
@@ -87,12 +94,13 @@ def interpolate_mortality_rate(age: int, gender: Literal["male", "female"]) -> f
 def calculate_survival_curve(
     start_age: int, end_age: int, gender: Literal["male", "female"]
 ) -> list[float]:
-    """Calculate cumulative survival probability from start_age to each age."""
+    """Return the probability of reaching each age from start_age to end_age."""
+    mortality_rates = get_mortality_rates(gender)
     survival = [1.0]  # Probability of surviving to start_age is 1
     cumulative = 1.0
 
     for age in range(start_age, end_age):
-        mort_rate = interpolate_mortality_rate(age, gender)
+        mort_rate = _interpolate_mortality_rate(age, mortality_rates)
         cumulative *= 1 - mort_rate
         survival.append(cumulative)
 
@@ -109,14 +117,17 @@ def generate_alive_mask(
     """
     Generate a boolean mask indicating if the person is alive at each year.
 
+    Column i represents reaching current_age + i.
+
     Returns:
         Array of shape (n_simulations, n_years + 1) where True means alive.
     """
+    mortality_rates = get_mortality_rates(gender)
     alive_mask = np.ones((n_simulations, n_years + 1), dtype=bool)
 
     for year in range(n_years):
         age = current_age + year
-        mort_rate = interpolate_mortality_rate(age, gender)
+        mort_rate = _interpolate_mortality_rate(age, mortality_rates)
 
         # Generate random deaths
         deaths = rng.random(n_simulations) < mort_rate
