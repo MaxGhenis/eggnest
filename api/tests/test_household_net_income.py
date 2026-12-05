@@ -552,6 +552,13 @@ class TestStateElections:
         # Independent of the formula: $41.30 in policyengine-us 2.15.16.
         # Re-verify this figure when PolicyEngine-US is upgraded.
         assert result.state_income_tax == pytest.approx(41.30, abs=DOLLAR)
+        election_source = next(
+            source
+            for source in result.output_citations["state_income_tax"]
+            if source.id == "policyengine-us:variables/state_income_tax"
+        )
+        assert election_source.url.endswith("/tax/income/state_income_tax.py")
+        assert election_source in result.citations
         assert_net_income_identity(household, result, ref)
 
     def test_wisconsin_exclusion_forfeits_refundable_credits(self):
@@ -892,6 +899,17 @@ class TestAgentSurfacesAgree:
     """The earnings grid and the core envelope report what calculate() reports."""
 
     @light
+    @example(
+        # 3096.14 + 1000 is 4096.139999999999 in floating point, which the
+        # grid used to turn into a second $4,096.14 row.
+        household=HouseholdInput(
+            state="CA",
+            year=2025,
+            people=[
+                PersonInput(age=40, employment_income=3096.14, is_tax_unit_head=True)
+            ],
+        )
+    )
     @given(household=households())
     def test_earnings_grid_step_matches_marginal_tax_rate(self, household):
         # A two-row grid from the primary earner's wages to $1,000 more

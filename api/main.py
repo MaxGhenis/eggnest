@@ -1,10 +1,14 @@
 """EggNest API - Main FastAPI application."""
 
 import json
+import math
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
 from eggnest.comparisons import (
@@ -600,6 +604,22 @@ def compare_earnings_grid_endpoint(grid_input: EarningsGridInput):
     return compare_earnings_grid(grid_input)
 
 
+@app.exception_handler(RequestValidationError)
+async def handle_request_validation(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    if request.scope.get("endpoint") is not compare_earnings_grid_endpoint:
+        return await request_validation_exception_handler(request, exc)
+
+    # The default handler echoes invalid inputs, but JSON cannot encode NaN
+    # or infinity. Render those values as null in the grid's 422 response.
+    errors = jsonable_encoder(
+        exc.errors(),
+        custom_encoder={float: lambda value: value if math.isfinite(value) else None},
+    )
+    return JSONResponse(status_code=422, content={"detail": errors})
+
+
 # === Household Tax Calculator Endpoints ===
 
 
@@ -612,8 +632,10 @@ def calculate_household_endpoint(household: HouseholdInput):
     Returns federal/state taxes, payroll taxes, and benefit amounts (EITC, SNAP, etc.).
 
     ``net_income = total_income - total_taxes + total_benefits``, matching
-    PolicyEngine-US ``household_net_income`` without health coverage. Taxes are
-    before refundable credits; refundable credits are counted once, as benefits.
+    PolicyEngine-US ``household_net_income`` without health coverage, except
+    that it keeps Wisconsin's retirement income exclusion, which
+    ``household_net_income`` misses. Taxes are before refundable credits;
+    refundable credits are counted once, as benefits.
     """
     calc = HouseholdCalculator()
     return calc.calculate(household)
