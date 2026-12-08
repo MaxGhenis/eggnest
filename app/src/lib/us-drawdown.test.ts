@@ -587,6 +587,22 @@ describe("withDrawInBounds", () => {
       "$0 stays in your traditional IRA after your draw, other withdrawals and Roth conversions, before any growth.",
     );
   });
+
+  it.each([[0.3, 0], [0.7, 0.4]])("allows a cent-exact remaining draw from $%s", (balance, draw) => {
+    const inputs = {
+      ...EXAMPLE_INPUTS,
+      you: {
+        ...EXAMPLE_INPUTS.you,
+        traditional_balance: balance,
+        other_traditional_withdrawals: 0.1,
+        roth_conversion: 0.2,
+      },
+      draw_amount: draw,
+    };
+    expect(inputProblem(inputs)).toBeNull();
+    expect(sourceBalance(inputs)).toBe(draw);
+    expect(withDrawInBounds(inputs)).toBe(inputs);
+  });
 });
 
 /** The float a whole number of cents arrives as: the double nearest its decimal. */
@@ -993,7 +1009,7 @@ describe("wording", () => {
     expect(
       describeRequiredMinimum(covered, requiredMinimumAt(covered, EXAMPLE_INPUTS), EXAMPLE_INPUTS),
     ).toEqual([
-      "You must take at least $9,804 from traditional IRAs and workplace plans in 2026. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74. We figure one minimum on that whole balance. You can take an IRA’s minimum from any of your IRAs and a 403(b)’s from any of your 403(b)s, but not one from the other, and each 401(k) or other employer plan must pay out its own.",
+      "You must take at least $9,804 from traditional IRAs in 2026. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74, as if that whole balance sat in IRAs. You can take an IRA’s minimum from any of your IRAs and a 403(b)’s from any of your 403(b)s, but not one from the other, and each 401(k) or other employer plan must pay out its own.",
       "This draw covers it.",
     ]);
     const roth = { ...EXAMPLE_INPUTS, draw_source: "roth" as const };
@@ -1004,7 +1020,7 @@ describe("wording", () => {
     expect(
       describeRequiredMinimum(spouse, requiredMinimumAt(spouse, EXAMPLE_INPUTS), EXAMPLE_INPUTS),
     ).toEqual([
-      "Your spouse must take at least $10,000 from traditional IRAs and workplace plans in 2026. We divide their $246,000 balance at the end of 2025 by 24.6, the IRS Uniform Lifetime Table’s factor for age 75. We figure one minimum on that whole balance. They can take an IRA’s minimum from any of their IRAs and a 403(b)’s from any of their 403(b)s, but not one from the other, and each 401(k) or other employer plan must pay out its own.",
+      "Your spouse must take at least $10,000 from traditional IRAs in 2026. We divide their $246,000 balance at the end of 2025 by 24.6, the IRS Uniform Lifetime Table’s factor for age 75, as if that whole balance sat in IRAs. They can take an IRA’s minimum from any of their IRAs and a 403(b)’s from any of their 403(b)s, but not one from the other, and each 401(k) or other employer plan must pay out its own.",
       "Their other withdrawals cover it.",
     ]);
     const spouseShort = minimum({ person: "spouse", other_withdrawals: 2_000 });
@@ -1034,7 +1050,7 @@ describe("wording", () => {
     expect(atDraw).toEqual({ withdrawn: 2_000, shortfall: 8_000, excise: 0 });
     const words = describeRequiredMinimum(first, atDraw, { ...EXAMPLE_INPUTS, draw_amount: 2_000 });
     expect(words[0]).toBe(
-      "You must take at least $10,000 from traditional IRAs and workplace plans for 2026, by April 1, 2027. We divide your $265,000 balance at the end of 2025 by 26.5, the IRS Uniform Lifetime Table’s factor for age 73. We figure one minimum on that whole balance. You can take an IRA’s minimum from any of your IRAs and a 403(b)’s from any of your 403(b)s, but not one from the other, and each 401(k) or other employer plan must pay out its own.",
+      "You must take at least $10,000 from traditional IRAs for 2026, by April 1, 2027. We divide your $265,000 balance at the end of 2025 by 26.5, the IRS Uniform Lifetime Table’s factor for age 73, as if that whole balance sat in IRAs. You can take an IRA’s minimum from any of your IRAs and a 403(b)’s from any of your 403(b)s, but not one from the other, and each 401(k) or other employer plan must pay out its own.",
     );
     expect(words[1]).toBe(
       "Withdrawals of $2,000 fall $8,000 short. It’s your first required minimum, so you can take the rest by April 1, 2027 and owe no excise tax. We count only what you take in 2026.",

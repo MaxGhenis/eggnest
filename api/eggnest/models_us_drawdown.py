@@ -210,6 +210,22 @@ class USDrawdownYearInput(BaseModel):
             return self.spouse
         return self.you
 
+    def uses_workplace_plan(self, who: USDrawdownOwner) -> bool:
+        """Whether some of this person's withdrawals come from a workplace plan.
+
+        One traditional balance can't say what each plan's minimum is then, so
+        the calculator leaves that person's minimum out.
+        """
+        person = self.person(who)
+        return (
+            person.other_traditional_withdrawals > 0
+            and person.other_withdrawals_account == "workplace_plan"
+        ) or (
+            self.draw_source == "traditional"
+            and self.draw_owner == who
+            and self.draw_account == "workplace_plan"
+        )
+
     @property
     def people(self) -> list[tuple[USDrawdownOwner, USDrawdownPerson]]:
         members: list[tuple[USDrawdownOwner, USDrawdownPerson]] = [("you", self.you)]
@@ -348,7 +364,7 @@ class USDrawdownMarker(BaseModel):
 
 
 class USRequiredMinimum(BaseModel):
-    """One person's 2026 required minimum distribution."""
+    """One person's estimated 2026 IRA required minimum distribution."""
 
     person: USDrawdownOwner
     age: int
@@ -382,7 +398,7 @@ class USRequiredMinimum(BaseModel):
     excise_tax_on_shortfall: float = Field(
         description=(
             "25% of the shortfall (26 USC 4974(a)); 10% if corrected in time. "
-            "None in the first year, when a 2026 shortfall can still be taken by "
+            "Zero in the first year, when a 2026 shortfall can still be taken by "
             "April 1, 2027 (26 CFR 54.4974-1(f))."
         )
     )
@@ -480,7 +496,13 @@ class USDrawdownYearResult(BaseModel):
         )
     )
     medicare_surcharge: USMedicareSurcharge
-    required_minimums: list[USRequiredMinimum]
+    required_minimums: list[USRequiredMinimum] = Field(
+        description=(
+            "Each person's 2026 required minimum, figured as if their whole "
+            "traditional balance sat in IRAs. It leaves out anyone whose draw or "
+            "other withdrawals come from a workplace plan."
+        )
+    )
     sweep: list[USDrawdownOutcome]
     bands: list[USDrawdownSlice]
     markers: list[USDrawdownMarker]

@@ -1333,9 +1333,10 @@ def test_medicare_steps_sit_where_income_crosses_each_line():
     assert surcharge.with_no_draw == 0.0
 
 
-# Medicare's five 2026 lines for a single filer, and the Part B plus Part D
-# amount a month above each, from PolicyEngine-US's IRMAA tables.
+# Medicare's five 2026 lines by filing status, and the Part B plus Part D
+# amount a month above each, from CMS's full-coverage IRMAA tables.
 CMS_LINES = (109_001.0, 137_001.0, 171_001.0, 205_001.0, 500_000.0)
+CMS_JOINT_LINES = (218_001.0, 274_001.0, 342_001.0, 410_001.0, 750_000.0)
 CMS_MONTHLY = (0.0, 95.7, 240.4, 385.0, 529.6, 578.0)
 
 
@@ -1346,13 +1347,12 @@ class FiveLineEngine(StandInEngine):
 
     def evaluate(self, inputs: USDrawdownYearInput, draws: np.ndarray) -> USYearArrays:
         arrays = super().evaluate(inputs, draws)
-        scale = 2.0 if inputs.spouse is not None else 1.0
-        lines = np.array(CMS_LINES) * scale
+        lines = CMS_JOINT_LINES if inputs.spouse is not None else CMS_LINES
         tier = np.searchsorted(lines, arrays.medicare_income, side="right")
         arrays.later_medicare_surcharge = (
             12.0 * np.array(CMS_MONTHLY)[tier] * arrays.people_on_medicare
         )
-        arrays.medicare_lines = [float(line) for line in lines]
+        arrays.medicare_lines = list(lines)
         return arrays
 
 
@@ -1415,9 +1415,8 @@ def test_each_medicare_marker_carries_its_own_lines_step(
     inputs = _inputs(you=person, draw_amount=balance, **joint_fields)
     engine = FiveLineEngine()
     result = run_us_drawdown_year(inputs, engine)
-    scale = 2.0 if joint else 1.0
     people = 2 if joint else 1
-    lines = [line * scale for line in CMS_LINES]
+    lines = CMS_JOINT_LINES if joint else CMS_LINES
     no_draw = result.with_no_draw.medicare_income
     top = result.sweep[-1].medicare_income
     crossed = [i for i, line in enumerate(lines) if no_draw < line <= top]
@@ -1693,6 +1692,26 @@ def test_next_1000_stops_at_the_end_of_the_account():
     emptied = _run(inputs.model_copy(update={"draw_amount": 40_500.0}))
     assert emptied.next_1000 is None
     assert emptied.account_left == 0.0
+
+
+@pytest.mark.parametrize(("balance", "draw"), [(0.3, 0.0), (0.7, 0.4)])
+def test_a_draw_can_use_the_exact_remaining_balance_in_cents(balance, draw):
+    inputs = _inputs(
+        you={
+            "birth_year": 1955,
+            "traditional_balance": balance,
+            "other_traditional_withdrawals": 0.1,
+            "roth_conversion": 0.2,
+        },
+        draw_amount=draw,
+    )
+    assert source_balance(inputs) == draw
+    assert _run(inputs).account_left == 0.0
+
+
+def test_next_1000_includes_a_dollar_across_a_power_of_two():
+    inputs = _inputs(draw_source="cash", cash_savings=1_024.07, draw_amount=1_023.07)
+    assert _run(inputs).next_1000.draw_to == 1_024.07
 
 
 class Float32Engine(StandInEngine):
@@ -2282,10 +2301,11 @@ def test_the_minimum_caveat_pools_iras_and_403bs_each_apart():
     but neither group's withdrawals meet the other's minimum (1.408-8(e)(3);
     1.403(b)-6(e)(7)), and each other employer plan pays its own
     (1.401(a)(9)-1(a)(2)). A 403(b) is a workplace plan here, so the caveat
-    can't say every workplace plan pays its own (indep-24 #8)."""
+    can't say every workplace plan pays its own (indep-24 #8). The draw
+    comes from an IRA: a workplace-plan draw leaves the minimum out."""
     older = _inputs(
         you={"birth_year": 1952, "traditional_balance": 100_000.0},
-        draw_account="workplace_plan",
+        draw_account="ira",
         draw_amount=5_000.0,
     )
     (pooling,) = [
@@ -2293,7 +2313,8 @@ def test_the_minimum_caveat_pools_iras_and_403bs_each_apart():
     ]
     assert pooling == (
         "We figure required minimum distributions from the IRS Uniform Lifetime "
-        "Table, on each person’s whole traditional balance. You can take an IRA’s "
+        "Table, as if each person’s whole traditional balance sat in their own "
+        "IRAs. You can take an IRA’s "
         "minimum from any of your IRAs and a 403(b)’s from any of your 403(b)s, "
         "but not one from the other, and each 401(k) or other employer plan must "
         "pay out its own (26 CFR 1.408-8(e); 1.403(b)-6(e)(7); 1.401(a)(9)-1(a)(2))."
@@ -2441,6 +2462,30 @@ def test_the_zero_bracket_and_undated_keys_leave_the_published_year_alone():
         "      0000-01-01: 106_001\n",
     )
     assert latest_year_in_every_file([figures_undated, _IRMAA_FILE]) == 0
+
+
+@pytest.mark.parametrize("workplace_draw", [True, False])
+def test_workplace_withdrawals_do_not_satisfy_a_pooled_minimum(workplace_draw):
+    inputs = _inputs(
+        filing_status="married_filing_jointly",
+        you={
+            "birth_year": 1952,
+            "traditional_balance": 255_000,
+            "other_traditional_withdrawals": 5_000,
+            "other_withdrawals_account": "ira" if workplace_draw else "workplace_plan",
+        },
+        spouse={"birth_year": 1952, "traditional_balance": 255_000},
+        draw_account="workplace_plan" if workplace_draw else "ira",
+        draw_amount=5_000,
+    )
+    result = _run(inputs)
+    assert [minimum.person for minimum in result.required_minimums] == ["spouse"]
+    assert not any(m.kind == "required_minimum_reached" for m in result.markers)
+    (omitted,) = [
+        c for c in caveats_for(inputs, result) if "come from a workplace plan" in c
+    ]
+    assert omitted.startswith("Some of your withdrawals come from a workplace plan")
+    assert "we leave out your minimum" in omitted
 
 
 @pytest.mark.parametrize("who", ["you", "spouse"])

@@ -14,6 +14,7 @@ from eggnest.models_us_drawdown import (
     USDrawdownYearInput,
     USDrawdownYearResult,
 )
+from eggnest.rmd import RMD_START_AGE
 from eggnest.us_year_engine import medicare_published_year, own_savings
 
 from .schemas import (
@@ -426,9 +427,22 @@ def caveats_for(
             "We treat the gain on investments you sell as long-term and apply the lower long-term capital gains rates to it."
         )
     minimums = result.required_minimums if result else []
+    for who, person in inputs.people:
+        if (
+            person.age >= RMD_START_AGE
+            and person.traditional_balance > 0
+            and inputs.uses_workplace_plan(who)
+        ):
+            whose = "your" if who == "you" else "your spouse’s"
+            caveats.append(
+                f"Some of {whose} withdrawals come from a workplace plan, which may owe "
+                "its own required minimum. One traditional balance can’t tell us what "
+                f"each plan owes, so we leave out {whose} minimum, any shortfall and the "
+                "excise tax."
+            )
     if minimums:
         caveats.append(
-            "We figure required minimum distributions from the IRS Uniform Lifetime Table, on each person’s whole traditional balance. You can take an IRA’s minimum from any of your IRAs and a 403(b)’s from any of your 403(b)s, but not one from the other, and each 401(k) or other employer plan must pay out its own (26 CFR 1.408-8(e); 1.403(b)-6(e)(7); 1.401(a)(9)-1(a)(2))."
+            "We figure required minimum distributions from the IRS Uniform Lifetime Table, as if each person’s whole traditional balance sat in their own IRAs. You can take an IRA’s minimum from any of your IRAs and a 403(b)’s from any of your 403(b)s, but not one from the other, and each 401(k) or other employer plan must pay out its own (26 CFR 1.408-8(e); 1.403(b)-6(e)(7); 1.401(a)(9)-1(a)(2))."
         )
         if any(minimum.first_year for minimum in minimums):
             caveats.append(
@@ -442,7 +456,7 @@ def caveats_for(
             else:
                 who = "you still work for the employer whose plan holds part of your balance, and own"
             caveats.append(
-                f"If {who} 5% or less of the business, that plan’s minimum can wait until April 1 of the year after retirement (26 USC 401(a)(9)(C)). IRAs get no such delay, and we figure the minimum on the whole balance."
+                f"If {who} 5% or less of the business, and the plan allows a delay, that plan’s minimum can wait until April 1 of the year after retirement (26 USC 401(a)(9)(C)). IRAs get no such delay, and we figure the minimum on the whole balance."
             )
         if inputs.spouse is not None:
             # How much older each owner is than the other, in years at the end
