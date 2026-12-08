@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
@@ -47,6 +48,17 @@ def test_cents_reads_an_amount_to_the_cent(count):
     assert cents(amount) == count
     assert count / 100 == amount
     assert to_the_cent(amount) == amount
+
+
+@given(_ANY_CENTS)
+@example(100_000)
+def test_cents_reads_numpy_floats_as_their_value(count):
+    """The sweep's draws are numpy floats, and NumPy 2 prints one as
+    np.float64(1000.0), which Decimal can't read. cents() takes the value, not
+    the printed form, so the next-$1,000 check can compare sweep draws."""
+    amount = from_cents(count)
+    assert cents(np.float64(amount)) == count
+    assert to_the_cent(np.float64(amount)) == amount
 
 
 # A valid input for each model, which the bound checks change one field of.

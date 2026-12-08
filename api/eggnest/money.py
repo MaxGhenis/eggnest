@@ -22,7 +22,7 @@ _CENT = Decimal("0.01")
 def to_the_cent(value: float) -> float:
     """``value`` to the nearest cent, half a cent up, on its printed decimal."""
     # Adding 0.0 turns a rounded -0.0 into 0.0.
-    return float(Decimal(repr(value)).quantize(_CENT, rounding=ROUND_HALF_UP)) + 0.0
+    return float(_decimal(value).quantize(_CENT, rounding=ROUND_HALF_UP)) + 0.0
 
 
 def cents(value: float) -> int:
@@ -34,7 +34,13 @@ def cents(value: float) -> int:
     take exactly a balance of 10,000.30, compared as more than there is.
     Dividing the cents by 100 gives back the float the amount is sent as.
     """
-    return int(Decimal(repr(value)).quantize(_CENT, rounding=ROUND_HALF_UP) * 100)
+    return int(_decimal(value).quantize(_CENT, rounding=ROUND_HALF_UP) * 100)
+
+
+def _decimal(value: float) -> Decimal:
+    """The decimal ``value`` prints as. float() first, since NumPy 2 prints a
+    numpy float as np.float64(1000.0), which Decimal can't read."""
+    return Decimal(repr(float(value)))
 
 
 # An amount of money, in dollars or pounds, rounded to the cent on the way in.
