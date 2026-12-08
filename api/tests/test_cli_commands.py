@@ -39,7 +39,7 @@ class TestMainCommand:
         """Test --help shows usage."""
         result = runner.invoke(main, ["--help"])
         assert result.exit_code == 0
-        assert "EggNest" in result.output
+        assert "Eggnest" in result.output
         assert "Monte Carlo" in result.output
 
     def test_version_not_required(self, runner):
@@ -116,6 +116,7 @@ class TestInitCommand:
         scenario_file = temp_scenarios_dir / "my-plan.yaml"
         content = scenario_file.read_text()
 
+        assert content.splitlines()[0] == "# Eggnest Scenario: my-plan"
         # Check key fields are present
         assert "name: my-plan" in content
         assert "initial_capital:" in content
