@@ -26,6 +26,8 @@ SEEDS = st.integers(min_value=0, max_value=2**32 - 1)
 
 def test_mortality_tables_use_the_same_ages_and_female_rates_are_no_higher():
     assert sorted(MALE_MORTALITY) == sorted(FEMALE_MORTALITY)
+    # Detect changes to the embedded age grid until a sourced single-year
+    # table replaces it (issue #35).
     assert sorted(MALE_MORTALITY) == [*range(6), *range(10, 120, 5), 119]
     exceptions = [
         age for age in MALE_MORTALITY if FEMALE_MORTALITY[age] > MALE_MORTALITY[age]
@@ -110,7 +112,16 @@ def test_alive_mask_starts_alive_and_stays_dead(n, years, age, gender, seed):
     spouse_gender="female",
     seed=0,
 )
-def test_joint_mask_is_the_union_of_the_individual_masks(
+@example(
+    n=64,
+    years=20,
+    primary_age=65,
+    spouse_age=65,
+    primary_gender="male",
+    spouse_gender="female",
+    seed=0,
+)
+def test_joint_masks_match_each_person_and_their_union(
     n, years, primary_age, spouse_age, primary_gender, spouse_gender, seed
 ):
     primary, spouse, either = generate_joint_alive_mask(
@@ -122,6 +133,13 @@ def test_joint_mask_is_the_union_of_the_individual_masks(
         spouse_gender,
         np.random.default_rng(seed),
     )
+
+    # Replay the shared generator in the same order as the joint simulation.
+    rng = np.random.default_rng(seed)
+    expected_primary = generate_alive_mask(n, years, primary_age, primary_gender, rng)
+    expected_spouse = generate_alive_mask(n, years, spouse_age, spouse_gender, rng)
+    np.testing.assert_array_equal(primary, expected_primary)
+    np.testing.assert_array_equal(spouse, expected_spouse)
     np.testing.assert_array_equal(either, primary | spouse)
 
 
