@@ -69,7 +69,7 @@ const RETURN_SOURCE_OPTIONS: {
   {
     value: "historical_block_bootstrap",
     label: "UK history · blocks",
-    detail: "Real 5-year windows resampled",
+    detail: "5-year blocks can wrap from the last year to the first",
   },
   {
     value: "historical_sequential",
