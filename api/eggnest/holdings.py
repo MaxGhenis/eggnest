@@ -236,9 +236,10 @@ class HoldingsTracker:
         result["traditional_rmd"] = rmd_withdrawal
         remaining = np.maximum(0, remaining - rmd_withdrawal)
 
-        # Step 2: Withdraw any remaining need. Excess RMD cash leaves the
-        # tracked portfolio with the rest of the distribution.
+        # The portfolio loses the surplus RMD, a known defect (issue #32).
+        # See the strict xfail test_portfolio_retains_some_excess_rmd.
 
+        # Step 2: Withdraw any remaining need.
         if self.withdrawal_strategy == "pro_rata":
             # Withdraw proportionally from all account types
             # Calculate proportions based on CURRENT balances (after RMD)

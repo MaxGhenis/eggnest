@@ -187,13 +187,13 @@ def test_pro_rata_handles_empty_paths_without_invalid_division(case):
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="Retaining excess RMDs requires a policy for taxable cash and taxes.",
+    reason="The portfolio loses the entire excess RMD (issue #32).",
 )
-def test_excess_rmd_is_retained_in_taxable_balance():
+def test_portfolio_retains_some_excess_rmd():
     tracker, amount, _, alive, age = tracker_for(
         ([("traditional_ira", 2650.0), ("taxable", 500.0)], [(50.0, 0.0, True)], 73),
         "taxable_first",
     )
     tracker.withdraw(amount, age, alive=alive)
-    # The 100 RMD covers 50 of spending. The other 50 would put taxable at 550.
-    assert_array_equal(tracker.taxable_balance, [550.0])
+    # With a $100 RMD and $50 of spending, losing the full surplus leaves $3,050.
+    assert np.all(tracker.total_balance > 3050.0 + ATOL)
