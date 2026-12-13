@@ -113,7 +113,7 @@ boxes = [
     ('Monte Carlo\nSimulator', 1.5, 2, COLORS['primary']),
     ('Holdings\nTracker', 4, 2, COLORS['secondary']),
     ('PolicyEngine\nTax Calculator', 6.5, 2, COLORS['success']),
-    ('Mortality\nTables (SSA)', 9, 2, COLORS['neutral']),
+    ('Embedded\nMortality Rates', 9, 2, COLORS['neutral']),
 ]
 
 for label, x, y, color in boxes:
@@ -151,7 +151,7 @@ The simulator runs {eval}`r.n_simulations` independent paths, each representing 
 2. **Calculate withdrawals**: Withdraw from accounts according to the selected strategy
 3. **Compute taxes**: Send income by type to PolicyEngine for precise tax calculation
 4. **Apply returns**: Apply stochastic returns to remaining portfolio
-5. **Check mortality**: Apply survival probability from SSA life tables
+5. **Check mortality** using Eggnest's embedded annual death probabilities for each person's age and sex
 6. **Record outcome**: Track whether portfolio depleted before death
 
 Returns are modeled as log-normal with parameters calibrated to historical data {cite:p}`shiller2015,damodaran2024`:
@@ -285,19 +285,18 @@ RMDs are **mandatory**—they occur regardless of withdrawal strategy selection.
 
 ### Mortality Modeling
 
-Rather than using a fixed life expectancy, the simulator incorporates mortality uncertainty using SSA period life tables {cite:p}`ssa2023`. Each simulation path samples a death age based on conditional survival probabilities:
+Eggnest uses embedded annual death probabilities of unknown origin ([issue #35](https://github.com/MaxGhenis/eggnest/issues/35)). The simulator linearly interpolates between the ages in each sex-specific table and draws a mortality outcome for each person each year.
+
+The table shows the probability of reaching each age for someone alive at 65.
 
 | Age | Male Survival | Female Survival |
 |-----|---------------|-----------------|
 | 65 | 100% | 100% |
-| 75 | 78% | 85% |
-| 85 | 45% | 58% |
-| 95 | 11% | 18% |
+| 75 | 79% | 86% |
+| 85 | 46% | 58% |
+| 95 | 12% | 18% |
 
-A simulation "succeeds" if the portfolio lasts until death in that path. This properly accounts for:
-- Some people dying early (short planning horizon needed)
-- Some people living to 100+ (long planning horizon needed)
-- Average life expectancy from age 65: {eval}`r.mortality.male_le_fmt` (male), {eval}`r.mortality.female_le_fmt` (female)
+At age 65, the expected number of additional full years of life is {eval}`r.mortality.male_le_fmt` for men and {eval}`r.mortality.female_le_fmt` for women. A simulation succeeds if the portfolio lasts until death or the end of the planning horizon, whichever comes first.
 
 ## Results
 

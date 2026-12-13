@@ -47,6 +47,10 @@ def test_core_us_retirement_returns_versioned_envelope():
     assert result.reproducibility.parameter_year is not None
     assert "policyengine-us" in result.reproducibility.tax_engine_versions
     assert result.assumptions["currency"] == "USD"
+    assert any(
+        "mortality" in source.name.lower() and "unknown source" in source.name.lower()
+        for source in result.sources
+    )
     assert any("not financial" in caveat for caveat in result.caveats)
     assert legacy_result.success_rate == 1.0
 
