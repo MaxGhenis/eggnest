@@ -10,6 +10,9 @@ Data sources:
 Returns are stored as:
 - Price returns: Capital gains component (taxed as capital gains)
 - Dividend returns: Income component (taxed as qualified dividends)
+
+As a simplification, the model taxes Treasury coupons like qualified dividends.
+In practice, Treasury coupons are ordinary interest exempt from state income tax.
 """
 
 from typing import Literal
@@ -327,7 +330,10 @@ TREASURY_RETURNS = {
     2024: 0.0053,
 }
 
-# Treasury "dividend" yield (coupon income) - approximate based on prevailing rates
+# These appear to be calendar-year average 10-year Treasury yields. A bond
+# bought at par at the prior year-end pays a coupon based on that year-end yield.
+# Using the average approximates the price/income split but preserves the exact
+# total return in TREASURY_RETURNS.
 TREASURY_YIELDS = {
     1928: 0.0340,
     1929: 0.0360,
