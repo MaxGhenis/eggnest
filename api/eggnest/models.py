@@ -338,7 +338,11 @@ class SimulationResult(BaseModel):
 
     # Additional statistics
     prob_10_year_failure: float = Field(
-        default=0, description="Probability of failure within 10 years"
+        default=0,
+        description=(
+            "Probability of running out of money during the first 10 years "
+            "or the full simulation horizon, whichever is shorter"
+        ),
     )
 
     # Backward compatibility
