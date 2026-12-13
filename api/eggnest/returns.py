@@ -581,6 +581,14 @@ FUND_SERIES = {
 }
 
 
+def _validate_block_size(block_size: int, n_historical: int) -> None:
+    if not 1 <= block_size <= n_historical:
+        raise ValueError(
+            f"block_size must be between 1 and {n_historical} years "
+            f"(history length), got {block_size}"
+        )
+
+
 def generate_fund_returns(
     fund: Literal["vt", "sp500", "bnd", "treasury"],
     n_simulations: int,
@@ -614,7 +622,7 @@ def generate_fund_returns(
         return price_array[indices], div_array[indices]
 
     elif method == "block_bootstrap":
-        block_size = min(block_size, n_historical)
+        _validate_block_size(block_size, n_historical)
         price_growth = np.zeros((n_simulations, n_years))
         div_returns = np.zeros((n_simulations, n_years))
         n_blocks = (n_years + block_size - 1) // block_size
@@ -834,7 +842,7 @@ def generate_returns(
         return price_array[indices], div_array[indices]
 
     elif method == "block_bootstrap":
-        block_size = min(block_size, n_historical)
+        _validate_block_size(block_size, n_historical)
         n_blocks = (n_years + block_size - 1) // block_size
         price_growth = np.zeros((n_simulations, n_years))
         div_returns = np.zeros((n_simulations, n_years))
@@ -938,7 +946,7 @@ def generate_blended_returns(
         return blended_price, blended_div
 
     elif method == "block_bootstrap":
-        block_size = min(block_size, n_historical)
+        _validate_block_size(block_size, n_historical)
         n_blocks = (n_years + block_size - 1) // block_size
         blended_price = np.zeros((n_simulations, n_years))
         blended_div = np.zeros((n_simulations, n_years))

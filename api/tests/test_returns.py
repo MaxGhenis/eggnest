@@ -142,8 +142,36 @@ def test_get_return_arrays_aligns_calendar_years(stock, bond):
     np.testing.assert_array_equal(get_return_arrays(stock, bond), expected)
 
 
+@pytest.mark.parametrize(
+    ("generate", "kwargs", "n_historical"),
+    [
+        (generate_fund_returns, {"fund": "vt"}, len(VT_TOTAL_RETURNS)),
+        (generate_fund_returns, {"fund": "bnd"}, len(BND_TOTAL_RETURNS)),
+        (generate_blended_returns, {"stock_allocation": 0.6}, len(VT_TOTAL_RETURNS)),
+        (generate_returns, {}, len(SP500_YEARS)),
+    ],
+    ids=["vt", "bnd", "blended", "sp500"],
+)
+@pytest.mark.parametrize("block_size", [0, -1, pytest.param(None, id="n+1")])
+def test_block_bootstrap_rejects_invalid_block_size(
+    generate, kwargs, n_historical, block_size
+):
+    if block_size is None:
+        block_size = n_historical + 1
+    with pytest.raises(
+        ValueError, match=rf"block_size.*1 and {n_historical}\b.*history"
+    ):
+        generate(
+            n_simulations=1,
+            n_years=n_historical + 2,
+            method="block_bootstrap",
+            block_size=block_size,
+            **kwargs,
+        )
+
+
 _SHORT_HISTORY_BLOCKS = [
-    pytest.param(18, list(range(17)) + [0, 1], id="oversized-block"),
+    pytest.param(17, list(range(17)) + [0, 1], id="full-history"),
     pytest.param(5, [1, 2, 3, 4, 5, 10, 11], id="partial-last-block"),
 ]
 
@@ -181,15 +209,16 @@ def test_generate_blended_returns_block_bootstrap(block_size, indices):
     np.testing.assert_array_equal(dividend, [expected_dividend[indices]])
 
 
-def test_generate_returns_block_bootstrap_oversized_block():
+def test_generate_returns_block_bootstrap_full_history():
+    n_historical = len(SP500_YEARS)
     price, dividend = generate_returns(
         n_simulations=1,
-        n_years=99,
+        n_years=n_historical + 2,
         method="block_bootstrap",
-        block_size=98,
+        block_size=n_historical,
         rng=np.random.default_rng(42),
     )
-    indices = list(range(97)) + [0, 1]
+    indices = list(range(n_historical)) + [0, 1]
     np.testing.assert_array_equal(price, [SP500_PRICE_ARRAY[indices]])
     np.testing.assert_array_equal(dividend, [SP500_DIVIDEND_ARRAY[indices]])
 
