@@ -196,29 +196,7 @@ class MonteCarloSimulator:
             # silently drop spouse income from the household.
             spouse_alive = either_alive if (p.has_spouse and p.spouse) else None
 
-        # Calculate initial withdrawal rate for reporting
-        guaranteed_income = (
-            p.social_security_monthly * 12
-            + p.pension_annual
-            + (p.employment_income if p.current_age < p.retirement_age else 0)
-        )
-        if p.has_spouse and p.spouse:
-            guaranteed_income += (
-                p.spouse.social_security_monthly * 12
-                + p.spouse.pension_annual
-                + (
-                    p.spouse.employment_income
-                    if p.spouse.age < p.spouse.retirement_age
-                    else 0
-                )
-            )
-        if p.has_annuity and p.annuity:
-            guaranteed_income += p.annuity.monthly_payment * 12
-
-        initial_net_need = max(0, annual_spending - guaranteed_income)
-        initial_withdrawal_rate = (
-            (initial_net_need / p.total_capital * 100) if p.total_capital > 0 else 0
-        )
+        initial_withdrawal_rate = 0.0
 
         # Yield initial progress
         yield ("progress", 0, n_years, "Preparing simulation")
@@ -350,6 +328,11 @@ class MonteCarloSimulator:
             total_guaranteed = (
                 employment_total + ss_income + pension_total + annuity_income
             )
+            if year == 0 and p.total_capital > 0:
+                # Everyone starts alive, so guaranteed income is identical
+                # across paths. The initial rate excludes dividends and taxes.
+                initial_net_need = max(0.0, annual_spending - total_guaranteed[0])
+                initial_withdrawal_rate = initial_net_need / p.total_capital * 100
 
             # Total income including dividends reduces withdrawal needs
             total_income_for_spending = total_guaranteed + dividends

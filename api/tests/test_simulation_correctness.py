@@ -6,7 +6,7 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from eggnest.holdings import HoldingsTracker
-from eggnest.models import Holding, SimulationInput, SpouseInput
+from eggnest.models import AnnuityInput, Holding, SimulationInput, SpouseInput
 from eggnest.returns import generate_blended_returns
 from eggnest.simulation import MonteCarloSimulator, _household_social_security
 
@@ -143,6 +143,50 @@ class TestFundedWithdrawals:
         np.testing.assert_array_equal(
             simulator._total_taxes, [750] * 60 + [1_200] * 20 + [2_400] * 20
         )
+
+
+class TestInitialWithdrawalRate:
+    @pytest.mark.parametrize(
+        ("primary_age", "primary_start", "spouse_age", "spouse_start", "expected_ss"),
+        [(62, 70, 65, 65, 12_000), (65, 65, 62, 70, 24_000)],
+    )
+    def test_only_counts_claimed_benefits(
+        self, primary_age, primary_start, spouse_age, spouse_start, expected_ss
+    ):
+        params = _flat_market_input(
+            current_age=primary_age,
+            max_age=primary_age + 1,
+            social_security_monthly=2_000,
+            social_security_start_age=primary_start,
+            filing_status="married_filing_jointly",
+            has_spouse=True,
+            spouse=SpouseInput(
+                age=spouse_age,
+                social_security_monthly=1_000,
+                social_security_start_age=spouse_start,
+            ),
+        )
+        result = _run_with_gain_taxes(MonteCarloSimulator(params))
+        first = result.year_breakdown[0]
+        assert first.social_security == expected_ss
+        assert result.initial_withdrawal_rate == pytest.approx(
+            100 * first.withdrawal / params.total_capital
+        )
+
+    def test_zero_year_fixed_annuity_excludes_payments_but_counts_pension(self):
+        params = _flat_market_input(
+            max_age=66,
+            pension_annual=5_000,
+            has_annuity=True,
+            annuity=AnnuityInput(
+                annuity_type="fixed_period", monthly_payment=1_000, guarantee_years=0
+            ),
+        )
+        result = _run_with_gain_taxes(MonteCarloSimulator(params))
+        first = result.year_breakdown[0]
+        assert first.annuity == 0
+        assert first.pension == 5_000
+        assert result.initial_withdrawal_rate == pytest.approx(3.5)
 
 
 class TestMortalityAccounting:
