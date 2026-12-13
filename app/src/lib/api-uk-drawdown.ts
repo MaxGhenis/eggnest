@@ -60,6 +60,16 @@ export interface DrawdownSlice {
   to_pension_credit: number;
 }
 
+export interface DrawdownBand extends DrawdownSlice {
+  /**
+   * The one penny where income tax changes all at once, as when a draw takes
+   * income into the higher or additional rate and the Personal Savings
+   * Allowance falls (ITA 2007 s.12B); its rates spread the jump over that
+   * penny.
+   */
+  jump: boolean;
+}
+
 export interface DrawdownMarker {
   kind: DrawMarkerKind;
   draw: number;
@@ -77,9 +87,11 @@ export interface DrawdownPensionCreditWorking {
   /** The weekly rate DWP counts, claimed or deferred. */
   state_pension: number;
   other_pension_income: number;
+  /** Earnings less the tax they add and their NI, then less £5; never below 0. */
   earnings_counted: number;
   regular_pot_income: number;
   notional_pot_income: number;
+  /** Income tax on the other income counted: non-savings tax with no earnings. */
   tax_deducted: number;
   deemed_income_first_week: number;
   deemed_income_last_week: number;
@@ -105,7 +117,7 @@ export interface UKDrawdownYearResult {
   next_1000: DrawdownSlice | null;
   pension_credit_working: DrawdownPensionCreditWorking;
   sweep: DrawdownOutcome[];
-  bands: DrawdownSlice[];
+  bands: DrawdownBand[];
   markers: DrawdownMarker[];
   assumptions: {
     tax_free_fraction_applied: number;

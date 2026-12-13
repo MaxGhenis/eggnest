@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 from .models_uk import UKCitationRef
+from .money import Money, to_the_cent
 from .state_pension_age import anniversary
 
 UKDrawdownSource = Literal["sipp", "isa", "gia", "cash"]
@@ -63,7 +64,7 @@ class UKDrawdownYearInput(BaseModel):
     )
 
     # Income for the tax year before any draw, £
-    state_pension: float = Field(
+    state_pension: Money = Field(
         default=FULL_NEW_STATE_PENSION_2026,
         ge=0.0,
         le=_MAX_POUNDS,
@@ -83,20 +84,20 @@ class UKDrawdownYearInput(BaseModel):
             "it from the qualifying age (SI 2002/1792 reg 18(1))."
         ),
     )
-    other_pension_income: float = Field(
+    other_pension_income: Money = Field(
         default=0.0,
         ge=0.0,
         le=_MAX_POUNDS,
         description="Annual workplace, defined benefit or annuity pension income.",
     )
-    employment_income: float = Field(default=0.0, ge=0.0, le=_MAX_POUNDS)
-    savings_interest: float = Field(
+    employment_income: Money = Field(default=0.0, ge=0.0, le=_MAX_POUNDS)
+    savings_interest: Money = Field(
         default=0.0,
         ge=0.0,
         le=_MAX_POUNDS,
         description="Taxable interest outside ISAs.",
     )
-    dividend_income: float = Field(
+    dividend_income: Money = Field(
         default=0.0,
         ge=0.0,
         le=_MAX_POUNDS,
@@ -104,15 +105,15 @@ class UKDrawdownYearInput(BaseModel):
     )
 
     # Balances at the start of the tax year, £
-    sipp_balance: float = Field(
+    sipp_balance: Money = Field(
         default=0.0,
         ge=0.0,
         le=_MAX_POUNDS,
         description="Money purchase pension pot, SIPP or workplace.",
     )
-    isa_balance: float = Field(default=0.0, ge=0.0, le=_MAX_POUNDS)
-    gia_balance: float = Field(default=0.0, ge=0.0, le=_MAX_POUNDS)
-    cash_savings: float = Field(
+    isa_balance: Money = Field(default=0.0, ge=0.0, le=_MAX_POUNDS)
+    gia_balance: Money = Field(default=0.0, ge=0.0, le=_MAX_POUNDS)
+    cash_savings: Money = Field(
         default=0.0,
         ge=0.0,
         le=_MAX_POUNDS,
@@ -121,7 +122,7 @@ class UKDrawdownYearInput(BaseModel):
 
     # The decision
     draw_source: UKDrawdownSource = "sipp"
-    draw_amount: float = Field(default=0.0, ge=0.0, le=_MAX_POUNDS)
+    draw_amount: Money = Field(default=0.0, ge=0.0, le=_MAX_POUNDS)
     sipp_draw_pattern: UKDrawdownPattern = Field(
         default="regular",
         description=(
@@ -148,7 +149,7 @@ class UKDrawdownYearInput(BaseModel):
             "fraction of 0.25."
         ),
     )
-    lump_sum_allowance_remaining: float = Field(
+    lump_sum_allowance_remaining: Money = Field(
         default=LUMP_SUM_ALLOWANCE,
         ge=0.0,
         le=LUMP_SUM_ALLOWANCE,
@@ -166,10 +167,14 @@ class UKDrawdownYearInput(BaseModel):
             "rounded down to the next 0.25% as GAD's instructions require."
         ),
     )
-    annuity_income_per_1000: float | None = Field(
+    # The limits sit inside the Annotated, ahead of the rounding, so they hold
+    # on the figure as sent (1000.004 is refused, not rounded to 1000.00) and
+    # the schema states them as minimum and maximum; on the union they did
+    # neither (verify4 P1).
+    annuity_income_per_1000: (
+        Annotated[float, Field(ge=0.0, le=1000.0), AfterValidator(to_the_cent)] | None
+    ) = Field(
         default=None,
-        ge=0.0,
-        le=1000.0,
         description=(
             "Annual annuity income per £1,000 of pot, from a provider's figure. "
             "When absent, the GAD table sets it from age and gilt yield."
@@ -249,6 +254,16 @@ class UKDrawdownSlice(BaseModel):
     kept: float
     to_tax: float
     to_pension_credit: float
+    jump: bool = Field(
+        default=False,
+        description=(
+            "Whether this band is the one penny where income tax changes all "
+            "at once, as when a draw takes income into the higher or "
+            "additional rate and the Personal Savings Allowance falls (ITA 2007 "
+            "s.12B). Its rates then hold the jump spread over that penny. "
+            "False for next_1000."
+        ),
+    )
 
 
 class UKDrawdownMarker(BaseModel):
@@ -282,13 +297,24 @@ class UKDrawdownPensionCreditWorking(BaseModel):
         description="State Pension counted in each eligible week: the yearly rate / 52."
     )
     other_pension_income: float
-    earnings_counted: float
+    earnings_counted: float = Field(
+        description=(
+            "Earnings less the income tax they add on top of the other income "
+            "and their NI, then less £5 (SI 2002/1792 reg 17(10), Sch VI para "
+            "5(a); DMG 86038-86039, 86110), never below nothing, so tax on "
+            "earnings comes off no other income."
+        )
+    )
     regular_pot_income: float = Field(description="Regular withdrawals from the pot.")
     notional_pot_income: float = Field(
         description="Top-up to the annuity rate when withdrawals fall short of it."
     )
     tax_deducted: float = Field(
-        description="Income tax and NI payable on the income counted (reg 17(10))."
+        description=(
+            "Income tax payable on the other income counted: the tax on "
+            "non-savings income with earnings left out (reg 17(10)). Earnings' "
+            "own tax and NI come off earnings_counted instead."
+        )
     )
     deemed_income_first_week: float = Field(
         description="Income deemed from savings in the first eligible week (reg 15(6))."

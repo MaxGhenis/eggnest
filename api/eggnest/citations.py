@@ -23,10 +23,18 @@ def _axiom_us_url(kind: str, *parts: str) -> str:
     return f"https://axiom.org/us/{kind}/{'/'.join(parts)}"
 
 
-def _statute(usc_title: str, section: str, title: str) -> Citation:
+def _statute(
+    usc_title: str, section: str, title: str, url: str | None = None
+) -> Citation:
+    """A section of the US Code, linked to Axiom as written unless ``url``
+    names a page that holds it. tests/test_citations.py checks every call
+    against the sections Axiom resolves exactly. A section with a dash, such
+    as 1395w-113, keeps its hyphen: Axiom's resolver matches it to the
+    section, which the US Code writes with an en dash (axiom.org#414).
+    """
     return Citation(
         id=f"us:statutes/{usc_title}/{section}",
-        url=_axiom_us_url("statute", usc_title, section),
+        url=url or _axiom_us_url("statute", usc_title, section),
         title=title,
         source=f"{usc_title} USC {section}",
     )
@@ -270,6 +278,11 @@ def _other_tax_keys(result: Any | None) -> list[str]:
         return []
     tax_breakdown = getattr(result, "tax_breakdown", {}) or {}
     return [key for key in OTHER_TAX_KEYS if tax_breakdown.get(key, 0) != 0]
+
+
+def citations_for_keys(keys: list[str] | tuple[str, ...]) -> list[Citation]:
+    """Sources for result keys, which are PolicyEngine-US variable names."""
+    return _citations_for_keys(keys)
 
 
 def _citation_for_key(key: str) -> Citation:

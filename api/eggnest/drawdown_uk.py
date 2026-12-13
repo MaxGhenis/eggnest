@@ -22,8 +22,10 @@ Pension Credit counts, each week (SPC Act 2002 ss.15-16; SI 2002/1792):
 - For a pot past the qualifying age, the rate of annuity it could buy, less
   regular withdrawals already counted (reg 18(2)-(3); DMG 85460). Withdrawing
   less than that rate therefore doesn't raise Pension Credit.
-- Earnings less £5 a week (Sch VI para 5(a)).
-- Less income tax and NI payable on that income (reg 17(10)).
+- Earnings less the income tax and NI they bear, then less £5 a week, and
+  never below nothing (reg 17(10); Sch VI para 5(a); DMG 86038-86039,
+  86110).
+- Less the income tax payable on the rest of that income (reg 17(10)).
 - Plus income deemed from savings: £1 a week per £500 or part above £10,000
   (reg 15(6)). A pot is not capital (Sch V para 22), and actual interest and
   dividends are disregarded (Sch IV para 18).
@@ -38,21 +40,31 @@ pays from the first full benefit week, which turns on the claimant's payday
 reaching pensionable age from 6 April 2010 (reg 26BA). With the tax year 52
 weeks and a day long, DWP's count can be about a week more or less. Neither
 the payday nor an earlier benefit is an input, so the caveats say so.
+
+The bands of draw where each extra pound splits the same way come from the
+helpers in ``drawdown_bands``. Income tax changes all at once where the
+Personal Savings Allowance falls, from £1,000 to £500 once any income is
+taxed at the higher rate and to nothing at the additional rate (ITA 2007
+s.12B), so each such penny gets a band of its own with ``jump`` set. Through
+the Personal Allowance taper the allowance rounds up to the pound (s.35(3)),
+so tax rises 40p at a time; that band runs from the last penny before the
+first step to the penny of the last.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 
-from . import axiom_uk
+from . import axiom_uk, drawdown_bands
 from .citations import Citation
+from .drawdown_bands import band_breaks, crossing_point  # noqa: F401 (re-exported)
 from .models_uk import UKCitationRef
 from .models_uk_drawdown import (
     MAX_TAX_FREE_FRACTION,
@@ -99,7 +111,29 @@ _SWEEP_FINE_STEP = 250.0
 _BAND_TAX_TOLERANCE = 1.0
 _BAND_CREDIT_TOLERANCE = 60.0
 _BAND_MIN_WIDTH = 1.0
-_KINK_MIN_RATE_CHANGE = 0.005
+# Adjacent bands whose rates differ by less than this are one band.
+_SAME_RATE = 0.0005
+
+# Income tax jumps inside an interval when it moves faster than £1.05 per
+# pound of draw plus £5, or when a window of intervals moves £5 beyond what
+# the rates on either side give (drawdown_bands.JumpRule). Income tax alone
+# is tested: Pension Credit's deemed income moves it in £1 steps.
+_JUMPS = drawdown_bands.JumpRule(rate=1.05, minimum=5.0)
+# Each change in income tax is then placed to the penny in at most this many
+# more runs (drawdown_bands.pin_changes). A straight line holds to within 5p,
+# room for figures rounded to the penny, and a move of £1 or more in one
+# penny is a jump. Rounding the tapered Personal Allowance up to a whole
+# pound (ITA 2007 s.35(3)) moves tax 40p at a time, which stays in the rate.
+# One more run evaluates any edge found in a band whose income tax still
+# strays more than _BAND_TAX_TOLERANCE from straight.
+_PIN_ROUNDS = 3
+_PIN_TOLERANCE = 0.05
+_STEP_MIN = 1.0
+# Before those runs, where a located jump has a band beside it too short for
+# pin_changes to judge, one more run cuts each piece from the jump to the
+# change past that band into up to this many, none narrower than £5
+# (drawdown_bands.crowded_jumps).
+_CLOSER_PIECES = 24
 
 _GAD_FACTORS_PATH = Path(__file__).parent / "data" / "gad_drawdown_factors.json"
 
@@ -107,6 +141,10 @@ _SPC_REGS = "https://www.legislation.gov.uk/uksi/2002/1792"
 _DMG_CHAPTER_85 = (
     "https://assets.publishing.service.gov.uk/media/690b7db588a98da87e292365/"
     "dmg-ch-85.pdf"
+)
+_DMG_CHAPTER_86 = (
+    "https://assets.publishing.service.gov.uk/media/698462dd468d351e1406b4a7/"
+    "dmgch86.pdf"
 )
 _GAD_TABLES = "https://www.gov.uk/government/publications/drawdown-pension-tables"
 
@@ -118,7 +156,7 @@ _PENSION_CREDIT_CITATIONS = (
         url="https://www.legislation.gov.uk/ukpga/2002/16/section/16",
     ),
     Citation(
-        id="SI 2002/1792 reg 17(10): tax and NI disregarded",
+        id="SI 2002/1792 reg 17(10): income counted after its tax and NI",
         url=f"{_SPC_REGS}/regulation/17",
     ),
     Citation(
@@ -140,6 +178,13 @@ _PENSION_CREDIT_CITATIONS = (
     Citation(
         id="DWP Decision Makers Guide 85456-85460, 85470, 85476",
         url=_DMG_CHAPTER_85,
+    ),
+    Citation(
+        id=(
+            "DWP Decision Makers Guide 86038-86039, 86110-86111: earnings "
+            "net of their tax and NI, then the disregard"
+        ),
+        url=_DMG_CHAPTER_86,
     ),
     Citation(id="GAD drawdown pension tables", url=_GAD_TABLES),
 )
@@ -277,6 +322,9 @@ class _Evaluated:
     money_to_spend: np.ndarray
     regular_pot_income: np.ndarray
     notional_pot_income: np.ndarray
+    # A year's earnings Pension Credit counts, and the tax it takes off the
+    # rest of the income it counts (reg 17(10)).
+    earnings_counted: np.ndarray
     tax_deducted: np.ndarray
     deemed_first_week: np.ndarray
     deemed_last_week: np.ndarray
@@ -305,6 +353,18 @@ class _Evaluated:
             pension_credit_citations=self.pension_credit_citations,
         )
 
+    def take(self, keep: np.ndarray) -> _Evaluated:
+        """The draws ``keep`` marks, in their order."""
+        return _Evaluated(
+            **{name: getattr(self, name)[keep] for name in _PER_DRAW_FIELDS},
+            weekly_minimum_guarantee=self.weekly_minimum_guarantee,
+            pension_credit_citations=self.pension_credit_citations,
+        )
+
+    @property
+    def direct_tax(self) -> np.ndarray:
+        return self.income_tax + self.employee_ni
+
     def outcome(self, index: int) -> UKDrawdownOutcome:
         return UKDrawdownOutcome(
             draw=_money(self.draws[index]),
@@ -325,6 +385,7 @@ _PER_DRAW_FIELDS = (
     "money_to_spend",
     "regular_pot_income",
     "notional_pot_income",
+    "earnings_counted",
     "tax_deducted",
     "deemed_first_week",
     "deemed_last_week",
@@ -333,25 +394,47 @@ _PER_DRAW_FIELDS = (
     "annual_annuity_income",
 )
 
-# Each band edge the grid finds is placed again on this many points across the
-# grid intervals beside it, so a rate change near another one is not averaged
-# across a whole interval.
-_REFINE_POINTS = 24
-
 
 def _money(value: float) -> float:
     # Adding 0.0 turns a rounded -0.0 into 0.0.
     return round(float(value), 2) + 0.0
 
 
-def _tax_on_counted_income(tax: UKYearResults) -> np.ndarray:
-    """Income tax on non-savings income plus NI: what reg 17(10) deducts."""
+def _non_savings_tax(tax: UKYearResults) -> np.ndarray:
+    """Income tax on non-savings income, part of what reg 17(10) deducts."""
     if tax.non_savings_income_tax is None:
         raise DrawdownEngineUnavailable(
             "This calculator needs income tax on non-savings income, which "
             "Pension Credit takes off the income it counts."
         )
-    return tax.non_savings_income_tax + tax.employee_ni
+    return np.asarray(tax.non_savings_income_tax)
+
+
+def _rows(tax: UKYearResults, rows: slice) -> UKYearResults:
+    """The results for some of a run's rows."""
+    return UKYearResults(
+        **{
+            item.name: (
+                None
+                if getattr(tax, item.name) is None
+                else np.asarray(getattr(tax, item.name))[rows]
+            )
+            for item in fields(tax)
+        }
+    )
+
+
+@dataclass
+class _TaxSplit:
+    """The year's tax at each draw, and the parts of it reg 17(10) takes off
+    the income Pension Credit counts, each a year."""
+
+    tax: UKYearResults
+    # Income tax earnings add on top of the other income, and their NI.
+    on_earnings: np.ndarray
+    # Income tax on the other non-savings income: the State Pension, other
+    # pensions and the taxable part of a pot draw.
+    on_other_income: np.ndarray
 
 
 class _Calculation:
@@ -409,7 +492,9 @@ class _Calculation:
         elif inputs.annuity_income_per_1000 is not None:
             self.annuity_income_per_1000 = inputs.annuity_income_per_1000
 
-    def _tax(self, taxable_draw: np.ndarray) -> UKYearResults:
+    def _tax(
+        self, taxable_draw: np.ndarray, earnings: np.ndarray | None = None
+    ) -> UKYearResults:
         n = len(taxable_draw)
         inputs = self.inputs
         return self.engines.tax(
@@ -420,10 +505,40 @@ class _Calculation:
                 private_pension_income=inputs.other_pension_income + taxable_draw,
                 savings_interest=np.full(n, inputs.savings_interest),
                 dividend_income=np.full(n, inputs.dividend_income),
-                employment_income=np.full(n, inputs.employment_income),
+                employment_income=(
+                    np.full(n, inputs.employment_income)
+                    if earnings is None
+                    else earnings
+                ),
                 birth_date=inputs.birth_date,
                 share_of_year_over_spa=self.share_over_spa,
             )
+        )
+
+    def _tax_split(self, taxable_draw: np.ndarray) -> _TaxSplit:
+        """The year's tax at each taxable draw, split as reg 17(10) needs.
+
+        Earnings carry the income tax they add, the engine's tax on
+        non-savings income less the same with no earnings, and their NI.
+        The other income carries the engine's tax on non-savings income with
+        no earnings. Those rows ride in the same engine run as the year's
+        own, so earnings add no run.
+        """
+        n = len(taxable_draw)
+        earnings = self.inputs.employment_income
+        if earnings <= 0:
+            tax = self._tax(taxable_draw)
+            return _TaxSplit(tax, np.asarray(tax.employee_ni), _non_savings_tax(tax))
+        both = self._tax(
+            np.concatenate([taxable_draw, taxable_draw]),
+            np.concatenate([np.full(n, earnings), np.zeros(n)]),
+        )
+        tax = _rows(both, slice(0, n))
+        without_earnings = _non_savings_tax(both)[n:]
+        return _TaxSplit(
+            tax,
+            _non_savings_tax(tax) - without_earnings + tax.employee_ni,
+            without_earnings,
         )
 
     def _taxable_part(self, draws: np.ndarray) -> np.ndarray:
@@ -448,28 +563,50 @@ class _Calculation:
         draws = np.asarray(draws, dtype=float)
         n = len(draws)
         taxable = self._taxable_part(draws)
-        tax = self._tax(taxable)
-        direct_tax = tax.income_tax + tax.employee_ni
-
         regular = _is_regular_pot_draw(inputs)
         one_off = _is_one_off_pot_draw(inputs)
-        no_draw_tax = self._tax(np.zeros(1)) if one_off else None
 
-        # Reg 17(10) deducts the tax payable on income Pension Credit counts:
-        # the State Pension, other pensions, regular withdrawals and earnings,
-        # all of it non-savings income. Interest and dividends aren't counted
-        # and sit on top of it (ITA 2007 s.16), but they still taper the one
-        # Personal Allowance (s.35(2)), which comes off non-savings income
-        # first (s.25(3A)). So the deduction is the tax the engine charges on
-        # non-savings income in the full calculation, plus NI on earnings.
+        # Reg 17(10) disregards the tax and NI payable on income Pension
+        # Credit counts: the State Pension, other pensions, regular
+        # withdrawals and earnings, all of it non-savings income. Interest and
+        # dividends aren't counted and sit on top of it (ITA 2007 s.16), but
+        # they still taper the one Personal Allowance (s.35(2)), which comes
+        # off non-savings income first (s.25(3A)). So the tax is what the
+        # engine charges on non-savings income in the full calculation.
+        #
+        # Earnings count net of the tax and NI deducted from them, and then
+        # less £5 a week (DMG 86038-86039, 86110; Sch VI para 5(a)), never
+        # below nothing, so tax on earnings the disregard covers comes off no
+        # other income. The law doesn't say which income a pound of
+        # non-savings tax falls on. PAYE usually collects the State Pension's
+        # tax through a job's or another pension's tax code (DWP's Pension
+        # Credit technical guide), so here earnings carry the tax they add on
+        # top of the other income (_tax_split) and the other income the rest.
+        # That is what PAYE takes from the wage when the other income alone
+        # pays no tax, as wherever credit is payable outside the allowance
+        # taper. It departs from PAYE in two cases. Where the other income
+        # alone pays tax, as under the taper, the job's K code collects the
+        # State Pension's tax from the wage up to half of each payment (the
+        # overriding limit, SI 2003/2682 regs 2, 23(5) and 28(5)), DWP deducts
+        # what the employer deducts (DMG 86039), and so the wage carries more
+        # than here. And a job taxed as a second source at the basic rate on
+        # every pound carries 20% of all its pay.
+        #
         # A one-off draw is capital, so the tax it adds comes off the capital
         # (DMG 85457) and counted income keeps its tax with no draw. Which of
         # the two carries tax the draw adds by tapering the allowance has no
         # statutory order; here the draw carries all of it.
-        if no_draw_tax is not None:
-            tax_deducted = np.full(n, float(_tax_on_counted_income(no_draw_tax)[0]))
+        if one_off:
+            tax = self._tax(taxable)
+            no_draw = self._tax_split(np.zeros(1))
+            on_earnings = np.full(n, float(no_draw.on_earnings[0]))
+            tax_deducted = np.full(n, float(no_draw.on_other_income[0]))
         else:
-            tax_deducted = _tax_on_counted_income(tax)
+            split = self._tax_split(taxable)
+            tax = split.tax
+            on_earnings = split.on_earnings
+            tax_deducted = split.on_other_income
+        direct_tax = tax.income_tax + tax.employee_ni
 
         pot_for_annuity = inputs.sipp_balance - (draws if one_off else np.zeros(n))
         annuity = np.maximum(pot_for_annuity, 0.0) * (
@@ -477,8 +614,11 @@ class _Calculation:
         )
         regular_pot_income = draws if regular else np.zeros(n)
         notional = np.maximum(annuity - regular_pot_income, 0.0)
-        earnings_counted = max(
-            inputs.employment_income - _EARNINGS_DISREGARD_WEEKLY * WEEKS_IN_YEAR, 0.0
+        earnings_counted = np.maximum(
+            inputs.employment_income
+            - on_earnings
+            - _EARNINGS_DISREGARD_WEEKLY * WEEKS_IN_YEAR,
+            0.0,
         )
         counted_annual = (
             inputs.state_pension
@@ -494,9 +634,9 @@ class _Calculation:
         spent = (np.arange(WEEKS_IN_YEAR) + 0.5) / WEEKS_IN_YEAR
         if inputs.draw_source != "sipp":
             capital = opening_capital - np.outer(draws, spent)
-        elif no_draw_tax is not None:
+        elif one_off:
             tax_on_draw = direct_tax - float(
-                no_draw_tax.income_tax[0] + no_draw_tax.employee_ni[0]
+                no_draw.tax.income_tax[0] + no_draw.tax.employee_ni[0]
             )
             capital = opening_capital + np.outer(draws - tax_on_draw, 1.0 - spent)
         else:
@@ -526,6 +666,7 @@ class _Calculation:
             money_to_spend=money_to_spend,
             regular_pot_income=regular_pot_income,
             notional_pot_income=notional,
+            earnings_counted=earnings_counted,
             tax_deducted=tax_deducted,
             deemed_first_week=deemed[:, first],
             deemed_last_week=deemed[:, last],
@@ -571,126 +712,43 @@ class _Calculation:
 
 
 def _slice(evaluated: _Evaluated, low: int, high: int) -> UKDrawdownSlice:
-    """Where the pounds between two draw amounts go."""
+    """Where the pounds between two draw amounts go.
+
+    Money to spend moves by the draw, less tax, plus Pension Credit
+    (_Calculation.evaluate), so kept is what tax and Pension Credit leave of
+    each pound, as on the US page (drawdown_us._slice). Taken from money to
+    spend instead, it would carry the float noise of figures near the
+    household's income divided by the band's width: a few billionths across
+    a band a penny wide."""
     width = float(evaluated.draws[high] - evaluated.draws[low])
-    kept = float(evaluated.money_to_spend[high] - evaluated.money_to_spend[low]) / width
-    direct_tax = evaluated.income_tax + evaluated.employee_ni
+    direct_tax = evaluated.direct_tax
+    to_tax = float(direct_tax[high] - direct_tax[low]) / width
+    to_pension_credit = (
+        float(evaluated.pension_credit[low] - evaluated.pension_credit[high]) / width
+    )
     return UKDrawdownSlice(
         draw_from=_money(evaluated.draws[low]),
         draw_to=_money(evaluated.draws[high]),
-        kept=kept,
-        to_tax=float(direct_tax[high] - direct_tax[low]) / width,
-        to_pension_credit=(
-            float(evaluated.pension_credit[low] - evaluated.pension_credit[high])
-            / width
-        ),
+        kept=1.0 - to_tax - to_pension_credit,
+        to_tax=to_tax,
+        to_pension_credit=to_pension_credit,
     )
 
 
-def band_breaks(draws: np.ndarray, series: list[tuple[np.ndarray, float]]) -> list[int]:
-    """Grid indices where a straight line stops describing a series.
-
-    Splits each span at the point furthest from the chord across it
-    (Ramer-Douglas-Peucker) until every series stays within its tolerance.
-    """
-    breaks = {0, len(draws) - 1}
-    spans = [(0, len(draws) - 1)]
-    while spans:
-        low, high = spans.pop()
-        if high - low < 2:
-            continue
-        share = (draws[low + 1 : high] - draws[low]) / (draws[high] - draws[low])
-        split, worst = None, 1.0
-        for values, tolerance in series:
-            chord = values[low] + share * (values[high] - values[low])
-            excess = np.abs(values[low + 1 : high] - chord) / tolerance
-            at = int(np.argmax(excess))
-            if excess[at] > worst:
-                split, worst = low + 1 + at, float(excess[at])
-        if split is not None:
-            breaks.add(split)
-            spans += [(low, split), (split, high)]
-    return sorted(breaks)
-
-
-def crossing_point(
-    draws: np.ndarray,
-    values: np.ndarray,
-    left: tuple[int, int],
-    right: tuple[int, int],
-) -> float | None:
-    """Where the line through grid span ``left`` crosses the one through ``right``.
-
-    Returns None when the two lines carry the same rate or cross outside the
-    gap between them.
-    """
-    left_from, left_to = left
-    right_from, right_to = right
-    if left_to <= left_from or right_to <= right_from:
-        return None
-    left_rate = (values[left_to] - values[left_from]) / (
-        draws[left_to] - draws[left_from]
+def _same_rates(left: UKDrawdownSlice, right: UKDrawdownSlice) -> bool:
+    return all(
+        abs(getattr(left, name) - getattr(right, name)) < _SAME_RATE
+        for name in ("kept", "to_tax", "to_pension_credit")
     )
-    right_rate = (values[right_to] - values[right_from]) / (
-        draws[right_to] - draws[right_from]
-    )
-    if abs(left_rate - right_rate) < _KINK_MIN_RATE_CHANGE:
-        return None
-    crossing = (
-        values[right_from]
-        - values[left_from]
-        + left_rate * draws[left_from]
-        - right_rate * draws[right_from]
-    ) / (left_rate - right_rate)
-    return float(crossing) if draws[left_to] <= crossing <= draws[right_from] else None
 
 
 def band_edges(draws: np.ndarray, tax: np.ndarray, credit: np.ndarray) -> np.ndarray:
-    """Draw amounts where the rate on the next pound changes.
-
-    A rate changes between grid points, and the interval holding the change
-    mixes both rates. So the edge comes from where the clean lines on either
-    side cross, which places it far closer than the grid's spacing.
-    """
-    series = [(tax, _BAND_TAX_TOLERANCE), (credit, _BAND_CREDIT_TOLERANCE)]
-    breaks = band_breaks(draws, series)
-
-    def crossing(left: tuple[int, int], right: tuple[int, int]) -> float | None:
-        # A span's far end is itself a break, which can sit past the next
-        # change of rate; leave it out of the line when the span has room.
-        if left[1] - left[0] >= 2:
-            left = (left[0] + 1, left[1])
-        if right[1] - right[0] >= 2:
-            right = (right[0], right[1] - 1)
-        for values, _ in series:
-            point = crossing_point(draws, values, left, right)
-            if point is not None:
-                return point
-        return None
-
-    edges = [float(draws[breaks[0]]), float(draws[breaks[-1]])]
-    index = 1
-    while index < len(breaks) - 1:
-        before, at, after = breaks[index - 1 : index + 2]
-        # Two neighbouring breaks bracket one interval that holds the change.
-        if after == at + 1 and index + 2 < len(breaks):
-            point = crossing((before, at), (after, breaks[index + 2]))
-            if point is not None:
-                edges.append(point)
-                index += 2
-                continue
-        # A lone break sits just next to the change, on either side.
-        point = crossing((before, at - 1), (at + 1, after))
-        edges.append(float(draws[at]) if point is None else point)
-        index += 1
-
-    ordered = np.unique(np.round(edges, 2))
-    separated = [ordered[0]]
-    for edge in ordered[1:-1]:
-        if edge - separated[-1] >= _BAND_MIN_WIDTH:
-            separated.append(edge)
-    separated.append(ordered[-1])
-    return np.unique(separated)
+    """Draw amounts where the rate on the next pound changes (drawdown_bands)."""
+    return drawdown_bands.band_edges(
+        draws,
+        [(tax, _BAND_TAX_TOLERANCE), (credit, _BAND_CREDIT_TOLERANCE)],
+        min_width=_BAND_MIN_WIDTH,
+    )
 
 
 def _markers(
@@ -732,27 +790,122 @@ def _markers(
     return markers
 
 
-def _refinement_draws(draws: np.ndarray, edges: np.ndarray) -> np.ndarray:
-    """Evenly spaced draws across the grid intervals either side of each edge."""
-    points = []
-    for edge in edges[1:-1]:
-        right = int(np.searchsorted(draws, edge, side="right"))
-        low = draws[max(right - 2, 0)]
-        high = draws[min(right + 1, len(draws) - 1)]
-        if high > low:
-            points.append(np.linspace(low, high, 2 * _REFINE_POINTS + 1)[1:-1])
-    if not points:
-        return np.array([], dtype=float)
-    refined = np.unique(np.round(np.concatenate(points), 2))
-    return refined[~np.isin(refined, draws)]
+def _band_series(evaluated: _Evaluated) -> drawdown_bands.Series:
+    return [
+        (evaluated.direct_tax, _BAND_TAX_TOLERANCE),
+        (evaluated.pension_credit, _BAND_CREDIT_TOLERANCE),
+    ]
 
 
 def _band_edges_of(evaluated: _Evaluated) -> np.ndarray:
-    return band_edges(
-        evaluated.draws,
-        evaluated.income_tax + evaluated.employee_ni,
-        evaluated.pension_credit,
+    return band_edges(evaluated.draws, evaluated.direct_tax, evaluated.pension_credit)
+
+
+def _new_draws(evaluated: _Evaluated, points: np.ndarray) -> np.ndarray:
+    """Points to the penny that ``evaluated`` doesn't hold yet."""
+    points = np.unique(np.round(np.asarray(points, dtype=float), 2))
+    return points[~np.isin(points, np.round(evaluated.draws, 2))]
+
+
+def _place_bands(
+    calculation: _Calculation, first: _Evaluated
+) -> tuple[_Evaluated, list[float], list[tuple[float, float]]]:
+    """The year at every draw the bands rest on, the band edges, and the
+    pennies where income tax jumps.
+
+    A second run cuts into 24 pieces each grid interval that may hold a jump
+    in income tax, that holds a change of rate or lies next to one, or where
+    Pension Credit reaches zero, and evaluates where the first run placed each
+    change of rate (drawdown_bands.refined_intervals). A grid of round draws
+    can step in time with the taper's 40p steps, which only those pieces
+    show. Edges then come from all those
+    points, with each jump the pieces show cut out. Where a jump has a band
+    beside it with too few draws for pin_changes to judge its line, one more
+    run cuts the pieces from the jump to the change past that band finer and
+    locates the jumps there again (drawdown_bands.crowded_jumps): a change of
+    rate a 24th or two from a jump, as where the Personal Savings
+    Allowance's £500 slice crosses a rate band (ITA 2007 s.12B), leaves pieces
+    between them that pass for jumps. Up to three more runs place each change
+    in income tax to the penny (drawdown_bands.pin_changes); the first also
+    evaluates every edge no run has. One more runs only where a band's income
+    tax, at every draw run so far, strays more than _BAND_TAX_TOLERANCE from
+    straight, to evaluate the edges found in it. So the year is evaluated
+    seven times at most, the grid included. Each evaluation is one run of
+    the tax engine, or two for a one-off pot draw, which needs the year with
+    no draw too; the rows with earnings left out, which Pension Credit's
+    split of the tax needs, ride in the same run (_Calculation._tax_split).
+    """
+    refined = drawdown_bands.refined_intervals(
+        first.draws,
+        _band_series(first),
+        [first.direct_tax],
+        _JUMPS,
+        reaching_zero=[first.pension_credit],
+        beside=1,
     )
+    points = _new_draws(
+        first,
+        np.concatenate(
+            [
+                _band_edges_of(first),
+                drawdown_bands.subdivide(refined, _JUMPS.subdivisions),
+            ]
+        ),
+    )
+    merged = first.merged_with(calculation.evaluate(points)) if points.size else first
+    tax = merged.direct_tax
+    jumps = sorted(
+        jump
+        for low, high in drawdown_bands.stretches(refined)
+        for jump in drawdown_bands.locate_jumps(merged.draws, [tax], low, high, _JUMPS)
+    )
+    edges = drawdown_bands.edges_between_jumps(
+        merged.draws, _band_series(merged), jumps, _BAND_MIN_WIDTH
+    )
+    crowded = drawdown_bands.crowded_jumps(merged.draws, edges, jumps)
+    points = _new_draws(
+        merged,
+        drawdown_bands.closer_look(
+            merged.draws, crowded, _JUMPS.neighbour_min_width, _CLOSER_PIECES
+        ),
+    )
+    if points.size:
+        merged = merged.merged_with(calculation.evaluate(points))
+        tax = merged.direct_tax
+        jumps = drawdown_bands.relocated_jumps(
+            merged.draws, [tax], jumps, crowded, _JUMPS
+        )
+        edges = drawdown_bands.edges_between_jumps(
+            merged.draws, _band_series(merged), jumps, _BAND_MIN_WIDTH
+        )
+
+    runs: list[_Evaluated] = []
+
+    def evaluate(draws: np.ndarray) -> np.ndarray:
+        run = calculation.evaluate(draws)
+        runs.append(run)
+        return run.direct_tax
+
+    edges, jumps, rests_on = drawdown_bands.pin_changes(
+        merged.draws,
+        tax,
+        edges,
+        jumps,
+        evaluate,
+        tolerance=_PIN_TOLERANCE,
+        step_min=_STEP_MIN,
+        min_width=_BAND_MIN_WIDTH,
+        rounds=_PIN_ROUNDS,
+        also=_new_draws(merged, edges),
+        others_moving=[merged.pension_credit],
+        straight_within=_BAND_TAX_TOLERANCE,
+    )
+    wanted = np.round(rests_on, 2)
+    for run in runs:
+        keep = np.isin(np.round(run.draws, 2), wanted)
+        if keep.any():
+            merged = merged.merged_with(run.take(keep))
+    return merged, edges, jumps
 
 
 def _refs(citations: list[Citation]) -> list[UKCitationRef]:
@@ -772,21 +925,26 @@ def run_uk_drawdown_year(
         else min(inputs.draw_amount + _NEXT_DRAW_STEP, balance)
     )
 
+    # Draws are money: the year is evaluated at each draw rounded to the
+    # penny, the draw its row shows. The end of the tax-free part and the
+    # sweep's top can fall between pennies (a quarter of £1,000.01 is
+    # £250.0025), and beside a grid draw at that penny two rows would show
+    # one draw, with figures that a step between them can split.
     grid = np.unique(
-        np.concatenate([_sweep_draws(inputs), [0.0, inputs.draw_amount, next_draw]])
+        [
+            _money(draw)
+            for draw in (*_sweep_draws(inputs), 0.0, inputs.draw_amount, next_draw)
+        ]
     )
-    evaluated = calculation.evaluate(grid)
-
-    # Second pass: evaluate finely around each change of rate the grid shows,
-    # then place the edges again on the finer points.
-    refined = _refinement_draws(evaluated.draws, _band_edges_of(evaluated))
-    if refined.size:
-        evaluated = evaluated.merged_with(calculation.evaluate(refined))
-    edge_draws = _band_edges_of(evaluated)
-    missing = edge_draws[~np.isin(edge_draws, evaluated.draws)]
-    if missing.size:
-        evaluated = evaluated.merged_with(calculation.evaluate(missing))
-    edge_index = [evaluated.index_of(edge) for edge in edge_draws]
+    evaluated, edges, jumps = _place_bands(calculation, calculation.evaluate(grid))
+    pieces = drawdown_bands.band_pieces(
+        evaluated.draws,
+        edges,
+        jumps,
+        lambda left, right: _same_rates(
+            _slice(evaluated, *left), _slice(evaluated, *right)
+        ),
+    )
 
     chosen = evaluated.index_of(inputs.draw_amount)
     upcoming = evaluated.index_of(next_draw)
@@ -833,13 +991,7 @@ def run_uk_drawdown_year(
             annuity_age=calculation.annuity_age,
             state_pension=_money(inputs.state_pension / WEEKS_IN_YEAR),
             other_pension_income=_money(inputs.other_pension_income / WEEKS_IN_YEAR),
-            earnings_counted=_money(
-                max(
-                    inputs.employment_income / WEEKS_IN_YEAR
-                    - _EARNINGS_DISREGARD_WEEKLY,
-                    0.0,
-                )
-            ),
+            earnings_counted=_money(evaluated.earnings_counted[chosen] / WEEKS_IN_YEAR),
             regular_pot_income=_money(
                 evaluated.regular_pot_income[chosen] / WEEKS_IN_YEAR
             ),
@@ -854,8 +1006,8 @@ def run_uk_drawdown_year(
         ),
         sweep=[evaluated.outcome(i) for i in range(len(evaluated.draws))],
         bands=[
-            _slice(evaluated, low, high)
-            for low, high in zip(edge_index[:-1], edge_index[1:], strict=True)
+            _slice(evaluated, low, high).model_copy(update={"jump": jump})
+            for low, high, jump in pieces
         ],
         markers=_markers(inputs, evaluated),
         assumptions=UKDrawdownAssumptions(

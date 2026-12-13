@@ -5,6 +5,16 @@ what the calculator gives each rule and how it reports the answers. The real
 rules run in test_drawdown_uk_axiom.py.
 
 Invariants, for every input:
+- Every amount of money comes in rounded to the penny, half a penny up, as
+  the page's fields show it, so the pot left is the pot less the draw. A
+  provider's annuity figure past 0 to £1,000 is refused before that rounding
+  (verify4 P1). A draw of exactly what the source holds, any amount to the
+  penny, is accepted and a penny more refused: the API compares the draw
+  with one balance, so float arithmetic can't move the limit (indep-24 #5's
+  class). The year is evaluated at each draw of the sweep rounded to the
+  penny, the end of the tax-free part and the sweep's top included, which
+  can fall between pennies, so each row shows the draw its figures are for
+  and no two rows show one draw.
 - Every sweep row accounts for every pound: money to spend equals the State
   Pension paid in the year plus other income, the draw and Pension Credit,
   less income tax and NI.
@@ -12,17 +22,34 @@ Invariants, for every input:
   State Pension age, and nothing while deferred. Pension Credit counts the
   weekly rate in each eligible week, claimed or deferred (reg 18(1)).
 - Each band and next_1000 splits the pound in full: kept + tax + Pension
-  Credit == 1. Bands run from 0 to the top of the sweep without gaps, and
-  their rates add back up to the sweep's total change.
+  Credit == 1. This holds by construction: kept is what tax and Pension
+  Credit leave of each pound (drawdown_uk._slice), so the check guards that
+  construction and proves nothing about the rates.
+- Each band's and next_1000's rates, times its width, give the change in
+  money to spend, tax (income tax and NI) and Pension Credit between the
+  sweep's rows at its ends, to within those rows' rounding to the penny: a
+  penny for a figure rounded at each end, and 2p for tax, two figures each
+  rounded. This ties every band's rates to the sweep.
+- Bands run from 0 to the top of the sweep without gaps, and their rates add
+  back up to the sweep's total change.
 - A pot's sweep runs to its balance, or until taxable income passes £125,140,
   where the real rules charge the additional rate on every further pound
   (ITA 2007 ss.10(3A), (5A), 35(2)), tax-free cash taken first included.
 - 0 <= Pension Credit <= eligible weeks x minimum guarantee; tax >= 0;
   taxable part of the draw <= draw.
-- Pension Credit takes off the engine's tax on non-savings income plus NI
-  (reg 17(10)), never more than the year's tax. Interest and dividends sit on
-  top (ITA 2007 s.16) but taper the allowance (s.35(2)), so on the real rules
-  they can raise it (test_drawdown_uk_axiom.py); these stand-ins don't taper.
+- Pension Credit takes the engine's tax on non-savings income plus NI off
+  counted income (reg 17(10)), never more than the year's tax. Earnings
+  carry the tax they add (that tax less the same with no earnings) and their
+  NI, and count only what is left past £5 a week, never less than nothing
+  (DMG 86038-86039, 86110; Sch VI para 5(a)); other income carries the tax
+  with no earnings. Interest and dividends sit on top (ITA 2007 s.16) but
+  taper the allowance (s.35(2)), so on the real rules they can raise it
+  (test_drawdown_uk_axiom.py); these stand-ins don't taper.
+- Pension Credit never rises with earnings, all else fixed, with no draw and
+  at any regular pot or savings draw. The stand-in's tax on non-savings
+  income rises with earnings, so the check can fail. A one-off pot draw is
+  left out: more earnings tax the draw more and leave less of it as capital,
+  which can lower deemed income.
 - Regular pot draws: tax never falls as the draw rises. Pension Credit never
   falls below its no-draw level up to the pot's annuity income, and never
   rises beyond it. Without interest or dividends, money to spend never falls.
@@ -35,10 +62,38 @@ Invariants, for every input:
   sweep holds only the zero draw, with no bands, markers or next_1000.
   Otherwise next_1000 is missing only when the source is empty after the draw.
 - On a coarse grid, band_edges places each kink of a piecewise-linear series
-  within £1. A whole run, after its refinement pass, places each turning
-  point within 2p on these stand-in rules (two credit kinks £200 or more
-  apart included); on the real engine, whose figures round to the penny,
-  within £2 (test_drawdown_uk_axiom.py).
+  within £1. A whole run places each turning point within 2p on these
+  stand-in rules (two credit kinks £200 or more apart included), except one
+  just below the top of the sweep, which can leave the last band's line
+  within its tolerance and get no edge: a credit end up to £65 below it
+  (£60 of Pension Credit), a tax start up to £7 (£1 of income tax, at 15p a
+  pound).
+- On the stepped stand-in (stand_in_stepped_tax: the Personal Savings
+  Allowance of ITA 2007 ss.12A-12B and the allowance rounded up to the pound
+  of s.35(3), in pence), each fall in the Personal Savings Allowance gets a
+  band one penny wide with jump set, tax moves £1 or more across every jump
+  band, and every other band charges 0p to 62p a pound (plus a penny of
+  rounding across a band under £1, so a one-penny sweep can charge 100p) and
+  stays within £1 of the straight line between its ends, so no step of £2 or
+  more hides in it. That holds where a change of rate sits within a 24th of a grid
+  interval of a jump too, since a run then looks again at the pieces around
+  the jump: on the 20 examples CI runs and on HYPOTHESIS_PROFILE=thorough
+  with 150 examples (two seeds) and 500, with interest from £600. At the
+  higher rate the jump is 20% of the interest over £500, up to £100 (s.12B),
+  so these jumps are £20 or more and the change £100 or more of taxable
+  income past it; the law's can be smaller, £1 at £505 of interest. (A jump
+  under the £5 a piece must move beyond its neighbours' rates, as with
+  interest under £525 at the higher rate, can go unfound.) The taper's band
+  runs from the last penny before its first 40p step to the penny of its
+  last, even where the grid samples each step at the same point (4% or 16%
+  tax free). A run evaluates the year seven times at most: the grid, a
+  closer look, one more only where a jump has a band beside it too short to
+  judge, three placing changes to the penny, and one more only where a band
+  is still not straight. Each evaluation is one run of the tax engine, or two
+  for a one-off pot draw, which needs the year with no draw too; with
+  earnings, the year with them left out, which Pension Credit's split of the
+  tax needs, rides in the same run. test_drawdown_uk_axiom.py checks the
+  reviewers' cases on the real engine.
 """
 
 from __future__ import annotations
@@ -50,12 +105,12 @@ import numpy as np
 import pytest
 from click.testing import CliRunner
 from fastapi.testclient import TestClient
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
 import eggnest.core.uk_drawdown_year as envelope
-from eggnest import axiom_uk, drawdown_uk
+from eggnest import axiom_uk, drawdown_bands, drawdown_uk
 from eggnest.citations import Citation
 from eggnest.cli import main as cli
 from eggnest.core.router import run_core_scenario
@@ -151,6 +206,71 @@ def run(inputs: UKDrawdownYearInput) -> UKDrawdownYearResult:
     return run_uk_drawdown_year(inputs, STAND_INS)
 
 
+def _taxed_in_bands(taxable: np.ndarray) -> np.ndarray:
+    """ITA 2007 s.10's rates on taxable income stacked from nothing."""
+    return (
+        0.20 * np.minimum(taxable, 37_700.0)
+        + 0.40 * np.clip(taxable - 37_700.0, 0.0, 87_440.0)
+        + 0.45 * np.maximum(taxable - 125_140.0, 0.0)
+    )
+
+
+def stand_in_stepped_tax(inputs: UKYearInputs) -> UKYearResults:
+    """Banded tax with the two steps of the real rules; not the real rules.
+
+    The allowance falls £1 for every £2 of income over £100,000, rounded up to
+    the pound (ITA 2007 s.35(2)-(3)), so tax moves 40p at a time through the
+    taper. Interest stacks on top, and its nil-rate slice, which still fills
+    the bands, is £1,000, or £500 once any income reaches the higher rate,
+    or nothing at the additional rate (ss.12A-12B), so tax jumps there.
+    Figures round to the penny.
+    """
+    non_savings = (
+        inputs.state_pension
+        + inputs.private_pension_income
+        + inputs.employment_income
+        + inputs.dividend_income
+    )
+    savings = inputs.savings_interest
+    # In whole pence, rounded down, so £100,002 of income is £100,002.
+    income = np.floor(np.round((non_savings + savings) * 100, 6)) / 100
+    allowance = np.ceil(
+        np.maximum(12_570.0 - np.maximum(income - 100_000.0, 0.0) / 2, 0.0)
+    )
+    taxable_non_savings = np.maximum(non_savings - allowance, 0.0)
+    taxable_savings = np.maximum(
+        savings - np.maximum(allowance - non_savings, 0.0), 0.0
+    )
+    taxable = taxable_non_savings + taxable_savings
+    savings_allowance = np.where(
+        taxable > 125_140.0, 0.0, np.where(taxable > 37_700.0, 500.0, 1_000.0)
+    )
+    nil = np.minimum(savings_allowance, taxable_savings)
+    income_tax = np.round(
+        _taxed_in_bands(taxable)
+        - (
+            _taxed_in_bands(taxable_non_savings + nil)
+            - _taxed_in_bands(taxable_non_savings)
+        ),
+        2,
+    )
+    ni = np.zeros_like(income_tax)
+    return UKYearResults(
+        net_income=income - income_tax,
+        total_tax=income_tax,
+        income_tax=income_tax,
+        employee_ni=ni,
+        non_savings_income_tax=np.round(_taxed_in_bands(taxable_non_savings), 2),
+    )
+
+
+STEPPED = DrawdownEngines(
+    tax=stand_in_stepped_tax,
+    pension_credit=stand_in_credit,
+    tax_citations=STAND_INS.tax_citations,
+)
+
+
 def person(**overrides) -> UKDrawdownYearInput:
     """Past the qualifying age, with a provider's annuity rate of £50 per £1,000."""
     base = {
@@ -244,6 +364,85 @@ def pot_draws(draw):
     )
 
 
+@st.composite
+def earnings_pairs(draw):
+    """One person at two levels of earnings, all else fixed: a regular pot
+    draw or a draw from savings. Half have a State Pension of £12,310 to
+    £12,376, earnings up to £265, a pot under £500 or savings under £10,000,
+    and a full year past the qualifying age: there the earnings can take
+    income past the £12,570 allowance while their net stays inside the £5 a
+    week disregard and credit is still payable. The rest range wider."""
+
+    def money(low: float, high: float):
+        return st.floats(min_value=low, max_value=high).map(
+            lambda value: round(value, 2)
+        )
+
+    narrow = draw(st.booleans())
+    source = draw(st.sampled_from(["sipp", "isa", "gia", "cash"]))
+    if narrow:
+        earnings = money(0.0, 265.0)
+        state_pension = money(12_310.0, 12_376.0)
+        balance = money(0.0, 500.0 if source == "sipp" else 10_000.0)
+        born = st.dates(date(1935, 1, 1), date(1959, 12, 31))
+    else:
+        earnings = money(0.0, 30_000.0)
+        state_pension = money(0.0, 13_000.0)
+        balance = money(0.0, 1_500.0 if source == "sipp" else 12_000.0)
+        born = st.dates(date(1935, 1, 1), date(1961, 3, 1))
+    key = "cash_savings" if source == "cash" else f"{source}_balance"
+    pot = draw(balance)
+    low, high = sorted([draw(earnings), draw(earnings)])
+    base = UKDrawdownYearInput(
+        birth_date=draw(born),
+        state_pension=draw(state_pension),
+        other_pension_income=0.0,
+        draw_source=source,
+        draw_amount=round(pot * draw(st.floats(0.0, 1.0)) * 0.999, 2),
+        sipp_draw_pattern="regular",
+        sipp_tax_free_fraction=draw(st.sampled_from([0.0, 0.25])),
+        annuity_income_per_1000=50.0,
+        **{key: pot},
+    )
+    return tuple(
+        base.model_copy(update={"employment_income": earnings})
+        for earnings in (low, high)
+    )
+
+
+# Each sweep figure is rounded to the penny, so it sits within half a penny of
+# the figure the rates come from, and a change between two rows within a
+# penny of theirs; tax adds income tax and NI, each rounded. Every draw a run
+# evaluates is a whole penny (run_uk_drawdown_year rounds the end of the
+# tax-free part and the sweep's top, which can fall between pennies), so a
+# band's width is the width its rates came from. The float slack covers
+# dividing a change by the width and multiplying back.
+_HALF_PENNY = 0.005
+_FLOAT_SLACK = 1e-6
+
+
+def _tax_of(row) -> float:
+    return row.income_tax + row.employee_ni
+
+
+def _assert_rates_match_the_sweep(inputs, result) -> None:
+    """Each band's and next_1000's rates, times its width, give the change
+    between the sweep's rows at its ends, to within those rows' rounding to
+    the penny."""
+    rows = {row.draw: row for row in result.sweep}
+    pieces = [*result.bands, *([result.next_1000] if result.next_1000 else [])]
+    for piece in pieces:
+        low, high = rows[piece.draw_from], rows[piece.draw_to]
+        width = piece.draw_to - piece.draw_from
+        for rate, change, figures in (
+            (piece.kept, high.money_to_spend - low.money_to_spend, 1),
+            (piece.to_tax, _tax_of(high) - _tax_of(low), 2),
+            (piece.to_pension_credit, low.pension_credit - high.pension_credit, 1),
+        ):
+            allowed = 2 * figures * _HALF_PENNY + _FLOAT_SLACK
+            assert abs(rate * width - change) <= allowed, (piece, rate, change)
+
+
 class TestAccounting:
     @given(scenarios())
     def test_every_row_accounts_for_every_pound(self, inputs):
@@ -271,6 +470,8 @@ class TestAccounting:
         if len(result.sweep) == 1:
             assert result.bands == []
             return
+        draws = [row.draw for row in result.sweep]
+        assert draws == sorted(set(draws))
         assert result.bands[0].draw_from == 0.0
         assert result.bands[-1].draw_to == result.sweep[-1].draw
         for left, right in zip(result.bands, result.bands[1:], strict=False):
@@ -278,8 +479,92 @@ class TestAccounting:
         for band in result.bands:
             assert band.draw_to > band.draw_from
             assert band.kept + band.to_tax + band.to_pension_credit == pytest.approx(
-                1.0, abs=1e-6
+                1.0, abs=1e-9
             )
+
+    def test_a_penny_band_beside_large_income_splits_each_pound_in_full(self):
+        """P3-a (verify3): kept came from money to spend, figures near
+        £50,000 divided by a penny, so a penny band's shares missed 1 by
+        2.9e-9 on this case from the 4,560-input digest. Kept is now what
+        tax and Pension Credit leave of each pound, as on the US page."""
+        inputs = UKDrawdownYearInput(
+            birth_date="1951-03-22",
+            region="England",
+            tax_year=2026,
+            state_pension=0.0,
+            other_pension_income=13_993.95,
+            savings_interest=17_855.49,
+            dividend_income=17_855.49,
+            sipp_balance=737_872.78,
+            draw_source="sipp",
+            draw_amount=10_330.22,
+            sipp_draw_pattern="one_off",
+            sipp_tax_free_fraction=0.25,
+            sipp_tax_free_cash_first=True,
+            lump_sum_allowance_remaining=268_275.0,
+            gilt_yield_percent=5.25,
+        )
+        result = run_uk_drawdown_year(inputs, STEPPED)
+        assert any(band.draw_to - band.draw_from < 0.015 for band in result.bands)
+        for piece in [*result.bands, result.next_1000]:
+            assert piece.kept + piece.to_tax + piece.to_pension_credit == pytest.approx(
+                1.0, abs=1e-9
+            )
+
+    @given(scenarios())
+    def test_each_band_matches_the_sweep_rows_at_its_ends(self, inputs):
+        """verify4 P2: the shares add to 1 whatever the rates, so this check
+        ties each band's rates to the sweep."""
+        _assert_rates_match_the_sweep(inputs, run(inputs))
+
+    @given(pot_draws())
+    def test_each_pot_band_matches_the_sweep_rows_at_its_ends(self, inputs):
+        _assert_rates_match_the_sweep(inputs, run_uk_drawdown_year(inputs, STEPPED))
+
+    def test_the_rate_check_fails_a_band_with_a_sign_swap_or_row_error(self):
+        """verify4 P2: rates read with Pension Credit's sign flipped, with
+        tax and Pension Credit swapped, or from the next band's rows, still
+        add to 1, and the check against the sweep's rows fails each."""
+        # Annuity income £1,000; credit lost pound for pound to £3,016; tax
+        # at 15p a pound from £4,280.
+        inputs = person(sipp_balance=20_000.0, draw_amount=2_500.0)
+        result = run(inputs)
+        _assert_rates_match_the_sweep(inputs, result)
+        bands = result.bands
+        credit = next(k for k, band in enumerate(bands) if band.to_pension_credit)
+        tax = next(k for k, band in enumerate(bands) if band.to_tax)
+
+        def with_band(k: int, **rates) -> UKDrawdownYearResult:
+            band = bands[k].model_copy(update=rates)
+            assert band.kept + band.to_tax + band.to_pension_credit == pytest.approx(
+                1.0
+            )
+            changed = [*bands[:k], band, *bands[k + 1 :]]
+            return result.model_copy(update={"bands": changed})
+
+        flipped = bands[credit].to_pension_credit
+        swapped = bands[tax]
+        after = bands[credit + 1]
+        for wrong in (
+            with_band(
+                credit,
+                to_pension_credit=-flipped,
+                kept=bands[credit].kept + 2 * flipped,
+            ),
+            with_band(
+                tax,
+                to_tax=swapped.to_pension_credit,
+                to_pension_credit=swapped.to_tax,
+            ),
+            with_band(
+                credit,
+                kept=after.kept,
+                to_tax=after.to_tax,
+                to_pension_credit=after.to_pension_credit,
+            ),
+        ):
+            with pytest.raises(AssertionError):
+                _assert_rates_match_the_sweep(inputs, wrong)
 
     @given(scenarios())
     def test_band_rates_add_back_up_to_the_total_change(self, inputs):
@@ -315,7 +600,7 @@ class TestAccounting:
             return
         assert step.draw_from == result.at_chosen_draw.draw
         assert step.kept + step.to_tax + step.to_pension_credit == pytest.approx(
-            1.0, abs=1e-6
+            1.0, abs=1e-9
         )
 
     @given(scenarios())
@@ -533,9 +818,82 @@ class TestPensionCreditCounting:
         with pytest.raises(DrawdownEngineUnavailable, match="non-savings"):
             run_uk_drawdown_year(person(), engines)
 
-    def test_earnings_count_after_the_five_pound_disregard(self):
+    def test_earnings_count_after_their_tax_and_the_five_pound_disregard(self):
+        # indep-24 #7: £9,360 of State Pension leaves £3,210 of the £12,570
+        # allowance, so £5,200 of earnings add 20% of £1,990, £398 of tax,
+        # and carry it (DMG 86038-86039). £4,802 net, less £5 a week (Sch VI
+        # para 5(a); DMG 86110): £4,542 a year, £87.35 a week. The State
+        # Pension alone pays no tax, so none comes off it.
         working = run(person(employment_income=5_200.0)).pension_credit_working
-        assert working.earnings_counted == 95.0
+        assert working.earnings_counted == 87.35
+        assert working.tax_deducted == 0.0
+
+    def test_tax_on_earnings_the_disregard_covers_comes_off_nothing_else(self):
+        # indep-24 #7: £12,376 of State Pension and £260 of earnings. The
+        # earnings add £13.20 of tax (20% of £66), leaving £246.80, under £5
+        # a week, so none count; the State Pension alone pays no tax and
+        # counts in full, at the £238 guarantee: no credit. Taking the £13.20
+        # off the State Pension gave £13.20 of credit.
+        result = run(
+            UKDrawdownYearInput(
+                birth_date=PAST_QUALIFYING_AGE,
+                state_pension=12_376.0,
+                employment_income=260.0,
+                draw_source="cash",
+            )
+        )
+        assert result.income_tax.amount == 13.2
+        assert result.pension_credit.amount == 0.0
+        assert result.money_to_spend == 12_622.8
+        working = result.pension_credit_working
+        assert (working.earnings_counted, working.tax_deducted) == (0.0, 0.0)
+
+    def test_ni_comes_off_earnings_with_their_tax(self):
+        # State Pension age on 15 November 2026 (Pensions Act 2014 s.26), so
+        # NI falls on the earnings paid before it (SSCBA 1992 s.6(3)). With
+        # no other income, the earnings carry all the tax, 20% of the £7,430
+        # past the allowance, £1,486, and all the NI.
+        result = run(
+            person(
+                birth_date=date(1960, 7, 15),
+                state_pension=0.0,
+                employment_income=20_000.0,
+            )
+        )
+        ni = result.employee_ni.amount
+        assert ni > 0.0
+        working = result.pension_credit_working
+        assert working.earnings_counted == pytest.approx(
+            (20_000.0 - 1_486.0 - ni - 260.0) / 52, abs=0.005
+        )
+        assert working.tax_deducted == 0.0
+
+    def test_the_stand_in_taxes_earnings_as_non_savings_income(self):
+        # Without this, the check that Pension Credit never rises with
+        # earnings couldn't fail on these stand-ins.
+        def non_savings_tax(earnings: float) -> float:
+            tax = stand_in_tax(
+                UKYearInputs(
+                    age=67,
+                    year=2026,
+                    state_pension=np.array([12_376.0]),
+                    private_pension_income=np.zeros(1),
+                    savings_interest=np.zeros(1),
+                    dividend_income=np.zeros(1),
+                    employment_income=np.array([earnings]),
+                )
+            )
+            return float(tax.non_savings_income_tax[0])
+
+        assert non_savings_tax(0.0) == 0.0
+        assert non_savings_tax(260.0) == pytest.approx(13.2)
+        assert non_savings_tax(2_000.0) > non_savings_tax(260.0)
+
+    @given(earnings_pairs())
+    def test_pension_credit_never_rises_with_earnings(self, pair):
+        less, more = (run(inputs) for inputs in pair)
+        assert more.with_no_draw.pension_credit <= less.with_no_draw.pension_credit
+        assert more.at_chosen_draw.pension_credit <= less.at_chosen_draw.pension_credit
 
     def test_under_the_qualifying_age_no_credit_at_all(self):
         result = run(
@@ -720,6 +1078,65 @@ class TestTaxFreeCashFirst:
         assert result.sweep[-1].draw > 228_350.0
         assert result.bands[-1].to_tax == pytest.approx(0.45, abs=1e-6)
 
+    def test_no_two_rows_show_the_same_draw(self):
+        # A quarter of £1,000.01 is £250.0025, which shows as £250.00, a draw
+        # the grid holds too. With £10,257.21 of savings, a £500 step of
+        # capital (reg 15(6)) falls between the two in the first week, so two
+        # rows showed £250.00 with Pension Credit £1 apart, and the page,
+        # which reads the later of two rows at one draw, £1 less than the
+        # API's answer for a draw of £250.
+        result = run(
+            person(
+                sipp_balance=1_000.01,
+                cash_savings=10_257.21,
+                draw_amount=250.0,
+                sipp_draw_pattern="one_off",
+                sipp_tax_free_cash_first=True,
+            )
+        )
+        draws = [row.draw for row in result.sweep]
+        assert draws == sorted(set(draws))
+        assert [row for row in result.sweep if row.draw == 250.0] == [
+            result.at_chosen_draw
+        ]
+
+    @given(
+        st.one_of(
+            st.integers(1, 80).map(lambda k: 250.0 * k),
+            st.integers(12, 53).map(lambda k: 5_000.0 * k),
+        ),
+        st.sampled_from([0.01, 0.02, 0.03]),
+        st.floats(0.0, 1.0),
+        pounds,
+        st.sampled_from([STAND_INS, STEPPED]),
+    )
+    # A £800,000.01 pot: the tax-free end, £200,000.0025, and the top,
+    # £380,000.0025, each beside a grid draw.
+    @example(200_000.0, 0.01, 0.025, 0.0, STAND_INS)
+    def test_draws_between_pennies_show_as_one_row(
+        self, grid_draw, pennies, share, savings, engines
+    ):
+        """A pot of four times a grid draw plus 1p to 3p ends the tax-free
+        cash 0.25p to 0.75p past that grid draw, and from £60,000 the
+        sweep's top, that end plus £180,000, sits as far past another. Each
+        is evaluated once, at its draw rounded to the penny."""
+        pot = 4 * grid_draw + pennies
+        inputs = person(
+            sipp_balance=pot,
+            cash_savings=savings,
+            draw_amount=round(pot * share, 2),
+            sipp_draw_pattern="one_off",
+            sipp_tax_free_cash_first=True,
+        )
+        result = run_uk_drawdown_year(inputs, engines)
+        draws = [row.draw for row in result.sweep]
+        assert draws == sorted(set(draws))
+        assert drawdown_uk._money(inputs.sipp_balance * 0.25) in draws
+        assert [row for row in result.sweep if row.draw == inputs.draw_amount] == [
+            result.at_chosen_draw
+        ]
+        assert all(band.draw_to > band.draw_from for band in result.bands)
+
     @given(scenarios(sources=("sipp",)))
     def test_taxable_part_is_what_passes_the_tax_free_cash(self, inputs):
         if not inputs.sipp_tax_free_cash_first:
@@ -844,12 +1261,20 @@ class TestBandEdges:
 class TestBandsAndMarkersOnWholeRuns:
     def test_regular_draw_bands_at_each_turning_point(self):
         # Annuity income £1,000; credit gone at £3,016; tax from £4,280.
-        result = run(person(sipp_balance=20_000.0, draw_amount=2_500.0))
+        inputs = person(sipp_balance=20_000.0, draw_amount=2_500.0)
+        result = run(inputs)
         edges = [round(b.draw_from) for b in result.bands] + [
             round(result.bands[-1].draw_to)
         ]
         assert edges == [0, 1_000, 3_016, 4_280, 20_000]
         assert [round(b.kept, 2) for b in result.bands] == [1.0, 0.0, 1.0, 0.85]
+        assert [round(b.to_pension_credit, 2) for b in result.bands] == [
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+        ]
+        _assert_rates_match_the_sweep(inputs, result)
         assert [m.kind for m in result.markers] == [
             "pot_income_covered",
             "guarantee_credit_ends",
@@ -890,20 +1315,29 @@ class TestBandsAndMarkersOnWholeRuns:
         # where three quarters of the draw fills the personal allowance.
         annuity = pot * 0.155
         credit_ends = 12_376.0 - state_pension
+        tax_starts = (12_570.0 - state_pension) / 0.75
         if credit_ends - annuity < 200.0:
             return
-        result = run(
-            UKDrawdownYearInput(
-                birth_date=date(1936, 1, 10),
-                state_pension=state_pension,
-                sipp_balance=pot,
-            )
+        # A turn just below the top can leave the last band's line within its
+        # tolerance, so it gets no edge. Credit falls £1 a pound to its end, so
+        # Pension Credit's £60 (_BAND_CREDIT_TOLERANCE) hides an end up to £65
+        # below the top (seed 31: credit ending at 6,376 in a pot of 6,377);
+        # tax rises 15p a pound from its start, so income tax's £1
+        # (_BAND_TAX_TOLERANCE) hides a start up to £7 below it.
+        if 0.0 < pot - credit_ends < 70.0 or 0.0 < pot - tax_starts < 8.0:
+            return
+        inputs = UKDrawdownYearInput(
+            birth_date=date(1936, 1, 10),
+            state_pension=state_pension,
+            sipp_balance=pot,
         )
-        tax_starts = (12_570.0 - state_pension) / 0.75
+        result = run(inputs)
         turns = [annuity, credit_ends, tax_starts]
         expected = [0.0, *(turn for turn in turns if turn < pot), pot]
         edges = [band.draw_from for band in result.bands] + [result.bands[-1].draw_to]
         assert edges == pytest.approx(expected, abs=0.02)
+        # Every pot here has a band where credit falls a pound per pound.
+        _assert_rates_match_the_sweep(inputs, result)
 
     def test_savings_draw_earns_credit_on_each_pound_spent(self):
         result = run(
@@ -973,6 +1407,441 @@ class TestBandsAndMarkersOnWholeRuns:
     def test_sweep_stops_at_the_balance_when_the_allowance_outlasts_it(self):
         result = run(person(sipp_balance=900_000.0, draw_amount=400_000.0))
         assert result.sweep[-1].draw == 900_000.0
+
+
+def _stepped_tax(inputs: UKDrawdownYearInput, draws) -> np.ndarray:
+    """The stepped stand-in's income tax at each draw."""
+    calculation = drawdown_uk._Calculation(inputs, STEPPED)
+    return calculation.evaluate(np.asarray(draws, dtype=float)).income_tax
+
+
+def _assert_no_band_hides_a_step(
+    inputs: UKDrawdownYearInput, result: UKDrawdownYearResult
+) -> None:
+    """Every band without ``jump`` stays within £1 of the straight line
+    between its ends on the stepped stand-in and charges 0p to 62p a pound,
+    plus, in a band under £1, a penny of rounding; every jump band is one
+    penny across which tax moves £1 or more. A jump's move is read from the
+    sweep rows at its ends to the penny, as _jump_sizes reads it: its rate
+    times a penny's width as a float (0.010000000002) puts a £1.00 jump a
+    hair under £1."""
+    rows = {row.draw: row for row in result.sweep}
+    for band in result.bands:
+        if band.jump:
+            assert round(band.draw_to - band.draw_from, 2) == 0.01, band
+            low, high = rows[band.draw_from], rows[band.draw_to]
+            assert abs(round(_tax_of(high) - _tax_of(low), 2)) >= 1.0, band
+            continue
+        # Tax rounds to the penny, so each end of a band can be half a penny
+        # off and the band's rate a penny over its width off. Under £1, which
+        # only a sweep under £1 or a gap between two jumps leaves, that can
+        # be a large share; a penny's band can charge 100p a pound.
+        cents = round((band.draw_to - band.draw_from) * 100)
+        top = 0.62 if cents >= 100 else 0.62 + 1.0 / cents
+        assert -1e-6 <= band.to_tax <= top, band
+        inside = np.round(np.linspace(band.draw_from, band.draw_to, 66), 2)
+        tax = _stepped_tax(inputs, inside)
+        chord = np.interp(inside, [inside[0], inside[-1]], [tax[0], tax[-1]])
+        assert np.max(np.abs(tax - chord)) <= 1.0, (band.draw_from, band.draw_to)
+
+
+def _jump_sizes(result: UKDrawdownYearResult) -> list[tuple[float, float]]:
+    rows = {row.draw: row for row in result.sweep}
+    return [
+        (
+            band.draw_from,
+            round(rows[band.draw_to].income_tax - rows[band.draw_from].income_tax, 2),
+        )
+        for band in result.bands
+        if band.jump
+    ]
+
+
+class TestStepsInIncomeTax:
+    """R3 and R7 (2026-11-16 review) on the stepped stand-in."""
+
+    # R3's probe: £48,000 of other pension and £1,500 of interest; a draw of
+    # £770 takes income to the higher rate, and one of £75,640 to the
+    # additional rate.
+    PROBE = {
+        "birth_date": PAST_QUALIFYING_AGE,
+        "state_pension": 0.0,
+        "other_pension_income": 48_000.0,
+        "savings_interest": 1_500.0,
+        "sipp_balance": 100_000.0,
+        "sipp_tax_free_fraction": 0.0,
+        "draw_amount": 770.0,
+    }
+
+    def test_each_savings_allowance_step_is_a_one_penny_jump(self):
+        # £500 of interest goes from nil to 20% at £770.01, and the last £500
+        # from nil to 40% at £75,640.01: £100 and £200.
+        result = run_uk_drawdown_year(UKDrawdownYearInput(**self.PROBE), STEPPED)
+        assert _jump_sizes(result) == [(770.0, 100.0), (75_640.0, 200.0)]
+        jumps = [band for band in result.bands if band.jump]
+        assert [round(b.draw_to - b.draw_from, 2) for b in jumps] == [0.01, 0.01]
+        rates = [(b.draw_from, round(b.to_tax, 4)) for b in result.bands if not b.jump]
+        assert rates == [
+            (0.0, 0.2),
+            (770.01, 0.4),
+            (1_770.0, 0.2),
+            (2_270.0, 0.4),
+            (50_501.99, 0.6),
+            (75_640.01, 0.45),
+        ]
+
+    @pytest.mark.parametrize(
+        ("state_pension", "tax_free", "first_step", "last_step"),
+        [
+            # (1 - tax free) D + State Pension reaches £100,002 (the
+            # allowance's first pound gone) and £125,140 (its last).
+            (12_547.60, 0.25, 116_605.87, 150_123.20),
+            (9_410.70, 0.25, 120_788.40, 154_305.74),
+            # With 4% or 16% tax free, the grid and its 24ths sample the 40p
+            # steps at the same point of each, so they look straight there.
+            (12_547.60, 0.04, 91_098.34, 117_283.75),
+            (9_410.70, 0.16, 107_846.79, 137_772.98),
+        ],
+    )
+    def test_the_taper_ends_sit_on_its_first_and_last_steps(
+        self, state_pension, tax_free, first_step, last_step
+    ):
+        # R7: a £2 million pot, so a £10,000 grid.
+        inputs = person(
+            state_pension=state_pension,
+            sipp_balance=2_000_000.0,
+            draw_amount=10_000.0,
+            sipp_tax_free_fraction=tax_free,
+        )
+        before, at = _stepped_tax(inputs, [first_step - 0.01, first_step])
+        assert at - before == pytest.approx(0.4 + 0.003, abs=0.011)
+        result = run_uk_drawdown_year(inputs, STEPPED)
+        starts = [band.draw_from for band in result.bands]
+        assert round(first_step - 0.01, 2) in starts
+        assert last_step in starts
+        inside = [b for b in result.bands if 100_000.0 < b.draw_from < 1_073_100.0]
+        assert all(b.draw_to - b.draw_from >= 1_000.0 for b in inside)
+        assert not any(b.jump for b in result.bands)
+
+    @given(
+        pot_draws(),
+        st.floats(600.0, 20_000.0).map(lambda value: round(value, 2)),
+        st.one_of(st.none(), st.floats(0.0, 0.25).map(lambda value: round(value, 2))),
+    )
+    def test_no_band_hides_a_step(self, inputs, interest, tax_free):
+        """Every band without ``jump`` stays within £1 of a straight line, so
+        no step of £2 or more hides in it, and it charges between 0p and
+        62p a pound, plus a penny of rounding in a band under £1; every jump
+        band is one penny across which tax moves £1 or more."""
+        update = {"savings_interest": interest}
+        if tax_free is not None and not inputs.sipp_tax_free_cash_first:
+            update["sipp_tax_free_fraction"] = tax_free
+        inputs = inputs.model_copy(update=update)
+        _assert_no_band_hides_a_step(inputs, run_uk_drawdown_year(inputs, STEPPED))
+
+    # The bands5 corpus's £505 case (step 2,500, regular, no tax-free cash,
+    # slide 0): past the higher-rate threshold the Personal Savings Allowance
+    # falls to £500, which taxes the £5 of interest past it at 20%, a £1.00
+    # jump; at the additional rate the last £500 goes, £200 at 40% (ITA 2007
+    # s.12B). The £1 jump band's rate times a penny's width as a float,
+    # 0.010000000002, reads 0.9999999998, so the check reads a jump's size
+    # from its sweep rows to the penny, as _jump_sizes does.
+    LOW_JUMP = {
+        "birth_date": date(1958, 6, 15),
+        "state_pension": 0.0,
+        "other_pension_income": 0.0,
+        "sipp_balance": 600_000.0,
+        "draw_amount": 300_000.0,
+        "sipp_draw_pattern": "regular",
+        "sipp_tax_free_fraction": 0.0,
+    }
+
+    def test_a_one_pound_jump_passes_the_step_check(self):
+        inputs = UKDrawdownYearInput(**self.LOW_JUMP, savings_interest=505.0)
+        result = run_uk_drawdown_year(inputs, STEPPED)
+        assert [size for _, size in _jump_sizes(result)] == [1.0, 200.0]
+        _assert_no_band_hides_a_step(inputs, result)
+
+    def test_the_step_check_fails_a_jump_under_a_pound_or_a_hidden_step(self):
+        inputs = UKDrawdownYearInput(**self.LOW_JUMP, savings_interest=505.0)
+        result = run_uk_drawdown_year(inputs, STEPPED)
+        jump = next(band for band in result.bands if band.jump)
+        # The row above the £1 jump a penny lower: tax moves 99p across it.
+        sweep = [
+            (
+                row.model_copy(update={"income_tax": row.income_tax - 0.01})
+                if row.draw == jump.draw_to
+                else row
+            )
+            for row in result.sweep
+        ]
+        with pytest.raises(AssertionError, match="jump=True"):
+            _assert_no_band_hides_a_step(
+                inputs, result.model_copy(update={"sweep": sweep})
+            )
+        # £525 of interest: a £5 jump, hidden in a band joined with the one
+        # past it and not marked as a jump.
+        inputs = UKDrawdownYearInput(**self.LOW_JUMP, savings_interest=525.0)
+        result = run_uk_drawdown_year(inputs, STEPPED)
+        assert [size for _, size in _jump_sizes(result)] == [5.0, 200.0]
+        at = next(i for i, band in enumerate(result.bands) if band.jump)
+        jump, past = result.bands[at], result.bands[at + 1]
+        joined = past.model_copy(update={"draw_from": jump.draw_from})
+        bands = [*result.bands[:at], joined, *result.bands[at + 2 :]]
+        with pytest.raises(AssertionError) as failed:
+            _assert_no_band_hides_a_step(
+                inputs, result.model_copy(update={"bands": bands})
+            )
+        # The straight-line check names the band that strays.
+        assert str(failed.value).startswith(str((jump.draw_from, past.draw_to)))
+
+    # HYPOTHESIS_PROFILE=thorough, seed 4242, found this pot of one penny.
+    # Beside £3.60 of other income, £13,566.42 of interest leaves £1,000.02
+    # taxable, 2p over the £1,000 savings allowance: 0.4p of tax, which the
+    # stand-in rounds to nothing. The penny drawn takes a penny more of the
+    # personal allowance, so 3p is taxed: 0.6p, rounded to 1p, or 100p a
+    # pound across the sweep's one band. The same household with a £5 pot
+    # pays 20p a pound. The real engine taxes none of this interest.
+    @pytest.mark.parametrize(
+        "pot, sweep_tax, to_tax", [(0.01, [0.0, 0.01], 1.0), (5.0, None, 0.2)]
+    )
+    def test_a_band_under_a_pound_carries_a_penny_of_rounding(
+        self, pot, sweep_tax, to_tax
+    ):
+        inputs = UKDrawdownYearInput(
+            birth_date=date(1972, 1, 1),
+            state_pension=0.0,
+            other_pension_income=1.06,
+            employment_income=1.27,
+            savings_interest=13_566.42,
+            dividend_income=1.27,
+            sipp_balance=pot,
+            draw_amount=0.0,
+            sipp_tax_free_fraction=0.0,
+        )
+        result = run_uk_drawdown_year(inputs, STEPPED)
+        [band] = result.bands
+        assert (band.draw_from, band.draw_to, band.jump) == (0.0, pot, False)
+        assert band.to_tax == pytest.approx(to_tax)
+        if sweep_tax is not None:
+            assert [row.income_tax for row in result.sweep] == sweep_tax
+        _assert_no_band_hides_a_step(inputs, result)
+
+    # Hypothesis found these with 150 examples. Each draws a £400,000.50
+    # lump sum from a pot of £800,001, so the grid runs in £5,000 steps and
+    # its 24ths are £208.33 apart. Past the jump where the Personal Savings
+    # Allowance falls to £500 (ITA 2007 s.12B), tax rises 40p a pound until
+    # the allowance's slice reaches the higher rate, then 20p until all the
+    # non-savings income has, then 40p: the 40p stretch is £219 of draw in
+    # the first case and £440 in the second, about one 24th and two.
+    CROWDED = {
+        "birth_date": date(1972, 1, 1),
+        "sipp_balance": 800_001.0,
+        "draw_amount": 400_000.50,
+        "sipp_draw_pattern": "one_off",
+        "sipp_tax_free_fraction": 0.25,
+        "sipp_tax_free_cash_first": True,
+    }
+
+    CROWDED_CASES = [
+        # £32 of Lump Sum Allowance left and £719 of interest: the change
+        # at £49,802 sat on the 24th at £49,791.67, so the band above it
+        # charged 21p and strayed £1.94 from straight.
+        (
+            {"lump_sum_allowance_remaining": 32.0, "savings_interest": 719.0},
+            49_583.00,
+            43.80,
+            (49_802.00, 50_302.00),
+        ),
+        # £1,255 of dividends and £940 of interest: the jump kept its
+        # 24th, £208.33 wide, as its jump band.
+        (
+            {"dividend_income": 1_255.0, "savings_interest": 940.0},
+            248_075.25,
+            88.00,
+            (248_515.25, 249_015.25),
+        ),
+    ]
+
+    @pytest.mark.parametrize(("overrides", "jump", "size", "kinks"), CROWDED_CASES)
+    def test_a_change_of_rate_close_to_a_jump_gets_its_own_band(
+        self, overrides, jump, size, kinks
+    ):
+        inputs = UKDrawdownYearInput(**{**self.CROWDED, **overrides})
+        result = run_uk_drawdown_year(inputs, STEPPED)
+        _assert_no_band_hides_a_step(inputs, result)
+        assert (jump, size) in _jump_sizes(result)
+        near = [
+            (band.draw_from, round(band.to_tax, 4), band.jump)
+            for band in result.bands
+            if jump - 1_000.0 < band.draw_to and band.draw_from < kinks[1] + 1_000.0
+        ]
+        assert [is_jump for _, _, is_jump in near] == [False, True, False, False, False]
+        assert [rate for _, rate, is_jump in near if not is_jump] == [
+            0.2,
+            0.4,
+            0.2,
+            0.4,
+        ]
+        # Changes of rate of 20p: within a cent plus half a penny over 20p.
+        assert near[3][0] == pytest.approx(kinks[0], abs=0.01 + 0.005 / 0.2)
+        assert near[4][0] == pytest.approx(kinks[1], abs=0.01 + 0.005 / 0.2)
+
+    # Hypothesis found this one: the grid's piece after the £42.80 jump at
+    # the higher rate holds 30p a pound to £66,360 and 15p after it (the
+    # Personal Savings Allowance's £500 slice still fills the basic rate),
+    # and it passed for a second jump.
+    BESIDE_A_JUMP = {
+        "birth_date": date(1972, 1, 1),
+        "savings_interest": 714.0,
+        "sipp_balance": 799_884.0,
+        "draw_amount": 399_942.0,
+        "sipp_draw_pattern": "one_off",
+    }
+
+    def test_a_change_of_rate_beside_a_jump_keeps_its_edge(self):
+        result = run_uk_drawdown_year(
+            UKDrawdownYearInput(**self.BESIDE_A_JUMP), STEPPED
+        )
+        near = [
+            (band.draw_from, round(band.to_tax, 4), band.jump)
+            for band in result.bands
+            if 66_000.0 < band.draw_to and band.draw_from < 67_100.0
+        ]
+        assert [jump for _, _, jump in near] == [False, True, False, False, False]
+        assert _jump_sizes(result)[0][1] == 42.80
+        assert near[2][0] == pytest.approx(near[1][0] + 0.01, abs=1e-9)
+        # Changes of rate of 15p: within a cent plus half a penny over 15p.
+        assert near[3][0] == pytest.approx(66_360.0, abs=0.01 + 0.005 / 0.15)
+        assert near[4][0] == pytest.approx(67_026.6667, abs=0.01 + 0.005 / 0.15)
+        assert [rate for _, rate, _ in near[2:]] == [0.3, 0.15, 0.3]
+
+    def test_no_band_under_a_pound_follows_a_jump(self):
+        """P2-c: £145.83 of other pension and £1,200 of interest, drawing
+        £2,000,000 a year at 16% tax free. Tax jumps £100 at £58,243.05 as
+        the Personal Savings Allowance falls to £500, charges 33.6p a pound,
+        then 16.8p until it has given the £100 back, then 33.6p. The grid
+        point at £58,333.33 had bands too short to judge on both sides, so its
+        lines came from the bands beyond, the 16.8p before the jump and the
+        33.6p past the give-back, which cross at £58,243.10. That edge stayed
+        4p past the jump's end, a band the ladder showed as "£58,243 to
+        £58,243". No edge lands within £1 of a jump's ends now."""
+        inputs = UKDrawdownYearInput(
+            birth_date=PAST_QUALIFYING_AGE,
+            state_pension=0.0,
+            other_pension_income=145.83,
+            savings_interest=1_200.0,
+            sipp_balance=4_000_000.0,
+            draw_amount=2_000_000.0,
+            sipp_draw_pattern="regular",
+            sipp_tax_free_fraction=0.16,
+        )
+        result = run_uk_drawdown_year(inputs, STEPPED)
+        for band in result.bands:
+            if not band.jump:
+                assert round((band.draw_to - band.draw_from) * 100) >= 100, band
+        (jump,) = [band for band in result.bands if band.draw_from == 58_243.05]
+        after = result.bands[result.bands.index(jump) + 1]
+        assert (jump.draw_to, jump.jump) == (58_243.06, True)
+        assert after.draw_from == 58_243.06
+        assert after.to_tax == pytest.approx(0.336, abs=0.001)
+        _assert_no_band_hides_a_step(inputs, result)
+
+    def test_a_run_evaluates_the_year_at_most_seven_times(self, monkeypatch):
+        # The grid; a closer look; one more only where a located jump has a
+        # band beside it too short to judge a line; three rounds placing
+        # changes in income tax to the penny (the first with any edge no run
+        # has evaluated); and one more only where a band is not straight.
+        calls = []
+        evaluate = drawdown_uk._Calculation.evaluate
+
+        def counted(self, draws):
+            calls.append(len(draws))
+            return evaluate(self, draws)
+
+        crowded = []
+        find = drawdown_bands.crowded_jumps
+
+        def found(*args):
+            crowded.append(find(*args))
+            return crowded[-1]
+
+        monkeypatch.setattr(drawdown_uk._Calculation, "evaluate", counted)
+        monkeypatch.setattr(drawdown_bands, "crowded_jumps", found)
+        cases = [
+            (self.PROBE, False),
+            (self.BESIDE_A_JUMP, True),
+            *(({**self.CROWDED, **case[0]}, True) for case in self.CROWDED_CASES),
+        ]
+        for case, looks_closer in cases:
+            calls.clear()
+            crowded.clear()
+            run_uk_drawdown_year(UKDrawdownYearInput(**case), STEPPED)
+            assert bool(crowded[0]) is looks_closer
+            assert len(calls) <= (7 if looks_closer else 6)
+
+    @pytest.mark.parametrize("earnings", [0.0, 260.0, 30_000.0])
+    @pytest.mark.parametrize("pattern", ["regular", "one_off"])
+    def test_earnings_add_no_evaluation_or_engine_run(
+        self, monkeypatch, earnings, pattern
+    ):
+        """indep-24 #7: Pension Credit's split of the tax needs the year
+        with earnings left out. Those rows ride in the same run of the tax
+        engine as the year's own, so a run still evaluates the year seven
+        times at most, each evaluation one run of the tax engine, or two for
+        a one-off pot draw, which needs the year with no draw too."""
+        evaluations = []
+        evaluate = drawdown_uk._Calculation.evaluate
+
+        def counted(self, draws):
+            evaluations.append(len(draws))
+            return evaluate(self, draws)
+
+        runs: list[UKYearInputs] = []
+
+        def tax(inputs: UKYearInputs) -> UKYearResults:
+            runs.append(inputs)
+            return stand_in_stepped_tax(inputs)
+
+        monkeypatch.setattr(drawdown_uk._Calculation, "evaluate", counted)
+        engines = DrawdownEngines(
+            tax=tax,
+            pension_credit=stand_in_credit,
+            tax_citations=STAND_INS.tax_citations,
+        )
+        case = {
+            **self.BESIDE_A_JUMP,
+            "birth_date": PAST_QUALIFYING_AGE,
+            "state_pension": 9_360.0,
+            "employment_income": earnings,
+            "sipp_draw_pattern": pattern,
+        }
+        run_uk_drawdown_year(UKDrawdownYearInput(**case), engines)
+        assert len(evaluations) <= 7
+        assert len(runs) == len(evaluations) * (2 if pattern == "one_off" else 1)
+        if not earnings:
+            assert all((each.employment_income == 0).all() for each in runs)
+            return
+        # One run in each evaluation holds the rows the split needs: the
+        # year's own (with no draw, for a one-off draw), then the same rows
+        # with no earnings. Every other row has the earnings.
+        split = [each for each in runs if (each.employment_income == 0).any()]
+        assert len(split) == len(evaluations)
+        for each in split:
+            paid = each.employment_income
+            half = len(paid) // 2
+            assert len(paid) == 2 * half
+            assert (paid[:half] == earnings).all() and (paid[half:] == 0).all()
+            for name in ("private_pension_income", "state_pension"):
+                rows = getattr(each, name)
+                assert (rows[:half] == rows[half:]).all()
+        # The rows the year needs (a one-off draw's year with no draw among
+        # them), and those the split repeats with no earnings.
+        no_draw = len(evaluations) if pattern == "one_off" else 0
+        repeated = no_draw or sum(evaluations)
+        assert sum(len(each.employment_income) for each in runs) == (
+            sum(evaluations) + no_draw + repeated
+        )
 
 
 class TestPotLockedAllYear:
@@ -1090,6 +1959,99 @@ class TestGadTable:
 
 
 class TestInputRules:
+    @pytest.mark.parametrize(
+        ("typed", "kept"),
+        [(0.125, 0.13), (1.005, 1.01), (2.675, 2.68), (0.0078125, 0.01), (0.004, 0.0)],
+    )
+    def test_amounts_round_to_the_penny_as_the_page_shows_them(self, typed, kept):
+        """P2-a: every amount of money comes in rounded to the penny, half a
+        penny up, on the decimal the number prints as, which is what the
+        page's fields show (Intl.NumberFormat with two decimals gives 1.01
+        for 1.005)."""
+        inputs = person(
+            state_pension=typed,
+            savings_interest=typed,
+            sipp_balance=typed,
+            draw_amount=typed,
+            lump_sum_allowance_remaining=typed,
+            annuity_income_per_1000=typed,
+        )
+        assert inputs.state_pension == kept
+        assert inputs.savings_interest == kept
+        assert inputs.sipp_balance == kept
+        assert inputs.draw_amount == kept
+        assert inputs.lump_sum_allowance_remaining == kept
+        # P3-d: a provider's annuity figure is pounds typed into a field too.
+        assert inputs.annuity_income_per_1000 == kept
+
+    @pytest.mark.parametrize(
+        ("pot", "draw"), [(0.125, 0.0), (0.0078125, 0.0), (1.005, 0.505)]
+    )
+    def test_a_pot_in_fractions_of_a_penny_keeps_its_invariants(self, pot, draw):
+        """P2-a, as on the US page: a pot of 12.5p left 12p, and a pot of
+        £1.005 drawn £0.505 put the chosen draw at 51p and £1.00 twice in the
+        sweep. The amounts now come in as 13p, 1p, £1.01 and 51p."""
+        inputs = person(sipp_balance=pot, draw_amount=draw)
+        result = run(inputs)
+        draws = [row.draw for row in result.sweep]
+        assert draws == sorted(set(draws))
+        assert draws[-1] == inputs.sipp_balance
+        assert result.at_chosen_draw.draw == inputs.draw_amount
+        assert result.pot_left == round(inputs.sipp_balance - inputs.draw_amount, 2)
+        assert result.bands[-1].draw_to == inputs.sipp_balance
+
+    def test_a_providers_annuity_figure_keeps_its_limits_in_the_schema(self):
+        """verify4 P1: a27f654 made the field Money | None with its limits on
+        the union, so the schema printed non-standard ge and le keywords in
+        place of minimum and maximum."""
+        result = CliRunner().invoke(cli, ["core", "schema", "uk-drawdown-input"])
+        assert result.exit_code == 0
+        field = json.loads(result.output)["properties"]["annuity_income_per_1000"]
+        (number,) = [option for option in field["anyOf"] if option["type"] == "number"]
+        assert number["minimum"] == 0.0
+        assert number["maximum"] == 1000.0
+        assert not {"ge", "le"} & set(number)
+        assert {"type": "null"} in field["anyOf"]
+        assert field["default"] is None
+
+    @pytest.mark.parametrize("typed", [1000.004, 1000.005, 1000.01, -0.004, -0.01])
+    def test_a_providers_annuity_figure_past_its_limits_is_refused(self, typed):
+        """verify4 P1: the limits held only after rounding to the penny, so
+        1000.004 came in as £1,000.00 and -0.004 as nothing."""
+        with pytest.raises(ValidationError, match="annuity_income_per_1000"):
+            person(annuity_income_per_1000=typed)
+
+    @pytest.mark.parametrize(
+        ("typed", "kept"),
+        [(65.435, 65.44), (1000.0, 1000.0), (0.0, 0.0), (0.004, 0.0), (None, None)],
+    )
+    def test_a_providers_annuity_figure_within_its_limits_rounds_to_the_penny(
+        self, typed, kept
+    ):
+        assert person(annuity_income_per_1000=typed).annuity_income_per_1000 == kept
+
+    @given(
+        st.sampled_from(["sipp", "isa", "gia", "cash"]),
+        st.integers(0, 10_000_000_000),
+    )
+    def test_a_draw_of_the_whole_balance_to_the_penny_is_accepted(self, source, pence):
+        """indep-24 #5's class, checked for the UK: a draw of exactly what the
+        source holds, as the page clamps a larger draw to it (uk-drawdown.ts
+        withDrawInBounds), is accepted, and a penny more is refused. The UK
+        API compares the draw with one balance and adds or subtracts
+        nothing, so float arithmetic can't move the limit."""
+        balance = float(f"{pence // 100}.{pence % 100:02d}")
+        field = {
+            "sipp": "sipp_balance",
+            "isa": "isa_balance",
+            "gia": "gia_balance",
+            "cash": "cash_savings",
+        }[source]
+        values = {field: balance, "draw_source": source}
+        assert person(**values, draw_amount=balance).draw_amount == balance
+        with pytest.raises(ValidationError, match="exceeds"):
+            person(**values, draw_amount=(pence + 1) / 100)
+
     def test_cannot_draw_more_than_the_pot_holds(self):
         with pytest.raises(ValidationError, match="exceeds"):
             person(sipp_balance=1_000.0, draw_amount=1_000.01)
