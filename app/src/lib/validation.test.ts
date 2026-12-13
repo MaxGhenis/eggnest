@@ -4,7 +4,9 @@ import {
   validateHolding,
   validateHoldings,
   validateLifeEventInput,
+  validateSpouseEmployment,
 } from "./validation";
+import { DEFAULT_SPOUSE } from "./constants";
 import type { SimulationInput, Holding, HouseholdInput } from "./api";
 
 // Helper to create a valid base simulation input
@@ -293,6 +295,17 @@ describe("validateSimulationInput", () => {
       const errors = validateSimulationInput(makeValidInput());
       expect(errors).toHaveLength(0);
     });
+  });
+});
+
+describe("validateSpouseEmployment", () => {
+  it.each([-1, Infinity, NaN])("rejects employment income of %s", (employment_income) => {
+    expect(validateSpouseEmployment({ ...DEFAULT_SPOUSE, employment_income })).toEqual([
+      {
+        field: "spouse.employment_income",
+        message: "Spouse employment income must be a finite number of 0 or greater",
+      },
+    ]);
   });
 });
 
