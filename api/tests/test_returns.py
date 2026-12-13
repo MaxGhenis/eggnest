@@ -140,20 +140,28 @@ def test_get_return_arrays_aligns_calendar_years(stock, bond):
     np.testing.assert_array_equal(get_return_arrays(stock, bond), expected)
 
 
-@pytest.mark.parametrize(
-    ("generate", "kwargs", "n_historical"),
+_RETURN_GENERATORS = pytest.mark.parametrize(
+    ("generate", "kwargs", "history"),
     [
-        (generate_fund_returns, {"fund": "vt"}, len(VT_TOTAL_RETURNS)),
-        (generate_fund_returns, {"fund": "bnd"}, len(BND_TOTAL_RETURNS)),
-        (generate_blended_returns, {"stock_allocation": 0.6}, len(VT_TOTAL_RETURNS)),
-        (generate_returns, {}, len(SP500_YEARS)),
+        (generate_fund_returns, {"fund": "vt"}, FUND_ARRAYS["vt"]),
+        (generate_fund_returns, {"fund": "bnd"}, FUND_ARRAYS["bnd"]),
+        (
+            generate_blended_returns,
+            {"stock_allocation": 0.6},
+            get_blended_historical_series(0.6, "vt", "bnd")[1:],
+        ),
+        (generate_returns, {}, FUND_ARRAYS["sp500"]),
     ],
     ids=["vt", "bnd", "blended", "sp500"],
 )
+
+
+@_RETURN_GENERATORS
 @pytest.mark.parametrize("block_size", [0, -1, pytest.param(None, id="n+1")])
 def test_block_bootstrap_rejects_invalid_block_size(
-    generate, kwargs, n_historical, block_size
+    generate, kwargs, history, block_size
 ):
+    n_historical = len(history[0])
     if block_size is None:
         block_size = n_historical + 1
     with pytest.raises(
@@ -168,7 +176,39 @@ def test_block_bootstrap_rejects_invalid_block_size(
         )
 
 
-_BLOCK_SEED = 42
+@_RETURN_GENERATORS
+def test_bootstrap_keeps_seeded_draws(generate, kwargs, history):
+    indices = np.random.default_rng(42).integers(0, len(history[0]), size=(2, 7))
+    price, dividend = generate(
+        n_simulations=2,
+        n_years=7,
+        method="bootstrap",
+        rng=np.random.default_rng(42),
+        **kwargs,
+    )
+    np.testing.assert_array_equal(price, history[0][indices])
+    np.testing.assert_array_equal(dividend, history[1][indices])
+
+
+@_RETURN_GENERATORS
+def test_block_bootstrap_weights_each_year_equally(generate, kwargs, history):
+    n = len(history[0])
+    price, dividend = generate(
+        n_simulations=20 * n,
+        n_years=5,
+        method="block_bootstrap",
+        rng=np.random.default_rng(42),
+        **kwargs,
+    )
+    # This seed covers all starts. Count each block once, using both
+    # components to distinguish years with identical price returns.
+    blocks = np.unique(np.stack((price, dividend), axis=-1), axis=0)
+    assert len(blocks) == n
+    for year in zip(*history, strict=True):
+        assert np.count_nonzero((blocks == year).all(axis=-1)) == 5
+
+
+_BLOCK_SEED = 208  # Starts at 15 and 16 in the 17-year history, so both blocks wrap.
 _SHORT_HISTORY_BLOCKS = [
     pytest.param(len(VT_TOTAL_RETURNS), id="full-history"),
     pytest.param(5, id="partial-last-block"),
@@ -178,10 +218,9 @@ _SHORT_HISTORY_BLOCKS = [
 def _block_indices(n_historical, block_size):
     """Replay one full block and the first two years of the next block."""
     rng = np.random.default_rng(_BLOCK_SEED)
-    high = n_historical - block_size + 1
-    first = rng.integers(0, high)
-    second = rng.integers(0, high)
-    return [*range(first, first + block_size), second, second + 1]
+    # Circular blocks can start in any year, even for a full-history block.
+    first, second = rng.integers(0, n_historical, size=2)
+    return np.r_[first : first + block_size, second : second + 2] % n_historical
 
 
 @pytest.mark.parametrize("fund", ["vt", "bnd"])
@@ -226,8 +265,9 @@ def test_generate_returns_block_bootstrap_full_history():
         n_years=n_historical + 2,
         method="block_bootstrap",
         block_size=n_historical,
+        rng=np.random.default_rng(_BLOCK_SEED),
     )
-    indices = list(range(n_historical)) + [0, 1]
+    indices = _block_indices(n_historical, n_historical)
     np.testing.assert_array_equal(price, [SP500_PRICE_ARRAY[indices]])
     np.testing.assert_array_equal(dividend, [SP500_DIVIDEND_ARRAY[indices]])
 
