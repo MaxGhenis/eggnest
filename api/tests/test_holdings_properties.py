@@ -10,7 +10,7 @@ from hypothesis import strategies as st
 from numpy.testing import assert_allclose, assert_array_equal
 
 from eggnest.holdings import HoldingsTracker
-from eggnest.models import AccountType, Holding, WithdrawalStrategy
+from eggnest.models import AccountType, FundType, Holding, WithdrawalStrategy
 from eggnest.rmd import RMD_START_AGE, UNIFORM_LIFETIME_TABLE
 
 STRATEGIES = get_args(WithdrawalStrategy)
@@ -27,19 +27,32 @@ MONEY = st.one_of(
 
 
 @st.composite
+def withdrawal_path(draw, total):
+    # Include depleted paths without increasing the $6M portfolio bound.
+    multiplier = draw(st.sampled_from([1.0, 0.5, 0.0]))
+    available = total * multiplier
+    amounts = st.one_of(
+        MONEY, st.sampled_from([available / 2, available, available + 1])
+    )
+    return draw(amounts), draw(amounts), draw(st.booleans()), multiplier
+
+
+@st.composite
 def withdrawal_cases(draw):
     holdings = draw(
         st.lists(
-            st.tuples(st.sampled_from(get_args(AccountType)), MONEY),
+            st.builds(
+                Holding,
+                account_type=st.sampled_from(get_args(AccountType)),
+                fund=st.sampled_from(get_args(FundType)),
+                balance=MONEY,
+            ),
             min_size=1,
             max_size=6,
         )
     )
-    total = sum(balance for _, balance in holdings)
-    amounts = st.one_of(MONEY, st.sampled_from([total / 2, total, total + 1]))
-    paths = draw(
-        st.lists(st.tuples(amounts, amounts, st.booleans()), min_size=1, max_size=5)
-    )
+    total = sum(h.balance for h in holdings)
+    paths = draw(st.lists(withdrawal_path(total), min_size=1, max_size=5))
     age = draw(st.integers(60, 100))
     return holdings, paths, age
 
@@ -47,16 +60,15 @@ def withdrawal_cases(draw):
 def tracker_for(case, strategy):
     holdings, paths, age = case
     tracker = HoldingsTracker(
-        [
-            Holding(account_type=account, fund="vt", balance=b)
-            for account, b in holdings
-        ],
+        holdings,
         n_simulations=len(paths),
         n_years=1,
         withdrawal_strategy=strategy,
         rng=np.random.default_rng(0),
     )
-    amounts, taxes, alive = zip(*paths, strict=True)
+    amounts, taxes, alive, multipliers = zip(*paths, strict=True)
+    for holding in tracker.holdings:
+        holding.balance *= multipliers
     return tracker, np.array(amounts), np.array(taxes), np.array(alive), age
 
 
@@ -190,10 +202,12 @@ def test_pro_rata_handles_empty_paths_without_invalid_division(case):
     reason="The portfolio loses the entire excess RMD (issue #32).",
 )
 def test_portfolio_retains_some_excess_rmd():
-    tracker, amount, _, alive, age = tracker_for(
-        ([("traditional_ira", 2650.0), ("taxable", 500.0)], [(50.0, 0.0, True)], 73),
-        "taxable_first",
-    )
+    holdings = [
+        Holding(account_type="traditional_ira", fund="vt", balance=2650.0),
+        Holding(account_type="taxable", fund="vt", balance=500.0),
+    ]
+    case = holdings, [(50.0, 0.0, True, 1.0)], 73
+    tracker, amount, _, alive, age = tracker_for(case, "taxable_first")
     tracker.withdraw(amount, age, alive=alive)
     # With a $100 RMD and $50 of spending, losing the full surplus leaves $3,050.
     assert np.all(tracker.total_balance > 3050.0 + ATOL)
