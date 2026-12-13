@@ -262,7 +262,7 @@ describe("USDrawdownPage", () => {
     expect(screen.getByRole("heading", { name: "Medicare premiums in 2028" })).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Your 2028 premiums rise once it reaches $109,001, which a draw of about $88,601 would do, adding $1,148 a year.",
+        "Your 2028 premiums rise once it reaches $115,001, which a draw of about $94,601 would do, adding $1,273 a year.",
       ),
     ).toBeInTheDocument();
     expect(
@@ -364,7 +364,7 @@ describe("USDrawdownPage", () => {
     // $600,000 showed the $250,000 row's figures, undimmed.
     await openScenario(
       "couple",
-      "Draw $150,000 from your traditional IRA in 2026 and you’ll have $205,884 to spend.",
+      "Draw $165,000 from your traditional IRA in 2026 and you’ll have $217,188 to spend.",
     );
     runMock.mockImplementation(() => new Promise(() => {}));
     edit(byLabel("Amount to draw in 2026"), 600_000);
@@ -664,14 +664,14 @@ describe("USDrawdownPage", () => {
   it("shows a couple's Medicare surcharge between the two of them", async () => {
     await openScenario(
       "couple",
-      "Draw $150,000 from your traditional IRA in 2026 and you’ll have $205,884 to spend.",
+      "Draw $165,000 from your traditional IRA in 2026 and you’ll have $217,188 to spend.",
     );
     expect(
       screen.getByText(
-        "That reaches the $218,001 income line, so your 2028 Part B and Part D premiums rise by $2,297 for the year between the two of you.",
+        "That reaches the $230,001 income line, so your 2028 Part B and Part D premiums rise by $2,546 for the year between the two of you.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText(/, after paying \$29,116 more in tax\.$/)).toBeInTheDocument();
+    expect(screen.getByText(/, after paying \$32,812 more in tax\.$/)).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Yours" })).toBeChecked();
     expect(screen.queryByRole("heading", { name: /Required minimum/ })).not.toBeInTheDocument();
   });

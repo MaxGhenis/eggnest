@@ -778,13 +778,16 @@ describe("recorded real-engine runs", () => {
         describeStep(outcomeAt(sweep, row.draw_from), outcomeAt(sweep, row.draw_to)),
       ),
     ).toEqual([
+      "CSFP food boxes end, taking $651 all at once.",
       "SNAP falls by $216 all at once.",
       "SNAP ends, taking $75 all at once.",
-      "CSFP food boxes end, taking $651 all at once.",
     ]);
+    // California waives SNAP's net income test for this household, so SNAP's
+    // minimum allotment runs to its gross line: 200% of the poverty guideline
+    // in force, $31,300 a year to September and $31,920 from October.
     // SSI's income rules, which the Medicare Savings Programs and Medi-Cal for
     // people 65 and older follow, leave an IRA withdrawal out of income.
-    expect(markers.map(markerLabel)).toEqual(["SNAP ends", "CSFP food boxes end"]);
+    expect(markers.map(markerLabel)).toEqual(["CSFP food boxes end", "SNAP ends"]);
     expect(describeCoverageEnds(markers)).toBeNull();
   });
 });
