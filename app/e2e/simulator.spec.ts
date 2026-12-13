@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import type { SimulationJobStatus } from '../src/lib/api';
 
 test.describe('Simulator Wizard', () => {
   test.beforeEach(async ({ page }) => {
@@ -212,4 +213,102 @@ test.describe('Simulator Wizard', () => {
     await genderSelect.selectOption('female');
     await expect(genderSelect).toHaveValue('female');
   });
+});
+
+test('shows and edits spouse employment inputs from a shared link', async ({ page }) => {
+  const timestamp = '2026-01-01T00:00:00Z';
+  const job: SimulationJobStatus = {
+    job_id: 'test-job', status: 'succeeded', current_year: 45, total_years: 45,
+    progress: 100, created_at: timestamp, updated_at: timestamp,
+    result: {
+      success_rate: 1, median_final_value: 500000, mean_final_value: 500000,
+      percentiles: { p5: 500000, p25: 500000, p50: 500000, p75: 500000, p95: 500000 },
+      median_depletion_age: null, median_depletion_year: null,
+      total_withdrawn_median: 0, total_taxes_median: 0,
+      percentile_paths: { p5: [], p25: [], p50: [], p75: [], p95: [] },
+      year_breakdown: [], initial_withdrawal_rate: 0, prob_10_year_failure: 0,
+    },
+  };
+  await page.route('**/health', (route) => route.fulfill({ json: { status: 'ok' } }));
+  await page.route('**/simulate/jobs', (route) => route.fulfill({ json: job }));
+
+  await page.goto('/simulator?age=50&spouse=1&spAge=48&spEmp=150000&spRet=60');
+  const next = page.getByRole('button', { name: 'Go to next step' });
+  for (let i = 0; i < 3; i++) {
+    await next.click();
+  }
+
+  const employmentIncome = page.getByRole('spinbutton', { name: 'Spouse annual employment income' });
+  const retirementAge = page.getByRole('spinbutton', { name: 'Spouse retirement age' });
+  await expect(employmentIncome).toHaveValue('150000');
+  await expect(retirementAge).toHaveValue('60');
+  await employmentIncome.fill('95000');
+  await retirementAge.fill('61');
+
+  await next.click();
+  await next.click();
+  await expect(page.getByRole('heading', { level: 2, name: 'Review' })).toBeVisible();
+  await expect(page.getByText('Starting annual employment income', { exact: true })).toBeVisible();
+  await expect(page.getByText('$95K', { exact: true })).toBeVisible();
+  await expect(page.getByText('Retirement age', { exact: true })).toBeVisible();
+  await expect(page.getByText('61', { exact: true })).toBeVisible();
+
+  const jobRequest = page.waitForRequest((request) =>
+    request.method() === 'POST' && new URL(request.url()).pathname === '/simulate/jobs',
+  );
+  await page.getByRole('button', { name: 'Run simulation' }).click();
+  expect((await jobRequest).postDataJSON()).toMatchObject({
+    spouse: { employment_income: 95000, retirement_age: 61 },
+  });
+  await expect(page).toHaveURL((url) =>
+    url.searchParams.get('spEmp') === '95000' && url.searchParams.get('spRet') === '61',
+  );
+});
+
+test('requires a working spouse to retire after their current age', async ({ page }) => {
+  await page.goto('/simulator?spouse=1&spAge=66');
+  const next = page.getByRole('button', { name: 'Go to next step' });
+  for (let i = 0; i < 3; i++) {
+    await next.click();
+  }
+
+  await page.getByRole('spinbutton', { name: 'Spouse annual employment income' }).fill('65000');
+  await next.click();
+  await next.click();
+  await expect(page.getByRole('alert', { name: 'Validation errors' })).toContainText(
+    'Spouse retirement age must be greater than spouse age when employment income is positive',
+  );
+  await expect(page.getByRole('button', { name: 'Fix validation errors to continue' })).toBeDisabled();
+
+  await page.getByRole('button', { name: 'Step 4: Spouse (completed)' }).click();
+  await page.getByRole('spinbutton', { name: 'Spouse retirement age' }).fill('67');
+  await next.click();
+  await next.click();
+  await expect(page.getByRole('button', { name: 'Run simulation' })).toBeEnabled();
+});
+
+test('keeps an invalid spouse retirement age editable when wages are cleared', async ({ page }) => {
+  await page.goto('/simulator?spouse=1&spAge=60&spEmp=65000');
+  const next = page.getByRole('button', { name: 'Go to next step' });
+  for (let i = 0; i < 3; i++) {
+    await next.click();
+  }
+
+  const retirementAge = page.getByRole('spinbutton', { name: 'Spouse retirement age' });
+  await retirementAge.fill('0');
+  await page.getByRole('spinbutton', { name: 'Spouse annual employment income' }).fill('0');
+  await expect(retirementAge).toHaveValue('0');
+  await next.click();
+  await next.click();
+  await expect(page.getByRole('alert', { name: 'Validation errors' })).toContainText(
+    'Spouse retirement age must be a whole number from 18 to 100',
+  );
+  await expect(page.getByRole('button', { name: 'Fix validation errors to continue' })).toBeDisabled();
+
+  await page.getByRole('button', { name: 'Step 4: Spouse (completed)' }).click();
+  await retirementAge.fill('65');
+  await expect(retirementAge).toBeHidden();
+  await next.click();
+  await next.click();
+  await expect(page.getByRole('button', { name: 'Run simulation' })).toBeEnabled();
 });

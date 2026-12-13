@@ -98,7 +98,7 @@ class TestScenarioToYaml:
         """Test converting a basic scenario to YAML."""
         yaml_content = scenario_to_yaml(sample_scenario)
 
-        assert "My Retirement Plan" in yaml_content
+        assert yaml_content.splitlines()[0] == "# Eggnest Scenario: My Retirement Plan"
         assert "initial_capital: 1000000" in yaml_content
         assert "annual_spending: 60000" in yaml_content
         assert "current_age: 60" in yaml_content
