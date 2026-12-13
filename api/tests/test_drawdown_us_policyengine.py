@@ -924,8 +924,17 @@ def test_a_workplace_plan_withdrawal_gets_the_state_retirement_subtraction(state
     Island's retirement income subtraction (R.I. Gen. Laws 44-30-12(c)(9))
     cover 401(k) and 403(b) withdrawals but not IRA withdrawals, as
     PolicyEngine-US's source lists for them say. Single, born 1956, $24,000 of
-    Social Security: $20,000 from an IRA raises state tax, and the same from a
-    workplace plan adds none, whether it is the draw or another withdrawal."""
+    Social Security: $20,000 from an IRA raises state and local income tax,
+    and the same from a workplace plan adds none, whether it is the draw or
+    another withdrawal.
+
+    The test reads state plus local income tax. Since a release after 2.15.16,
+    PolicyEngine-US counts Maryland's county tax as local income tax, not state
+    (its changelog moved "NYC and Maryland county taxes from state income tax
+    aggregates into local income tax aggregates"). On 2.145.6 the IRA path's
+    $536.50 of Maryland state tax goes entirely to the senior tax credit
+    (Md. Code Tax-Gen. 10-754), so its state tax is nil and only the $375.72
+    county tax shows the IRA withdrawal being taxed."""
 
     def state_tax(draw: float, draw_account: str, other: float, kind: str) -> float:
         inputs = USDrawdownYearInput.model_validate(
@@ -942,7 +951,9 @@ def test_a_workplace_plan_withdrawal_gets_the_state_retirement_subtraction(state
                 "draw_amount": draw,
             }
         )
-        return float(ENGINE.evaluate(inputs, np.array([draw])).state_income_tax[0])
+        arrays = ENGINE.evaluate(inputs, np.array([draw]))
+        local = arrays.other_tax_parts["local_income_tax_before_refundable_credits"]
+        return float(arrays.state_income_tax[0] + local[0])
 
     assert state_tax(20_000.0, "ira", 0.0, "ira") > 100.0
     assert state_tax(20_000.0, "workplace_plan", 0.0, "ira") == pytest.approx(
