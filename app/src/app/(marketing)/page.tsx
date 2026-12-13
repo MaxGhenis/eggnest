@@ -7,6 +7,7 @@ export const metadata: Metadata = {
     "Monte Carlo simulation meets real tax law. See thousands of possible futures for your finances — the full range of possibilities.",
   alternates: { canonical: "/" },
   openGraph: {
+    siteName: "Eggnest",
     title: "Eggnest - Know if your money will last",
     description:
       "Monte Carlo simulation meets real tax law. See thousands of possible futures for your finances.",

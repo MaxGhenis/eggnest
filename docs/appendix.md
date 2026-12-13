@@ -80,7 +80,8 @@ Where:
 
 ### PolicyEngine Integration
 
-Eggnest uses PolicyEngine-US via `Microsimulation` with a custom `Dataset` class:
+Eggnest's US simulator uses the PolicyEngine-US `Simulation` API to calculate taxes.
+The legacy `DatasetTaxCalculator` uses `Microsimulation` with a custom `Dataset` class:
 
 ```python
 class MonteCarloDataset(Dataset):

@@ -4,7 +4,7 @@
  * before sending to the API.
  */
 
-import type { SimulationInput, Holding, HouseholdInput } from "./api";
+import type { SimulationInput, SpouseInput, Holding, HouseholdInput } from "./api";
 import {
   US_STATES,
   MIN_AGE,
@@ -16,6 +16,35 @@ import {
 export interface ValidationError {
   field: string;
   message: string;
+}
+
+export function isValidRetirementAge(age: number): boolean {
+  return Number.isInteger(age) && age >= MIN_AGE && age <= MAX_AGE;
+}
+
+export function validateSpouseEmployment(spouse: SpouseInput): ValidationError[] {
+  const errors: ValidationError[] = [];
+
+  if (!isValidRetirementAge(spouse.retirement_age)) {
+    errors.push({
+      field: "spouse.retirement_age",
+      message: `Spouse retirement age must be a whole number from ${MIN_AGE} to ${MAX_AGE}`,
+    });
+  } else if (spouse.employment_income > 0 && spouse.retirement_age <= spouse.age) {
+    errors.push({
+      field: "spouse.retirement_age",
+      message: "Spouse retirement age must be greater than spouse age when employment income is positive",
+    });
+  }
+
+  if (!Number.isFinite(spouse.employment_income) || spouse.employment_income < 0) {
+    errors.push({
+      field: "spouse.employment_income",
+      message: "Spouse employment income must be a finite number of 0 or greater",
+    });
+  }
+
+  return errors;
 }
 
 /**
@@ -141,19 +170,7 @@ export function validateSimulationInput(
       });
     }
 
-    if (spouse.retirement_age <= spouse.age) {
-      errors.push({
-        field: "spouse.retirement_age",
-        message: "Spouse retirement age must be greater than spouse age",
-      });
-    }
-
-    if (spouse.employment_income < 0) {
-      errors.push({
-        field: "spouse.employment_income",
-        message: "Spouse employment income must be 0 or greater",
-      });
-    }
+    errors.push(...validateSpouseEmployment(spouse));
   }
 
   return errors;
