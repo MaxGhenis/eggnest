@@ -130,11 +130,11 @@ class RMDExample:
 
 @dataclass
 class MortalitySummary:
-    """Mortality table summary statistics."""
-    male_life_expectancy_65: float = 0
-    female_life_expectancy_65: float = 0
-    male_prob_survive_85: float = 0
-    female_prob_survive_85: float = 0
+    """Rounded values from Eggnest's embedded survival curves starting at 65."""
+    male_life_expectancy_65: float = 18.2
+    female_life_expectancy_65: float = 20.8
+    male_prob_survive_85: float = 0.46
+    female_prob_survive_85: float = 0.58
 
     @property
     def male_le_fmt(self) -> str:
@@ -259,12 +259,6 @@ def compute_results() -> Results:
         r.rmd_example.divisor = get_rmd_divisor(75)
         r.rmd_example.rmd_amount = r.rmd_example.traditional_balance / r.rmd_example.divisor
 
-        # Mortality (hardcoded from SSA tables)
-        r.mortality.male_life_expectancy_65 = 18.2
-        r.mortality.female_life_expectancy_65 = 20.8
-        r.mortality.male_prob_survive_85 = 0.45
-        r.mortality.female_prob_survive_85 = 0.58
-
     except ImportError as e:
         print(f"Warning: Could not import simulation modules: {e}")
         print("Using placeholder values")
@@ -278,7 +272,6 @@ def compute_results() -> Results:
         )
         r.bracket_inflation = TaxBracketInflation(100000, 16950, 15140, 11919)
         r.rmd_example = RMDExample(75, 300000, 24.6, 12195)
-        r.mortality = MortalitySummary(18.2, 20.8, 0.45, 0.58)
 
     return r
 
