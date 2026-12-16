@@ -172,8 +172,7 @@ def _sources() -> list[ModelSource]:
             name="Eggnest's embedded mortality assumptions (unknown source)",
             notes=(
                 "Eggnest uses these rates to simulate survival for individuals "
-                "and couples. No SSA period life table edition checked matches "
-                "the embedded rates (issue #35)."
+                "and couples. Their source is unidentified (issue #35)."
             ),
         ),
         ModelSource(
