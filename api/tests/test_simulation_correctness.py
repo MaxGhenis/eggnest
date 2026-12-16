@@ -2,9 +2,11 @@
 
 import numpy as np
 import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
 from eggnest.holdings import HoldingsTracker
-from eggnest.models import Holding, SimulationInput, SpouseInput
+from eggnest.models import AnnuityInput, Holding, SimulationInput, SpouseInput
 from eggnest.returns import generate_blended_returns
 from eggnest.simulation import MonteCarloSimulator, _household_social_security
 
@@ -30,6 +32,161 @@ def _flat_market_input(**overrides) -> SimulationInput:
     }
     base.update(overrides)
     return SimulationInput(**base)
+
+
+def _run_with_gain_taxes(simulator, federal_rate=0.0, state_rate=0.0):
+    """Use deterministic taxes on realized gains only, zero by default."""
+
+    def calculate_batch_taxes(
+        capital_gains_array,
+        social_security_array,
+        ages,
+        filing_status="SINGLE",
+        dividend_income_array=None,
+        employment_income_array=None,
+        year=None,
+    ):
+        federal = capital_gains_array * federal_rate
+        state = capital_gains_array * state_rate
+        return {
+            "federal_income_tax": federal,
+            "state_income_tax": state,
+            "taxable_income": capital_gains_array,
+            "total_tax": federal + state,
+            "effective_tax_rate": np.where(
+                capital_gains_array > 0, federal_rate + state_rate, 0.0
+            ),
+        }
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            simulator.tax_calc, "calculate_batch_taxes", calculate_batch_taxes
+        )
+        return simulator.run()
+
+
+class TestFundedWithdrawals:
+    def test_spending_exceeds_portfolio(self):
+        params = _flat_market_input(
+            initial_capital=10_000, annual_spending=12_000, max_age=68
+        )
+        simulator = MonteCarloSimulator(params)
+        result = _run_with_gain_taxes(simulator)
+
+        np.testing.assert_array_equal(simulator._failure_year, 1)
+        assert result.success_rate == 0
+        assert result.median_depletion_age == 66
+        assert [row.withdrawal for row in result.year_breakdown] == [10_000, 0, 0]
+        assert [row.net_income for row in result.year_breakdown] == [10_000, 0, 0]
+        assert result.total_withdrawn_median == 10_000
+
+    @settings(max_examples=12)
+    @example(capital=5_000, spending=2_000, years=4)
+    @example(capital=6_000, spending=2_000, years=3)
+    @given(
+        capital=st.integers(1, 50_000),
+        spending=st.integers(1, 20_000),
+        years=st.integers(1, 6),
+    )
+    def test_flat_market_conserves_cash(self, capital, spending, years):
+        params = _flat_market_input(
+            initial_capital=capital, annual_spending=spending, max_age=65 + years
+        )
+        simulator = MonteCarloSimulator(params)
+        result = _run_with_gain_taxes(simulator)
+
+        # The old balance floor marked even an exact spend-down as failure.
+        failure_year = min((capital + spending - 1) // spending, years + 1)
+        np.testing.assert_array_equal(simulator._failure_year, failure_year)
+        assert result.success_rate == float(failure_year > years)
+        expected_age = 65 + failure_year if failure_year <= years else None
+        assert result.median_depletion_age == expected_age
+
+        # Every path has identical zero growth, so the reported median draw
+        # must reconcile every path's opening and closing balances each year.
+        starts = simulator._paths[:, :-1]
+        ends = simulator._paths[:, 1:]
+        withdrawals = np.array([row.withdrawal for row in result.year_breakdown])
+        assert np.all(withdrawals <= starts)
+        np.testing.assert_array_equal(ends, starts - withdrawals)
+        assert np.all(ends >= 0)
+        np.testing.assert_array_equal(simulator._total_withdrawn, withdrawals.sum())
+
+    def test_growth_and_taxes_on_partially_funded_paths(self):
+        params = _flat_market_input(
+            initial_capital=10_000, annual_spending=8_000, max_age=67
+        )
+        # Some paths cannot cover spending, some fall short only on taxes,
+        # and the remainder keep the simulation running after the others fail.
+        growth = np.zeros((params.n_simulations, 2))
+        growth[:60, 0] = -0.5
+        growth[60:80, 0] = -0.125
+        growth[80:, 0] = 1.0
+        simulator = MonteCarloSimulator(
+            params, return_paths=(growth, np.zeros_like(growth))
+        )
+        result = _run_with_gain_taxes(simulator, federal_rate=0.10, state_rate=0.05)
+
+        np.testing.assert_array_equal(simulator._failure_year, [1] * 80 + [3] * 20)
+        assert result.success_rate == 0.2
+        assert result.median_depletion_age == 66
+        first, second = result.year_breakdown
+        assert first.federal_tax == 500
+        assert first.state_tax == 250
+        assert first.total_tax == result.total_taxes_median == 750
+        assert first.withdrawal == 5_000
+        assert first.net_income == 4_250
+        assert second.withdrawal == second.net_income == second.total_tax == 0
+        np.testing.assert_array_equal(
+            simulator._total_withdrawn, [5_000] * 60 + [8_750] * 20 + [18_400] * 20
+        )
+        np.testing.assert_array_equal(
+            simulator._total_taxes, [750] * 60 + [1_200] * 20 + [2_400] * 20
+        )
+
+
+class TestInitialWithdrawalRate:
+    @pytest.mark.parametrize(
+        ("primary_age", "primary_start", "spouse_age", "spouse_start", "expected_ss"),
+        [(62, 70, 65, 65, 12_000), (65, 65, 62, 70, 24_000)],
+    )
+    def test_only_counts_claimed_benefits(
+        self, primary_age, primary_start, spouse_age, spouse_start, expected_ss
+    ):
+        params = _flat_market_input(
+            current_age=primary_age,
+            max_age=primary_age + 1,
+            social_security_monthly=2_000,
+            social_security_start_age=primary_start,
+            filing_status="married_filing_jointly",
+            has_spouse=True,
+            spouse=SpouseInput(
+                age=spouse_age,
+                social_security_monthly=1_000,
+                social_security_start_age=spouse_start,
+            ),
+        )
+        result = _run_with_gain_taxes(MonteCarloSimulator(params))
+        first = result.year_breakdown[0]
+        assert first.social_security == expected_ss
+        assert result.initial_withdrawal_rate == pytest.approx(
+            100 * first.withdrawal / params.total_capital
+        )
+
+    def test_zero_year_fixed_annuity_excludes_payments_but_counts_pension(self):
+        params = _flat_market_input(
+            max_age=66,
+            pension_annual=5_000,
+            has_annuity=True,
+            annuity=AnnuityInput(
+                annuity_type="fixed_period", monthly_payment=1_000, guarantee_years=0
+            ),
+        )
+        result = _run_with_gain_taxes(MonteCarloSimulator(params))
+        first = result.year_breakdown[0]
+        assert first.annuity == 0
+        assert first.pension == 5_000
+        assert result.initial_withdrawal_rate == pytest.approx(3.5)
 
 
 class TestMortalityAccounting:

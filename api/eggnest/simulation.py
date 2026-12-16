@@ -196,29 +196,7 @@ class MonteCarloSimulator:
             # silently drop spouse income from the household.
             spouse_alive = either_alive if (p.has_spouse and p.spouse) else None
 
-        # Calculate initial withdrawal rate for reporting
-        guaranteed_income = (
-            p.social_security_monthly * 12
-            + p.pension_annual
-            + (p.employment_income if p.current_age < p.retirement_age else 0)
-        )
-        if p.has_spouse and p.spouse:
-            guaranteed_income += (
-                p.spouse.social_security_monthly * 12
-                + p.spouse.pension_annual
-                + (
-                    p.spouse.employment_income
-                    if p.spouse.age < p.spouse.retirement_age
-                    else 0
-                )
-            )
-        if p.has_annuity and p.annuity:
-            guaranteed_income += p.annuity.monthly_payment * 12
-
-        initial_net_need = max(0, annual_spending - guaranteed_income)
-        initial_withdrawal_rate = (
-            (initial_net_need / p.total_capital * 100) if p.total_capital > 0 else 0
-        )
+        initial_withdrawal_rate = 0.0
 
         # Yield initial progress
         yield ("progress", 0, n_years, "Preparing simulation")
@@ -350,6 +328,11 @@ class MonteCarloSimulator:
             total_guaranteed = (
                 employment_total + ss_income + pension_total + annuity_income
             )
+            if year == 0 and p.total_capital > 0:
+                # Everyone starts alive, so guaranteed income is identical
+                # across paths. The initial rate excludes dividends and taxes.
+                initial_net_need = max(0.0, annual_spending - total_guaranteed[0])
+                initial_withdrawal_rate = initial_net_need / p.total_capital * 100
 
             # Total income including dividends reduces withdrawal needs
             total_income_for_spending = total_guaranteed + dividends
@@ -411,7 +394,15 @@ class MonteCarloSimulator:
                 new_value = self.tracker.total_balance
 
             else:
-                # Legacy mode: simplified tax treatment (all withdrawals as capital gains)
+                # Legacy mode pays dividends as income. Price growth comes
+                # before withdrawals and cannot wipe out more than the balance.
+                price_return = np.maximum(-1.0, price_growth[:, year])
+                growth = np.where(alive, current_value * price_return, 0.0)
+                available = current_value + growth
+
+                # Unfunded spending realizes no gains. As in holdings mode,
+                # estimate tax once, without taxing the extra draw for tax.
+                funded_need = np.minimum(net_need, available)
                 yield (
                     "progress",
                     year + 0.35,
@@ -419,7 +410,7 @@ class MonteCarloSimulator:
                     "Calculating PolicyEngine taxes",
                 )
                 tax_results = self.tax_calc.calculate_batch_taxes(
-                    capital_gains_array=np.asarray(net_need).flatten(),
+                    capital_gains_array=funded_need,
                     social_security_array=np.asarray(ss_income).flatten(),
                     ages=np.full(n_sims, current_age),
                     filing_status=p.filing_status,
@@ -430,14 +421,8 @@ class MonteCarloSimulator:
                 estimated_taxes = np.asarray(tax_results["total_tax"]).flatten()
                 estimated_taxes = np.where(alive, np.maximum(0, estimated_taxes), 0.0)
 
-                net_need = np.asarray(net_need).flatten()
-                dividends = np.asarray(dividends).flatten()
-                gross_withdrawal = net_need + estimated_taxes
-
-                # Portfolio dynamics - price returns only, dividends are income
-                # not growth. Dead paths freeze at their value at death.
-                growth = np.where(alive, current_value * price_growth[:, year], 0.0)
-                new_value = current_value + growth - gross_withdrawal
+                gross_withdrawal = np.minimum(available, funded_need + estimated_taxes)
+                new_value = available - gross_withdrawal
 
             # Track depletion
             depleted = (current_value > 0) & (new_value <= 0)
