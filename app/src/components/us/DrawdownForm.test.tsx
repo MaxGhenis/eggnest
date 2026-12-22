@@ -4,7 +4,6 @@ import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import {
   EXAMPLE_FORM,
-  GOVERNMENT_PENSION_LABEL,
   NEW_SPOUSE,
   PENSION_LABEL,
   governmentPensionHint,
@@ -250,21 +249,29 @@ describe("DrawdownForm", () => {
     const { onChange } = renderForm({ ...JOINT, state: "NY" });
     for (const name of ["Your income in 2026, before you draw", "Your spouse’s income in 2026"]) {
       const income = within(screen.getByRole("group", { name }));
-      expect(income.getByLabelText(GOVERNMENT_PENSION_LABEL)).toHaveAccessibleDescription(
+      expect(income.getByLabelText("Government pensions")).toHaveAccessibleDescription(
         governmentPensionHint("NY"),
       );
       expect(income.getByLabelText(PENSION_LABEL)).toHaveAccessibleDescription(pensionHint("NY"));
     }
-    type(screen.getAllByLabelText(GOVERNMENT_PENSION_LABEL)[0], "50000");
+    type(screen.getAllByLabelText("Government pensions")[0], "50000");
     expect(onChange).toHaveBeenLastCalledWith({
       you: { ...EXAMPLE_FORM.you, government_pension_income: 50_000 },
     });
     cleanup();
     renderForm({ state: "MO" });
-    expect(screen.getByLabelText(GOVERNMENT_PENSION_LABEL)).toHaveAccessibleDescription(
+    expect(screen.getByLabelText("Government pensions")).toHaveAccessibleDescription(
       governmentPensionHint("MO"),
     );
     expect(screen.getByLabelText(PENSION_LABEL)).toHaveAccessibleDescription(pensionHint("MO"));
+    // Alabama exempts a private defined benefit pension too, so the field that
+    // takes it can't be called "Government pensions" (A2).
+    cleanup();
+    renderForm({ state: "AL" });
+    expect(screen.queryByLabelText("Government pensions")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Defined benefit pensions")).toHaveAccessibleDescription(
+      governmentPensionHint("AL"),
+    );
   });
 
   it("gives the form the id the page's jump link targets", () => {

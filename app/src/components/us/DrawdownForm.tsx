@@ -9,11 +9,11 @@ import type {
   USTraditionalAccount,
 } from "../../lib/api-us-drawdown";
 import {
-  GOVERNMENT_PENSION_LABEL,
   PENSION_LABEL,
   STATES,
   drawLimitNote,
   governmentPensionHint,
+  governmentPensionLabel,
   inputsFrom,
   pensionHint,
   type USDrawdownForm,
@@ -103,7 +103,7 @@ function PersonIncome({
   onChange,
 }: {
   person: USDrawdownPerson;
-  /** The household's state, which decides whose government pensions go where. */
+  /** The household's state, which decides which pensions go where. */
   state: string;
   onChange: (update: Partial<USDrawdownPerson>) => void;
 }) {
@@ -124,7 +124,7 @@ function PersonIncome({
         onChange={(pension_income) => onChange({ pension_income })}
       />
       <NumberField
-        label={GOVERNMENT_PENSION_LABEL}
+        label={governmentPensionLabel(state)}
         hint={governmentPensionHint(state)}
         prefix="$"
         value={person.government_pension_income}

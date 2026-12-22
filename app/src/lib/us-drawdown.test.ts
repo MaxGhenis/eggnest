@@ -49,10 +49,10 @@ import {
   coverageSubject,
   markedCoverageNotes,
   medicareSurchargeAt,
-  GOVERNMENT_PENSION_LABEL,
   PENSION_LABEL,
   STATES,
   governmentPensionHint,
+  governmentPensionLabel,
   pensionHint,
   outcomeAt,
   programChanges,
@@ -1434,8 +1434,12 @@ describe("pension hints", () => {
   // the exclusion private pensions get (N.Y. Tax Law 612(c)(3), (3-a)), so a
   // California pension entered as a government pension understated New York tax
   // by $1,023. Missouri treats any state's government pension as its own (Mo.
-  // Rev. Stat. 143.124), and Alabama exempts defined benefit pensions whoever
-  // pays them (Ala. Admin. Code 810-3-19-.04).
+  // Rev. Stat. 143.124).
+  // A2: five more states' exemptions turn on something else, and PolicyEngine-US
+  // gives the exemption to whatever the government field holds. On a $50,000
+  // pension, the field the old hint named made state tax wrong by about $741 (a
+  // FERS annuity in Minnesota) to $1,817 (a private defined benefit pension in
+  // Alabama). Each state's law is beside STATE_PENSIONS in us-drawdown.ts.
   it("asks for the federal government's and the state's own pensions as government pensions", () => {
     expect(governmentPensionHint("NY")).toBe(
       "Pensions from the federal government, or from New York and its local governments, which some states tax differently from private pensions. Enter another state’s government pension under Pensions and annuities.",
@@ -1451,39 +1455,67 @@ describe("pension hints", () => {
     );
   });
 
-  it("asks for any government's pension as a government pension in Missouri and Alabama", () => {
+  it("asks for any government's pension as a government pension in Missouri", () => {
     expect(governmentPensionHint("MO")).toBe(
       "Pensions from the federal government or from any state or local government. Missouri taxes another state’s government pension as it does its own.",
     );
+  });
+
+  it("asks for any employer's defined benefit pension in Alabama, under that name", () => {
+    expect(governmentPensionLabel("AL")).toBe("Defined benefit pensions");
     expect(governmentPensionHint("AL")).toBe(
-      "Pensions from the federal government or from any state or local government. Alabama exempts defined benefit pensions whichever government pays them.",
+      "Any defined benefit pension, from a government or a private employer. Alabama doesn’t tax them.",
     );
-    for (const state of ["MO", "AL"]) {
-      expect(pensionHint(state)).toBe("The taxable part of private pensions and annuities.");
-    }
+    expect(pensionHint("AL")).toBe(
+      "The taxable part of your pensions and annuities, except those you enter under Defined benefit pensions.",
+    );
+  });
+
+  it.each([
+    [
+      "NE",
+      "Only a federal CSRS annuity or military retired pay. Enter FERS, state and local pensions under Pensions and annuities.",
+    ],
+    [
+      "ID",
+      "Only a CSRS or older Foreign Service annuity, military retired pay, or a pension from Idaho’s firefighters’ fund or a closed city police fund. Enter FERS, PERSI and other pensions under Pensions and annuities.",
+    ],
+    [
+      "MN",
+      "Only military retired pay, or a pension from government work that didn’t pay into Social Security or from a state that exempts Minnesota’s pensions. Enter FERS and other pensions under Pensions and annuities.",
+    ],
+  ])("keeps a FERS annuity out of %s's government pensions", (state, hint) => {
+    expect(governmentPensionLabel(state)).toBe("Government pensions");
+    expect(governmentPensionHint(state)).toBe(hint);
+    expect(hint).toMatch(/Enter FERS.* under Pensions and annuities\.$/);
+  });
+
+  it("takes other states' pensions that Massachusetts exempts too", () => {
+    expect(governmentPensionHint("MA")).toBe(
+      "Pensions from the federal government, from Massachusetts and its local governments, or from another state that has no income tax or doesn’t tax Massachusetts’s public pensions. Enter other states’ pensions under Pensions and annuities.",
+    );
   });
 
   it("names the state and sends other states' pensions to the ordinary field everywhere else", () => {
     expect(PENSION_LABEL).toBe("Pensions and annuities");
-    expect(GOVERNMENT_PENSION_LABEL).toBe("Government pensions");
-    fc.assert(
-      fc.property(fc.constantFrom(...STATES), ({ code, name }) => {
-        const hint = governmentPensionHint(code);
-        const ordinary = pensionHint(code);
-        if (code === "MO" || code === "AL") {
-          expect(hint).toContain("any state or local government");
-          expect(hint).not.toContain(PENSION_LABEL);
-          expect(ordinary).not.toContain("government");
-        } else {
-          expect(hint).toContain(
-            code === "DC" ? "the District of Columbia" : `${name} and its local governments`,
-          );
-          expect(hint).toContain(`pension under ${PENSION_LABEL}.`);
-          expect(ordinary).toContain("governments.");
-        }
-      }),
-      { numRuns: STATES.length * 3 },
-    );
+    const ownRules = ["AL", "ID", "MA", "MN", "MO", "NE"];
+    for (const { code, name } of STATES) {
+      const hint = governmentPensionHint(code);
+      const ordinary = pensionHint(code);
+      if (ownRules.includes(code)) {
+        // The two fields split pensions by what the first asks for.
+        expect(ordinary).toBe(
+          `The taxable part of your pensions and annuities, except those you enter under ${governmentPensionLabel(code)}.`,
+        );
+        continue;
+      }
+      expect(governmentPensionLabel(code)).toBe("Government pensions");
+      expect(hint).toContain(
+        code === "DC" ? "the District of Columbia" : `${name} and its local governments`,
+      );
+      expect(hint).toContain(`pension under ${PENSION_LABEL}.`);
+      expect(ordinary).toContain("governments.");
+    }
   });
 });
 

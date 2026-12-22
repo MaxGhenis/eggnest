@@ -968,31 +968,61 @@ function labelOf(
   }
 }
 
-/** The form's labels for the two pension fields, which their hints name. */
+/** The label of the form's ordinary pension field, which the other's hint names. */
 export const PENSION_LABEL = "Pensions and annuities";
-export const GOVERNMENT_PENSION_LABEL = "Government pensions";
 
 /**
- * States that tax a pension from any state's government as they do one from
- * their own: Missouri (Mo. Rev. Stat. 143.124) and Alabama, which exempts
- * defined benefit pensions whoever pays them (Ala. Admin. Code 810-3-19-.04).
- * Elsewhere a state that favors government pensions favors its own and the
- * federal government's, as New York does (N.Y. Tax Law 612(c)(3), (3-a)), and
- * PolicyEngine-US reads the government pension field that way.
+ * What the government pension field takes in states whose exemption isn't for
+ * federal pensions and the state's own. PolicyEngine-US exempts what this field
+ * holds, up to any limit, and taxes the ordinary field, so each hint asks for
+ * the pensions the state's law exempts:
+ * - Alabama: defined benefit plans, private ones too (Ala. Admin. Code
+ *   810-3-19-.04(1)).
+ * - Idaho: Idaho Code 63-3022A(1). The PERSI Base Plan and FERS don't qualify.
+ * - Massachusetts: M.G.L. c. 62 s. 2(a)(2)(E), and DOR's page on out-of-state
+ *   government pensions.
+ * - Minnesota: Minn. Stat. 290.0132 subds. 21 and 34(c).
+ * - Missouri: any government's (Mo. Rev. Stat. 143.124).
+ * - Nebraska: Neb. Rev. Stat. 77-2716(15), (20).
  */
-const ANY_GOVERNMENTS_PENSION: Record<string, string> = {
-  MO: "Missouri taxes another state’s government pension as it does its own.",
-  AL: "Alabama exempts defined benefit pensions whichever government pays them.",
+const STATE_PENSIONS: Record<string, { label?: string; hint: string }> = {
+  AL: {
+    label: "Defined benefit pensions",
+    hint: "Any defined benefit pension, from a government or a private employer. Alabama doesn’t tax them.",
+  },
+  ID: {
+    hint: `Only a CSRS or older Foreign Service annuity, military retired pay, or a pension from Idaho’s firefighters’ fund or a closed city police fund. Enter FERS, PERSI and other pensions under ${PENSION_LABEL}.`,
+  },
+  MA: {
+    hint: `Pensions from the federal government, from Massachusetts and its local governments, or from another state that has no income tax or doesn’t tax Massachusetts’s public pensions. Enter other states’ pensions under ${PENSION_LABEL}.`,
+  },
+  MN: {
+    hint: `Only military retired pay, or a pension from government work that didn’t pay into Social Security or from a state that exempts Minnesota’s pensions. Enter FERS and other pensions under ${PENSION_LABEL}.`,
+  },
+  MO: {
+    hint: "Pensions from the federal government or from any state or local government. Missouri taxes another state’s government pension as it does its own.",
+  },
+  NE: {
+    hint: `Only a federal CSRS annuity or military retired pay. Enter FERS, state and local pensions under ${PENSION_LABEL}.`,
+  },
 };
+
+/** The label of the form's other pension field, in the household's state. */
+export function governmentPensionLabel(state: string): string {
+  return STATE_PENSIONS[state]?.label ?? "Government pensions";
+}
 
 function stateName(code: string): string {
   return STATES.find((state) => state.code === code)?.name ?? code;
 }
 
-/** Which government pensions the government pension field takes, in the household's state. */
+/**
+ * Which pensions the government pension field takes, in the household's state.
+ * Most states that favor government pensions favor the federal government's and
+ * their own, as New York does (N.Y. Tax Law 612(c)(3), (3-a)).
+ */
 export function governmentPensionHint(state: string): string {
-  const any = ANY_GOVERNMENTS_PENSION[state];
-  if (any) return `Pensions from the federal government or from any state or local government. ${any}`;
+  if (STATE_PENSIONS[state]) return STATE_PENSIONS[state].hint;
   const taxed = "which some states tax differently from private pensions.";
   if (state === "DC") {
     return `Pensions from the federal government or the District of Columbia, ${taxed} Enter a state government’s pension under ${PENSION_LABEL}.`;
@@ -1002,7 +1032,9 @@ export function governmentPensionHint(state: string): string {
 
 /** What the ordinary pension field takes, in the household's state. */
 export function pensionHint(state: string): string {
-  if (ANY_GOVERNMENTS_PENSION[state]) return "The taxable part of private pensions and annuities.";
+  if (STATE_PENSIONS[state]) {
+    return `The taxable part of your pensions and annuities, except those you enter under ${governmentPensionLabel(state)}.`;
+  }
   const others = state === "DC" ? "state governments" : "other states’ governments";
   return `The taxable part of private pensions and annuities, and of pensions from ${others}.`;
 }
