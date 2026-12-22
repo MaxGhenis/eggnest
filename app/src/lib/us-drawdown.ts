@@ -498,21 +498,34 @@ export function coverageLost(
 
 export interface RequiredMinimumAtDraw {
   withdrawn: number;
+  /** What withdrawals leave of the minimum, before any conversion counts toward it. */
+  outstanding: number;
   shortfall: number;
   excise: number;
 }
 
-/** A required minimum against the draw on the page, which can be newer than the API's. */
+/**
+ * A required minimum against the draw on the page, which can be newer than the
+ * API's, in whole cents. The first money out of a traditional IRA each year is
+ * the minimum, even money on its way to a Roth IRA (26 CFR 1.408A-4 Q&A-6), so
+ * a conversion counts toward what withdrawals leave.
+ */
 export function requiredMinimumAt(
   minimum: USRequiredMinimum,
   inputs: USDrawdownYearInput,
 ): RequiredMinimumAtDraw {
   const drawsHere = inputs.draw_source === "traditional" && inputs.draw_owner === minimum.person;
-  const withdrawn = minimum.other_withdrawals + (drawsHere ? inputs.draw_amount : 0);
-  const shortfall = Math.max(minimum.amount - withdrawn, 0);
+  const withdrawn = pennies(minimum.other_withdrawals) + (drawsHere ? pennies(inputs.draw_amount) : 0);
+  const outstanding = Math.max(pennies(minimum.amount) - withdrawn, 0);
+  const shortfall = Math.max(outstanding - pennies(minimum.roth_conversion), 0);
   // A first-year shortfall can still be taken by April 1, 2027 (26 CFR 54.4974-1(f)).
-  const excise = minimum.first_year ? 0 : shortfall * minimum.excise_tax_rate;
-  return { withdrawn, shortfall, excise };
+  const excise = minimum.first_year ? 0 : Math.round(shortfall * minimum.excise_tax_rate);
+  return {
+    withdrawn: withdrawn / 100,
+    outstanding: outstanding / 100,
+    shortfall: shortfall / 100,
+    excise: excise / 100,
+  };
 }
 
 const MONTHS = [
@@ -545,21 +558,21 @@ export function describeRequiredMinimum(
   const spouse = minimum.person === "spouse";
   const when = minimum.first_year ? `for 2026, by ${dateInWords(minimum.due_by)}` : "in 2026";
   const opening =
-    `${spouse ? "Your spouse" : "You"} must take at least ${dollars(minimum.amount)} from ` +
+    `${spouse ? "Your spouse" : "You"} must take at least ${drawDollars(minimum.amount)} from ` +
     `traditional IRAs ${when}. We divide ${spouse ? "their" : "your"} ` +
-    `${dollars(minimum.balance)} balance at the end of 2025 by ${minimum.divisor}, ` +
+    `${drawDollars(minimum.balance)} balance at the end of 2025 by ${minimum.divisor}, ` +
     `the IRS Uniform Lifetime Table’s factor for age ${minimum.age}, as if that whole ` +
-    "balance sat in IRAs. " +
-    // IRA minimums can come from any of the owner's IRAs (26 CFR 1.408-8(e)) and
-    // 403(b) minimums from any of their 403(b)s (1.403(b)-6(e)(7)), but neither
-    // from the other (1.408-8(e)(3)); other employer plans each pay their own
-    // (1.401(a)(9)-1(a)(2)). The API leaves out the minimum of anyone whose
-    // withdrawals come from a workplace plan.
-    `${spouse ? "They" : "You"} can take an IRA’s minimum from any of ` +
-    `${spouse ? "their" : "your"} IRAs and a 403(b)’s from any of ` +
-    `${spouse ? "their" : "your"} 403(b)s, but not one from the other, and each 401(k) ` +
-    "or other employer plan must pay out its own.";
-  if (Math.round(atDraw.shortfall) <= 0) {
+    "balance sat in traditional IRAs. " +
+    // An IRA's minimum can come from any traditional IRA the person owns, but
+    // not from an inherited or a Roth IRA (26 CFR 1.408-8(e)(2), (3)). A
+    // 403(b)'s can come from any of their 403(b)s (1.403(b)-6(e)(7)), and other
+    // employer plans each pay their own (1.401(a)(9)-1(a)(2)). The API leaves
+    // out the minimum of anyone whose withdrawals come from a workplace plan.
+    `${spouse ? "They" : "You"} can take it from any traditional IRA ${spouse ? "they" : "you"} own, ` +
+    "but not from a Roth IRA, an inherited IRA or a workplace plan. A 403(b)’s minimum can come " +
+    `from any of ${spouse ? "their" : "your"} own 403(b)s, and each 401(k) or other employer plan ` +
+    "must pay out its own.";
+  if (atDraw.outstanding === 0) {
     const fromDraw =
       inputs.draw_source === "traditional" &&
       inputs.draw_owner === minimum.person &&
@@ -573,14 +586,15 @@ export function describeRequiredMinimum(
           : `${others.charAt(0).toUpperCase()}${others.slice(1)} cover it.`;
     return [opening, cover];
   }
+  if (convertsMinimum(atDraw)) return [opening, describeShortfall(minimum, atDraw)];
   const taking =
-    Math.round(atDraw.withdrawn) > 0
-      ? `Withdrawals of ${dollars(atDraw.withdrawn)} fall`
-      : "Withdrawing nothing falls";
+    atDraw.withdrawn > 0
+      ? `Withdrawals of ${drawDollars(atDraw.withdrawn)} fall`
+      : "Taking nothing from traditional IRAs falls";
   if (minimum.first_year) {
     return [
       opening,
-      `${taking} ${dollars(atDraw.shortfall)} short. It’s ${spouse ? "their" : "your"} first ` +
+      `${taking} ${drawDollars(atDraw.shortfall)} short. It’s ${spouse ? "their" : "your"} first ` +
         `required minimum, so ${spouse ? "they" : "you"} can take the rest by ` +
         `${dateInWords(minimum.due_by)} and owe no excise tax. We count only what ` +
         `${spouse ? "they take" : "you take"} in 2026.`,
@@ -588,29 +602,40 @@ export function describeRequiredMinimum(
   }
   return [
     opening,
-    `${taking} ${dollars(atDraw.shortfall)} short, so ${spouse ? "your spouse would" : "you’d"} ` +
-      `owe an excise tax of ${dollars(atDraw.excise)} ` +
+    `${taking} ${drawDollars(atDraw.shortfall)} short, so ${spouse ? "your spouse would" : "you’d"} ` +
+      `owe an excise tax of ${drawDollars(atDraw.excise)} ` +
       `(${Math.round(minimum.excise_tax_rate * 100)}% of the shortfall). ` +
       "We leave it out of money to spend.",
   ];
 }
 
-/** The warning beside the headline when a draw leaves a required minimum short. */
+/** Whether money meant for a Roth conversion is the year's minimum, which can't be converted. */
+function convertsMinimum(atDraw: RequiredMinimumAtDraw): boolean {
+  return atDraw.outstanding > atDraw.shortfall;
+}
+
+/** The warning beside the headline when withdrawals leave some of a required minimum. */
 export function describeShortfall(
   minimum: USRequiredMinimum,
   atDraw: RequiredMinimumAtDraw,
 ): string {
   const spouse = minimum.person === "spouse";
-  if (minimum.first_year) {
-    const short = spouse
-      ? `Your spouse would fall ${dollars(atDraw.shortfall)} short of their first required minimum.`
-      : `You’d fall ${dollars(atDraw.shortfall)} short of your first required minimum.`;
-    return `${short} ${spouse ? "They" : "You"} can take the rest by ${dateInWords(minimum.due_by)} and owe no excise tax.`;
-  }
-  const short = spouse
-    ? `Your spouse would fall ${dollars(atDraw.shortfall)} short of their required minimum`
-    : `You’d fall ${dollars(atDraw.shortfall)} short of your required minimum`;
-  return `${short} and owe an excise tax of ${dollars(atDraw.excise)}, which we leave out of money to spend.`;
+  const whose = spouse ? "their" : "your";
+  const first = convertsMinimum(atDraw)
+    ? `Withdraw ${drawDollars(atDraw.outstanding)} more from ${spouse ? "your spouse’s" : "your"} ` +
+      `traditional IRAs before ${spouse ? "they" : "you"} convert. The first money out each year ` +
+      `counts as ${whose} required minimum, and a minimum can’t go into a Roth IRA.`
+    : "";
+  if (atDraw.shortfall === 0) return first;
+  const who = first
+    ? `${first} Even counting the conversion, ${spouse ? "your spouse would" : "you’d"}`
+    : spouse
+      ? "Your spouse would"
+      : "You’d";
+  const short = `${who} fall ${drawDollars(atDraw.shortfall)} short of ${whose}`;
+  return minimum.first_year
+    ? `${short} first required minimum. ${spouse ? "They" : "You"} can take the rest by ${dateInWords(minimum.due_by)} and owe no excise tax.`
+    : `${short} required minimum and owe an excise tax of ${drawDollars(atDraw.excise)}, which we leave out of money to spend.`;
 }
 
 /**

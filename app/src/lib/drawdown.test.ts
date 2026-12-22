@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import ukRecorded from "../test/fixtures/uk-drawdown-recorded.json";
 import usRecorded from "../test/fixtures/us-drawdown-recorded.json";
-import { ApiError, NetworkError, SimulationError, TimeoutError } from "./api";
+import { ApiError, NetworkError, SimulationError, TimeoutError, ValidationError } from "./api";
 import {
   bandRangeIn,
   drawLimitNote,
@@ -903,6 +903,18 @@ describe("failureMessage", () => {
     [new SimulationError("bug", 500), "The calculator couldn’t work out this year. Try again, or change a figure."],
     [new ApiError("bad", 422), "The calculator couldn’t work out this year. Try again, or change a figure."],
     [new Error("other"), "We couldn’t work this out. Try again."],
+    // The API says why it refuses a household (Pydantic puts "Value error, "
+    // before a validator's own sentence), such as a Roth conversion that would
+    // take the year's required minimum (A1).
+    [
+      new ValidationError("Value error, Enter a conversion of at most $245,000.00.", undefined, undefined, 422),
+      "Enter a conversion of at most $245,000.00.",
+    ],
+    // Pydantic's other messages name a field's type or range, not what to do.
+    [
+      new ValidationError("Input should be a valid number", undefined, undefined, 422),
+      "The calculator couldn’t work out this year. Try again, or change a figure.",
+    ],
   ])("words %s", (error, message) => {
     expect(failureMessage(error)).toBe(message);
   });

@@ -82,9 +82,13 @@ import {
 // - Medicare's later surcharge at any draw is one the API gave at a row, never
 //   a figure between two (A5): the premium is flat between income lines (42
 //   USC 1395r(i)(3)(C)).
-// - A required minimum's shortfall never goes below zero, and withdrawals plus
-//   the shortfall always reach the minimum. Its excise tax is 25% of the
-//   shortfall, except in the first year, when it is nothing.
+// - A required minimum's shortfall never goes below zero, and in whole cents
+//   withdrawals, what a conversion counts toward the minimum and the shortfall
+//   always reach it. A conversion counts only toward what withdrawals leave (26
+//   CFR 1.408A-4 Q&A-6; A1). Its excise tax is 25% of the shortfall, except in
+//   the first year, when it is nothing.
+// - The page says withdrawals cover a minimum exactly when, in whole cents,
+//   they do (A8).
 // - The draw never exceeds what the chosen source holds, which for a traditional
 //   draw is the balance less the owner's other withdrawals and Roth conversion,
 //   and for a Roth draw the balance with that conversion (A7), as the API works
@@ -423,6 +427,8 @@ function minimum(overrides: Partial<USRequiredMinimum> = {}): USRequiredMinimum 
     amount: 10_000,
     other_withdrawals: 0,
     withdrawn: 0,
+    roth_conversion: 0,
+    conversion_as_minimum: 0,
     shortfall: 10_000,
     first_year: false,
     due_by: "2026-12-31",
@@ -433,34 +439,71 @@ function minimum(overrides: Partial<USRequiredMinimum> = {}): USRequiredMinimum 
 }
 
 describe("requiredMinimumAt", () => {
-  it("never falls below zero and always reaches the minimum", () => {
+  it("reaches the minimum to the cent, and says it's covered exactly when withdrawals reach it", () => {
+    const cents = (max: number) => fc.integer({ min: 0, max });
     fc.assert(
       fc.property(
-        fc.integer({ min: 1, max: 200_000 }),
-        fc.integer({ min: 0, max: 50_000 }),
-        fc.integer({ min: 0, max: 300_000 }),
-        fc.constantFrom("traditional", "roth", "taxable", "cash"),
-        (amount, other, draw, source) => {
-          const atDraw = requiredMinimumAt(minimum({ amount, other_withdrawals: other }), {
-            ...EXAMPLE_INPUTS,
-            draw_source: source as USDrawdownYearInput["draw_source"],
-            draw_amount: draw,
+        fc.integer({ min: 1, max: 2_000_000 }),
+        cents(1_000_000),
+        cents(1_000_000),
+        cents(1_000_000),
+        fc.constantFrom<USDrawdownYearInput["draw_source"]>("traditional", "roth", "taxable", "cash"),
+        fc.boolean(),
+        (amount, other, conversion, draw, draw_source, first_year) => {
+          const required = minimum({
+            amount: fromCents(amount),
+            other_withdrawals: fromCents(other),
+            roth_conversion: fromCents(conversion),
+            first_year,
+            due_by: first_year ? "2027-04-01" : "2026-12-31",
           });
-          expect(atDraw.shortfall).toBeGreaterThanOrEqual(0);
-          expect(atDraw.withdrawn + atDraw.shortfall).toBeGreaterThanOrEqual(amount - 1e-9);
-          expect(atDraw.excise).toBeCloseTo(0.25 * atDraw.shortfall, 9);
-          const first = requiredMinimumAt(
-            minimum({ amount, other_withdrawals: other, first_year: true, due_by: "2027-04-01" }),
-            {
-              ...EXAMPLE_INPUTS,
-              draw_source: source as USDrawdownYearInput["draw_source"],
-              draw_amount: draw,
-            },
-          );
-          expect(first.excise).toBe(0);
+          const inputs = { ...EXAMPLE_INPUTS, draw_source, draw_amount: fromCents(draw) };
+          const atDraw = requiredMinimumAt(required, inputs);
+          // The rule in whole cents, by hand.
+          const withdrawn = other + (draw_source === "traditional" ? draw : 0);
+          const outstanding = Math.max(amount - withdrawn, 0);
+          const shortfall = Math.max(amount - withdrawn - conversion, 0);
+          expect(atDraw.withdrawn).toBe(fromCents(withdrawn));
+          expect(atDraw.outstanding).toBe(fromCents(outstanding));
+          expect(atDraw.shortfall).toBe(fromCents(shortfall));
+          expect(Math.abs(atDraw.excise * 100 - (first_year ? 0 : shortfall / 4))).toBeLessThanOrEqual(0.5 + 1e-6);
+
+          const words = describeRequiredMinimum(required, atDraw, inputs).join(" ");
+          expect(/covers? it\./.test(words)).toBe(withdrawn >= amount);
+          expect(words.includes("before you convert")).toBe(withdrawn < amount && conversion > 0);
+          expect(words.includes("excise tax of")).toBe(shortfall > 0 && !first_year);
+          expect(words).not.toContain("$0 short");
         },
       ),
+      // A8's $0.40, and A1's conversions of $100,000 and $4,000.
+      {
+        examples: [
+          [1_000_040, 0, 0, 1_000_000, "traditional", false],
+          [1_000_000, 0, 10_000_000, 0, "traditional", false],
+          [1_000_000, 0, 400_000, 0, "traditional", false],
+          [1, 0, 0, 0, "roth", false],
+        ],
+      },
     );
+  });
+
+  it("counts what a conversion takes of the minimum as withdrawn, not as short", () => {
+    // A1, the skeptic's figures: a $255,000 IRA and a $10,000 minimum with
+    // nothing withdrawn. The first $10,000 out is the minimum, so a $100,000
+    // conversion leaves nothing short. The page charged $2,500 of excise.
+    const none = { ...EXAMPLE_INPUTS, draw_amount: 0 };
+    expect(requiredMinimumAt(minimum({ roth_conversion: 100_000 }), none)).toEqual({
+      withdrawn: 0,
+      outstanding: 10_000,
+      shortfall: 0,
+      excise: 0,
+    });
+    expect(requiredMinimumAt(minimum({ roth_conversion: 4_000 }), none)).toEqual({
+      withdrawn: 0,
+      outstanding: 10_000,
+      shortfall: 6_000,
+      excise: 1_500,
+    });
   });
 
   it("counts only a traditional draw from the person's own account", () => {
@@ -1111,18 +1154,18 @@ describe("wording", () => {
     expect(
       describeRequiredMinimum(covered, requiredMinimumAt(covered, EXAMPLE_INPUTS), EXAMPLE_INPUTS),
     ).toEqual([
-      "You must take at least $9,804 from traditional IRAs in 2026. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74, as if that whole balance sat in IRAs. You can take an IRA’s minimum from any of your IRAs and a 403(b)’s from any of your 403(b)s, but not one from the other, and each 401(k) or other employer plan must pay out its own.",
+      "You must take at least $9,803.92 from traditional IRAs in 2026. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74, as if that whole balance sat in traditional IRAs. You can take it from any traditional IRA you own, but not from a Roth IRA, an inherited IRA or a workplace plan. A 403(b)’s minimum can come from any of your own 403(b)s, and each 401(k) or other employer plan must pay out its own.",
       "This draw covers it.",
     ]);
     const roth = { ...EXAMPLE_INPUTS, draw_source: "roth" as const };
     expect(describeRequiredMinimum(covered, requiredMinimumAt(covered, roth), roth)[1]).toBe(
-      "Withdrawing nothing falls $9,804 short, so you’d owe an excise tax of $2,451 (25% of the shortfall). We leave it out of money to spend.",
+      "Taking nothing from traditional IRAs falls $9,803.92 short, so you’d owe an excise tax of $2,450.98 (25% of the shortfall). We leave it out of money to spend.",
     );
     const spouse = minimum({ person: "spouse", other_withdrawals: 12_000 });
     expect(
       describeRequiredMinimum(spouse, requiredMinimumAt(spouse, EXAMPLE_INPUTS), EXAMPLE_INPUTS),
     ).toEqual([
-      "Your spouse must take at least $10,000 from traditional IRAs in 2026. We divide their $246,000 balance at the end of 2025 by 24.6, the IRS Uniform Lifetime Table’s factor for age 75, as if that whole balance sat in IRAs. They can take an IRA’s minimum from any of their IRAs and a 403(b)’s from any of their 403(b)s, but not one from the other, and each 401(k) or other employer plan must pay out its own.",
+      "Your spouse must take at least $10,000 from traditional IRAs in 2026. We divide their $246,000 balance at the end of 2025 by 24.6, the IRS Uniform Lifetime Table’s factor for age 75, as if that whole balance sat in traditional IRAs. They can take it from any traditional IRA they own, but not from a Roth IRA, an inherited IRA or a workplace plan. A 403(b)’s minimum can come from any of their own 403(b)s, and each 401(k) or other employer plan must pay out its own.",
       "Their other withdrawals cover it.",
     ]);
     const spouseShort = minimum({ person: "spouse", other_withdrawals: 2_000 });
@@ -1149,10 +1192,10 @@ describe("wording", () => {
       excise_tax_on_shortfall: 0,
     });
     const atDraw = requiredMinimumAt(first, { ...EXAMPLE_INPUTS, draw_amount: 2_000 });
-    expect(atDraw).toEqual({ withdrawn: 2_000, shortfall: 8_000, excise: 0 });
+    expect(atDraw).toEqual({ withdrawn: 2_000, outstanding: 8_000, shortfall: 8_000, excise: 0 });
     const words = describeRequiredMinimum(first, atDraw, { ...EXAMPLE_INPUTS, draw_amount: 2_000 });
     expect(words[0]).toBe(
-      "You must take at least $10,000 from traditional IRAs for 2026, by April 1, 2027. We divide your $265,000 balance at the end of 2025 by 26.5, the IRS Uniform Lifetime Table’s factor for age 73, as if that whole balance sat in IRAs. You can take an IRA’s minimum from any of your IRAs and a 403(b)’s from any of your 403(b)s, but not one from the other, and each 401(k) or other employer plan must pay out its own.",
+      "You must take at least $10,000 from traditional IRAs for 2026, by April 1, 2027. We divide your $265,000 balance at the end of 2025 by 26.5, the IRS Uniform Lifetime Table’s factor for age 73, as if that whole balance sat in traditional IRAs. You can take it from any traditional IRA you own, but not from a Roth IRA, an inherited IRA or a workplace plan. A 403(b)’s minimum can come from any of your own 403(b)s, and each 401(k) or other employer plan must pay out its own.",
     );
     expect(words[1]).toBe(
       "Withdrawals of $2,000 fall $8,000 short. It’s your first required minimum, so you can take the rest by April 1, 2027 and owe no excise tax. We count only what you take in 2026.",
@@ -1166,12 +1209,51 @@ describe("wording", () => {
   });
 
   it("warns of a shortfall in the words of whoever owns the account", () => {
-    const short = { withdrawn: 0, shortfall: 9_803.92, excise: 2_450.98 };
+    const short = { withdrawn: 0, outstanding: 9_803.92, shortfall: 9_803.92, excise: 2_450.98 };
     expect(describeShortfall(minimum(), short)).toBe(
-      "You’d fall $9,804 short of your required minimum and owe an excise tax of $2,451, which we leave out of money to spend.",
+      "You’d fall $9,803.92 short of your required minimum and owe an excise tax of $2,450.98, which we leave out of money to spend.",
     );
     expect(describeShortfall(minimum({ person: "spouse" }), short)).toBe(
-      "Your spouse would fall $9,804 short of their required minimum and owe an excise tax of $2,451, which we leave out of money to spend.",
+      "Your spouse would fall $9,803.92 short of their required minimum and owe an excise tax of $2,450.98, which we leave out of money to spend.",
+    );
+  });
+
+  it("names a shortfall of cents, and its excise tax", () => {
+    // A8: $10,000 withdrawn against a minimum of $10,000.40 read "covers it".
+    const required = minimum({ amount: 10_000.4 });
+    const inputs = { ...EXAMPLE_INPUTS, draw_amount: 10_000 };
+    const atDraw = requiredMinimumAt(required, inputs);
+    expect(describeShortfall(required, atDraw)).toBe(
+      "You’d fall $0.40 short of your required minimum and owe an excise tax of $0.10, which we leave out of money to spend.",
+    );
+    expect(describeRequiredMinimum(required, atDraw, inputs)[1]).toBe(
+      "Withdrawals of $10,000 fall $0.40 short, so you’d owe an excise tax of $0.10 (25% of the shortfall). We leave it out of money to spend.",
+    );
+  });
+
+  it("asks for the minimum before a conversion, which can't include it", () => {
+    // A1: money that is the year's minimum "is not eligible" to convert (26
+    // CFR 1.408A-4 Q&A-6), so the warning says what to do first.
+    const none = { ...EXAMPLE_INPUTS, draw_amount: 0 };
+    const words = (overrides: Partial<USRequiredMinimum>) => {
+      const required = minimum(overrides);
+      const atDraw = requiredMinimumAt(required, none);
+      const warning = describeShortfall(required, atDraw);
+      // The section below the ladder repeats the warning's sentences.
+      expect(describeRequiredMinimum(required, atDraw, none)[1]).toBe(warning);
+      return warning;
+    };
+    const first =
+      "Withdraw $10,000 more from your traditional IRAs before you convert. The first money out each year counts as your required minimum, and a minimum can’t go into a Roth IRA.";
+    expect(words({ roth_conversion: 100_000 })).toBe(first);
+    expect(words({ roth_conversion: 4_000 })).toBe(
+      `${first} Even counting the conversion, you’d fall $6,000 short of your required minimum and owe an excise tax of $1,500, which we leave out of money to spend.`,
+    );
+    expect(words({ roth_conversion: 4_000, first_year: true, due_by: "2027-04-01" })).toBe(
+      `${first} Even counting the conversion, you’d fall $6,000 short of your first required minimum. You can take the rest by April 1, 2027 and owe no excise tax.`,
+    );
+    expect(words({ person: "spouse", roth_conversion: 4_000, other_withdrawals: 3_000 })).toBe(
+      "Withdraw $7,000 more from your spouse’s traditional IRAs before they convert. The first money out each year counts as their required minimum, and a minimum can’t go into a Roth IRA. Even counting the conversion, your spouse would fall $3,000 short of their required minimum and owe an excise tax of $750, which we leave out of money to spend.",
     );
   });
 

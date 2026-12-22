@@ -391,7 +391,7 @@ function Results({
     minimum,
     atDraw: requiredMinimumAt(minimum, inputs),
   }));
-  const shortfalls = minimums.filter(({ atDraw }) => Math.round(atDraw.shortfall) > 0);
+  const shortfalls = minimums.filter(({ atDraw }) => atDraw.outstanding > 0);
 
   return (
     <div className={`min-w-0 space-y-10 ${stale ? "opacity-60" : ""}`} aria-busy={stale}>

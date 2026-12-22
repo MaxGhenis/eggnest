@@ -3,7 +3,7 @@
  * amount; these read amounts off its sweep and lay out the chart.
  */
 
-import { ApiError, NetworkError, TimeoutError } from "./api";
+import { ApiError, NetworkError, TimeoutError, ValidationError } from "./api";
 
 /** A range of draws, as the API's bands give it. */
 export interface DrawSpan {
@@ -283,8 +283,14 @@ export function drawLimitNote(
   return `You can draw up to ${format(balance)} from ${source}, so we use ${format(balance)}.`;
 }
 
-/** Why a run failed, in words that say what to do next. */
+/** What Pydantic puts before a validator's own sentence. */
+const VALIDATOR = "Value error, ";
+
+/** Why a run failed, in words that say what to do next: the API's own, where it refused the figures. */
 export function failureMessage(error: unknown): string {
+  if (error instanceof ValidationError && error.message.startsWith(VALIDATOR)) {
+    return error.message.slice(VALIDATOR.length);
+  }
   if (error instanceof NetworkError) {
     return "We couldn’t reach the calculator. Check your connection and try again.";
   }

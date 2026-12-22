@@ -98,7 +98,16 @@ export interface USRequiredMinimum {
   amount: number;
   /** Traditional withdrawals entered besides the draw. */
   other_withdrawals: number;
+  /** The draw, if it comes from this person's traditional accounts, and their other withdrawals. */
   withdrawn: number;
+  /** What this person converts to a Roth IRA in the year. */
+  roth_conversion: number;
+  /**
+   * The part of that conversion the law counts as paying out what withdrawals
+   * leave of the minimum, so it can't go into a Roth IRA.
+   */
+  conversion_as_minimum: number;
+  /** What withdrawals and conversion_as_minimum leave of the minimum. */
   shortfall: number;
   /** 2026 is the first year a minimum is due (age 73): it can wait until April 1, 2027. */
   first_year: boolean;

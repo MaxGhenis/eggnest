@@ -9,7 +9,7 @@ import type {
   USDrawdownSlice,
   USDrawdownYearInput,
 } from "../../lib/api-us-drawdown";
-import { NetworkError, SimulationError } from "../../lib/api";
+import { NetworkError, SimulationError, ValidationError } from "../../lib/api";
 import { runUSDrawdownYear } from "../../lib/api-us-drawdown";
 import { dollars, outcomeAt, taxesOf } from "../../lib/us-drawdown";
 import USDrawdownPage from "./page";
@@ -290,7 +290,7 @@ describe("USDrawdownPage", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "You must take at least $9,804 from traditional IRAs in 2026. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74, as if that whole balance sat in IRAs. You can take an IRA’s minimum from any of your IRAs and a 403(b)’s from any of your 403(b)s, but not one from the other, and each 401(k) or other employer plan must pay out its own.",
+        "You must take at least $9,803.92 from traditional IRAs in 2026. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74, as if that whole balance sat in traditional IRAs. You can take it from any traditional IRA you own, but not from a Roth IRA, an inherited IRA or a workplace plan. A 403(b)’s minimum can come from any of your own 403(b)s, and each 401(k) or other employer plan must pay out its own.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("This draw covers it.")).toBeInTheDocument();
@@ -669,16 +669,49 @@ describe("USDrawdownPage", () => {
     );
     expect(
       screen.getByText(
-        "You’d fall $9,804 short of your required minimum and owe an excise tax of $2,451, which we leave out of money to spend.",
+        "You’d fall $9,803.92 short of your required minimum and owe an excise tax of $2,450.98, which we leave out of money to spend.",
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Withdrawing nothing falls $9,804 short, so you’d owe an excise tax of $2,451 (25% of the shortfall). We leave it out of money to spend.",
+        "Taking nothing from traditional IRAs falls $9,803.92 short, so you’d owe an excise tax of $2,450.98 (25% of the shortfall). We leave it out of money to spend.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("Draw another $1,000 and you keep all of it.")).toBeInTheDocument();
     expect(screen.queryByText(BANNER)).not.toBeInTheDocument();
+  });
+
+  it("warns someone converting before their minimum, though nothing is short", async () => {
+    // A1: the recorded example with a stand-in $100,000 conversion, which no
+    // recorded run has. A conversion that covers the minimum leaves no
+    // shortfall, and the page must still say to take the minimum first.
+    const [required] = runOf("example").result.required_minimums;
+    mockChanged("example", {
+      required_minimums: [
+        { ...required, roth_conversion: 100_000, conversion_as_minimum: 9_803.92 },
+      ],
+    });
+    await openPage();
+    expect(screen.queryByText(/before you convert/)).not.toBeInTheDocument();
+    edit(byLabel("Amount to draw in 2026"), 1_000);
+    expect(
+      screen.getAllByText(
+        "Withdraw $8,803.92 more from your traditional IRAs before you convert. The first money out each year counts as your required minimum, and a minimum can’t go into a Roth IRA.",
+      ),
+    ).toHaveLength(2);
+    expect(screen.queryByText(/owe an excise tax/)).not.toBeInTheDocument();
+  });
+
+  it("shows the API's reason for refusing a household", async () => {
+    // A1: the API refuses a conversion that would take the year's minimum.
+    // The sentence is a stand-in for its message.
+    runMock.mockRejectedValueOnce(
+      new ValidationError("Value error, Enter a conversion of at most $245,000.00.", undefined, undefined, 422),
+    );
+    render(<USDrawdownPage />);
+    expect(await screen.findByRole("alert", undefined, { timeout: 3_000 })).toHaveTextContent(
+      "Enter a conversion of at most $245,000.00.",
+    );
   });
 
   it("shows a couple's Medicare surcharge between the two of them", async () => {
