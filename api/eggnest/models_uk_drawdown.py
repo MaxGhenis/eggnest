@@ -17,8 +17,11 @@ UKDrawdownRegion = Literal["England", "Wales", "Northern Ireland"]
 UKDrawdownPensionCreditStatus = Literal["calculated", "under_qualifying_age"]
 UKDrawdownMarkerKind = Literal["pot_income_covered", "guarantee_credit_ends"]
 
-# The Minimum Pension Age for 2026/27, Finance Act 2004 s.279.
+# The normal minimum pension age, Finance Act 2004 s.279(1): 55 from 6 April
+# 2010, 57 from 6 April 2028.
 MINIMUM_PENSION_AGE = 55
+LATER_MINIMUM_PENSION_AGE = 57
+MINIMUM_PENSION_AGE_RISES = date(2028, 4, 6)
 SUPPORTED_TAX_YEAR = 2026
 FULL_NEW_STATE_PENSION_2026 = 12547.60  # £241.30 a week x 52
 LUMP_SUM_ALLOWANCE = 268_275.0  # gov.uk/tax-on-your-private-pension/lump-sum-allowance
@@ -27,9 +30,16 @@ MAX_TAX_FREE_FRACTION = 0.25
 _MAX_POUNDS = 100_000_000.0
 
 
-def minimum_pension_age_date(birth_date: date) -> date:
-    """The day someone reaches the minimum pension age (Finance Act 2004 s.279)."""
-    return anniversary(birth_date, MINIMUM_PENSION_AGE)
+def minimum_pension_age_date(birth_date: date) -> date | None:
+    """The day someone reaches the minimum pension age (Finance Act 2004 s.279):
+    55, or 57 for anyone who turns 55 from 6 April 2028. None for births before
+    6 April 1955, who turned 55 before 55 was the minimum age."""
+    turns_55 = anniversary(birth_date, MINIMUM_PENSION_AGE)
+    if turns_55 < date(2010, 4, 6):
+        return None
+    if turns_55 < MINIMUM_PENSION_AGE_RISES:
+        return turns_55
+    return anniversary(birth_date, LATER_MINIMUM_PENSION_AGE)
 
 
 def pot_locked_all_year(inputs: UKDrawdownYearInput) -> bool:
@@ -40,9 +50,12 @@ def pot_locked_all_year(inputs: UKDrawdownYearInput) -> bool:
     s.279), not a payment in the tax year someone reaches it, so a pot opens
     to anyone who turns 55 by 5 April of the tax year's end.
     """
-    return inputs.draw_source == "sipp" and minimum_pension_age_date(
-        inputs.birth_date
-    ) > date(inputs.tax_year + 1, 4, 5)
+    opens = minimum_pension_age_date(inputs.birth_date)
+    return (
+        inputs.draw_source == "sipp"
+        and opens is not None
+        and opens > date(inputs.tax_year + 1, 4, 5)
+    )
 
 
 class UKDrawdownYearInput(BaseModel):
@@ -351,8 +364,21 @@ class UKDrawdownYearResult(BaseModel):
             "of the year from State Pension age, or 0 when deferred."
         )
     )
-    state_pension_age_date: date
-    minimum_pension_age_date: date
+    state_pension_age_date: date | None = Field(
+        description=(
+            "The day the person reaches State Pension age. Null for births before "
+            "6 December 1953: theirs depends on sex, which we don't ask, and "
+            "everyone born before then had reached it by 5 December 2018."
+        )
+    )
+    minimum_pension_age_date: date | None = Field(
+        description=(
+            "The day the person reaches the minimum age for drawing a pension "
+            "pot, unless the scheme gives them a protected one: 55, or 57 for "
+            "births from 6 April 1973 (Finance Act 2004 s.279). Null for births "
+            "before 6 April 1955, who turned 55 before 55 was the minimum age."
+        )
+    )
     income_tax: UKDrawdownFigure
     employee_ni: UKDrawdownFigure
     pension_credit: UKDrawdownFigure

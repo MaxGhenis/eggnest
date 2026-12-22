@@ -138,6 +138,7 @@ from eggnest.models_uk_drawdown import (
     LUMP_SUM_ALLOWANCE,
     UKDrawdownYearInput,
     UKDrawdownYearResult,
+    minimum_pension_age_date,
     pot_locked_all_year,
 )
 from eggnest.programs import list_programs
@@ -950,6 +951,10 @@ class TestStatePension:
             person(birth_date=self.REACHES_SPA_IN_YEAR, state_pension=self.FULL_RATE)
         )
         assert result.state_pension_age_date == date(2026, 11, 15)
+        # A man and a woman born from 6 December 1953 reach it on one day.
+        assert run(person(birth_date=date(1953, 12, 6))).state_pension_age_date == date(
+            2019, 3, 6
+        )
         assert result.state_pension_paid == pytest.approx(
             self.FULL_RATE * 142 / 365, abs=0.01
         )
@@ -967,6 +972,16 @@ class TestStatePension:
         assert working.eligible_weeks == 20
         assert working.state_pension == pytest.approx(self.FULL_RATE / 52, abs=0.01)
         assert result.pension_credit.amount == 0.0
+
+    @pytest.mark.parametrize("born", [date(1945, 1, 1), date(1953, 12, 5)])
+    def test_no_one_date_for_births_before_6_december_1953(self, born):
+        # A man born on 1 January 1945 reached it on 1 January 2010, a woman on
+        # 1 January 2005 (Pensions Act 1995 Sch 4 para 1). We don't ask which;
+        # both reached it before the tax year, so every week still counts.
+        result = run(person(birth_date=born))
+        assert result.state_pension_age_date is None
+        assert result.state_pension_paid == 9_360.0
+        assert result.pension_credit_working.eligible_weeks == 52
 
     def test_a_lower_rate_earns_credit_only_in_eligible_weeks(self):
         result = run(person(birth_date=self.REACHES_SPA_IN_YEAR, state_pension=9_360.0))
@@ -1852,6 +1867,49 @@ class TestStepsInIncomeTax:
         )
 
 
+class TestMinimumPensionAge:
+    """Finance Act 2004 s.279(1): 55 from 6 April 2010, 57 from 6 April 2028."""
+
+    @pytest.mark.parametrize(
+        ("born", "opens"),
+        [
+            # Turned 55 on 5 April 2010, when the minimum was still 50.
+            (date(1955, 4, 5), None),
+            (date(1955, 4, 6), date(2010, 4, 6)),
+            (date(1971, 8, 1), date(2026, 8, 1)),
+            # 55 on 5 April 2028, the last day that 55 is enough.
+            (date(1973, 4, 5), date(2028, 4, 5)),
+            (date(1973, 4, 6), date(2030, 4, 6)),
+            (date(1980, 1, 10), date(2037, 1, 10)),
+        ],
+    )
+    def test_the_day_a_pot_opens(self, born, opens):
+        assert minimum_pension_age_date(born) == opens
+
+    @pytest.mark.parametrize(
+        ("born", "turns_55", "turns_57"),
+        [
+            (date(1971, 4, 7), "7 April 2026", "7 April 2028"),
+            (date(1971, 8, 1), "1 August 2026", "1 August 2028"),
+            (date(1972, 6, 1), "1 June 2027", "1 June 2029"),
+            (date(1973, 4, 5), "5 April 2028", "5 April 2030"),
+        ],
+    )
+    def test_the_gap_from_april_2028_is_named(self, born, turns_55, turns_57):
+        # 55 or 56 on 6 April 2028, so a pot opens and then shuts until 57.
+        text = " ".join(caveats_for(person(birth_date=born, sipp_balance=1_000.0)))
+        assert f"You turn 55 on {turns_55}" in text
+        assert f"until you turn 57 on {turns_57}" in text
+        assert "protected pension age" in text
+
+    def test_no_gap_for_someone_57_by_then(self):
+        text = " ".join(
+            caveats_for(person(birth_date=date(1971, 4, 6), sipp_balance=1_000.0))
+        )
+        assert "You turn 55" not in text
+        assert "you turn 57" not in text
+
+
 class TestPotLockedAllYear:
     """A pot whose owner turns 55 after 5 April 2027 pays nothing in 2026/27."""
 
@@ -1867,13 +1925,16 @@ class TestPotLockedAllYear:
         assert result.next_1000 is None
         assert result.bands == []
         assert result.markers == []
-        assert result.minimum_pension_age_date == date(2035, 1, 10)
+        # 55 on 10 January 2035, after the minimum age rises to 57 on 6 April
+        # 2028 (Finance Act 2004 s.279(1)), so the pot opens at 57.
+        assert result.minimum_pension_age_date == date(2037, 1, 10)
         caveats = caveats_for(inputs)
         assert not any("take this draw on or after" in c for c in caveats)
-        locked = [c for c in caveats if "after this tax year ends" in c]
+        locked = [c for c in caveats if "We show no draw from your pot" in c]
         assert len(locked) == 1
-        assert "10 January 2035" in locked[0]
-        assert "Sch 29" in locked[0]
+        assert "rises from 55 to 57 on 6 April 2028" in locked[0]
+        assert "you reach it on 10 January 2037 unless" in locked[0]
+        assert "protected pension age" in locked[0]
 
     def test_the_lock_starts_with_births_from_6_april_1972(self):
         locked = run(

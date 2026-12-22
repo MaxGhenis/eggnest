@@ -87,6 +87,9 @@ from .state_pension_age import (
 from .tax_uk import AXIOM_UK_TAX_ENGINE, UKYearInputs, UKYearResults
 
 WEEKS_IN_YEAR = 52
+# Births from here have the same State Pension age whatever their sex (Pensions
+# Act 1995 Sch 4 Pt I para 1).
+_ONE_STATE_PENSION_AGE_FROM = date(1953, 12, 6)
 _EARNINGS_DISREGARD_WEEKLY = 5.0  # SI 2002/1792 Sch VI para 5(a)
 _NEXT_DRAW_STEP = 1_000.0
 
@@ -964,7 +967,11 @@ def run_uk_drawdown_year(
         sipp_draw_pattern=inputs.sipp_draw_pattern,
         pot_left=_money(balance - inputs.draw_amount),
         state_pension_paid=_money(calculation.state_pension_paid),
-        state_pension_age_date=calculation.state_pension_age,
+        state_pension_age_date=(
+            calculation.state_pension_age
+            if inputs.birth_date >= _ONE_STATE_PENSION_AGE_FROM
+            else None
+        ),
         minimum_pension_age_date=minimum_pension_age_date(inputs.birth_date),
         income_tax=UKDrawdownFigure(
             amount=_money(evaluated.income_tax[chosen]),

@@ -9,12 +9,14 @@ from eggnest import __version__, axiom_uk
 from eggnest.citations import Citation
 from eggnest.drawdown_uk import run_uk_drawdown_year
 from eggnest.models_uk_drawdown import (
+    LATER_MINIMUM_PENSION_AGE,
+    MINIMUM_PENSION_AGE_RISES,
     UKDrawdownYearInput,
     UKDrawdownYearResult,
     minimum_pension_age_date,
     pot_locked_all_year,
 )
-from eggnest.state_pension_age import state_pension_age_date
+from eggnest.state_pension_age import anniversary, state_pension_age_date
 from eggnest.tax_uk import AXIOM_UK_TAX_ENGINE
 
 from .schemas import (
@@ -199,15 +201,7 @@ def caveats_for(inputs: UKDrawdownYearInput) -> list[str]:
     ]
     caveats += _state_pension_caveats(inputs)
     if inputs.draw_source == "sipp":
-        turns_55 = minimum_pension_age_date(inputs.birth_date)
-        if pot_locked_all_year(inputs):
-            caveats.append(
-                f"You turn 55 on {_day(turns_55)}, after this tax year ends, and pension rules let a pot pay you a pension or lump sum only from then (Finance Act 2004 s.165 pension rule 1, Sch 29 paras 1(1)(d) and 4A(1)(c), and s.279), so we show no draw from your pot this year."
-            )
-        elif turns_55 > date(inputs.tax_year, 4, 6):
-            caveats.append(
-                f"You turn 55 on {_day(turns_55)}, and pension rules let a pot pay you only from then (Finance Act 2004 s.165 pension rule 1 and s.279), so take this draw on or after that day."
-            )
+        caveats += _minimum_pension_age_caveats(inputs)
     if inputs.draw_source == "gia" or inputs.gia_balance > 0:
         caveats.append(
             "We leave out Capital Gains Tax on selling investments outside ISAs."
@@ -248,6 +242,36 @@ def _pension_credit_timing_caveat(inputs: UKDrawdownYearInput) -> str:
         "If your State Pension age falls on or after 6 April 2010, DWP pays in arrears, weekly, fortnightly or every four weeks, on a day your National Insurance number sets unless it arranges another (reg 26BA). "
         f"The tax year also has 52 weeks and a day, so the credit you get for {year} can be about a week’s worth more or less than we show, some of it can arrive after {_day(ends)}, and a claim that starts later pays less."
     )
+
+
+def _minimum_pension_age_caveats(inputs: UKDrawdownYearInput) -> list[str]:
+    """When a pot opens to someone who turns 55 during the tax year or later.
+
+    Finance Act 2004 s.279(1) sets the age at 55, and at 57 from 6 April 2028.
+    So anyone who turns 55 from then waits until 57, and anyone aged 55 or 56 on
+    that day has a gap in which they can't start drawing a pot. Schemes with a
+    protected pension age (Sch 36 paras 21-23ZC) and ill health (s.165 pension
+    rule 1) are not inputs, so the caveats name them.
+    """
+    opens = minimum_pension_age_date(inputs.birth_date)
+    if opens is None or opens <= date(inputs.tax_year, 4, 6):
+        return []
+    rises = _day(MINIMUM_PENSION_AGE_RISES)
+    if opens >= MINIMUM_PENSION_AGE_RISES:
+        return [
+            f"The minimum age for drawing a pension pot rises from 55 to 57 on {rises}, so you reach it on {_day(opens)} unless your scheme gives you a protected pension age (Finance Act 2004 s.279 and Sch 36 paras 21-23ZC). We show no draw from your pot this year, and leave out schemes that pay sooner because of ill health (s.165 pension rule 1)."
+        ]
+    exceptions = (
+        "unless your scheme gives you a protected pension age or you’re in ill health"
+    )
+    if pot_locked_all_year(inputs):
+        caveat = f"You turn 55 on {_day(opens)}, after this tax year ends, and pension rules let a pot pay you a pension or lump sum only from then, {exceptions} (Finance Act 2004 s.165 pension rule 1, s.279, Sch 29 paras 1(1)(d) and 4A(1)(c), and Sch 36 paras 21-23ZC), so we show no draw from your pot this year."
+    else:
+        caveat = f"You turn 55 on {_day(opens)}, and pension rules let a pot pay you only from then, {exceptions} (Finance Act 2004 s.165 pension rule 1, s.279 and Sch 36 paras 21-23ZC), so take this draw on or after that day."
+    turns_57 = anniversary(inputs.birth_date, LATER_MINIMUM_PENSION_AGE)
+    return [
+        f"{caveat} The minimum age rises to 57 on {rises}, so from then until you turn 57 on {_day(turns_57)} you can’t start drawing a pot without one of those exceptions."
+    ]
 
 
 def _local_help_caveat(inputs: UKDrawdownYearInput) -> str:

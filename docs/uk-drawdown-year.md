@@ -57,13 +57,19 @@ A quarter of each pot withdrawal comes tax free unless someone has already
 taken their tax-free cash, up to the Lump Sum Allowance. A one-off withdrawal
 can instead take the tax-free cash first, as a pension commencement lump sum:
 up to a quarter of the pot, within the Lump Sum Allowance left, comes tax free
-and the rest is taxable (Finance Act 2004 s.166 and Sch 29 paras 1-3). A pot
-pays out from age 55 (s.165 pension rule 1, Sch 29 paras 1(1)(d) and 4A(1)(c),
-and s.279), so the calculator draws from it for anyone 55 by 5 April 2027 and
-names the day they turn 55. For anyone younger the pot can pay nothing in the
-year, so the calculator costs only a draw of nothing from it. ISA,
+and the rest is taxable (Finance Act 2004 s.166 and Sch 29 paras 1-3). ISA,
 investment and cash draws add no taxable income; the calculator leaves out
 Capital Gains Tax.
+
+A pot pays out from age 55, and from 57 from 6 April 2028 (s.165 pension rule 1,
+Sch 29 paras 1(1)(d) and 4A(1)(c), and s.279). So the calculator draws from it
+for anyone 55 by 5 April 2027. For anyone younger the pot can pay nothing in the
+year, so the calculator costs only a draw of nothing from it, and gives the day
+the pot opens: the 55th birthday for births up to 5 April 1973 and the 57th for
+later ones. Someone aged 55 or 56 on 6 April 2028 can't start drawing a pot from
+then until 57, and the caveats give both dates. A protected pension age (Sch 36
+paras 21-23ZC) or ill health can open a pot sooner; neither is an input, so the
+caveats name them.
 
 The calculator assesses Pension Credit in each of 52 weeks from 6 April 2026
 separately, counting a week when it starts on or after the qualifying date.
@@ -169,7 +175,11 @@ carries the table, and `api/scripts/build_gad_drawdown_factors.py` rebuilds it.
   spread the jump over that penny.
 - `state_pension_paid`, `state_pension_age_date` and
   `minimum_pension_age_date`: the State Pension counted for tax, and the days
-  behind it and behind a pot draw.
+  behind it and behind a pot draw. `state_pension_age_date` is null for births
+  before 6 December 1953: theirs depends on sex, which isn't an input, and
+  everyone born before then had reached it by 5 December 2018.
+  `minimum_pension_age_date` is null for births before 6 April 1955, who turned
+  55 before 55 was the minimum age.
 - `markers`: the draw where a pot's regular withdrawals pass its annuity income,
   so Pension Credit starts to fall, and the draw where guarantee credit ends.
 - `pension_credit_working`: the weekly amounts behind the result.
