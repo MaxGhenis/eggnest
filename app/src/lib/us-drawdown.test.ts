@@ -1171,7 +1171,7 @@ describe("wording", () => {
       describeRequiredMinimum(covered, requiredMinimumAt(covered, EXAMPLE_INPUTS), EXAMPLE_INPUTS),
     ).toEqual([
       "We estimate that you must take at least $9,803.92 from traditional IRAs in 2026, on top of any 2025 minimum you put off. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74, as if that whole balance sat in traditional IRAs.",
-      "This draw covers it, if you owed none for 2025.",
+      "This draw covers it, if you didn’t put off any of your 2025 minimum.",
     ]);
     const roth = { ...EXAMPLE_INPUTS, draw_source: "roth" as const };
     expect(describeRequiredMinimum(covered, requiredMinimumAt(covered, roth), roth)[1]).toBe(
@@ -1485,7 +1485,7 @@ describe("pension hints", () => {
   it("asks for DC and territory pensions as government pensions in New York", () => {
     // N.Y. Tax Law 612(c)(3)(ii).
     expect(governmentPensionHint("NY")).toBe(
-      "Pensions from the federal government, the District of Columbia or a US territory, or from New York and its local governments. New York doesn’t tax them. Enter other states’ pensions under Pensions and annuities.",
+      "Pensions from the federal government, the District of Columbia or a US territory, or from New York and its local governments. New York doesn’t tax them. Enter another state’s government pension under Pensions and annuities.",
     );
   });
 
@@ -1532,7 +1532,7 @@ describe("pension hints", () => {
 
   it("names the state and sends other states' pensions to the ordinary field everywhere else", () => {
     expect(PENSION_LABEL).toBe("Pensions and annuities");
-    const ownRules = ["AL", "ID", "MA", "MN", "MO", "NE"];
+    const ownRules = ["AL", "ID", "MA", "MN", "MO", "NE", "NY"];
     for (const { code, name } of STATES) {
       const hint = governmentPensionHint(code);
       const ordinary = pensionHint(code);

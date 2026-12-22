@@ -2800,7 +2800,7 @@ def test_someone_who_turned_73_last_year_hears_of_a_second_minimum(
         (plain,), (converting,) = found(), found(roth_conversion=1_000.0)
         assert "on top of the 2026 minimum (26 CFR 54.4974-1(f))" in plain
         assert "conversion limit" not in plain
-        assert "your conversion limit is lower than we allow" in converting
+        assert "your conversion limit can be lower than we allow" in converting
         spouse = _inputs(
             filing_status="married_filing_jointly",
             you={"birth_year": 1955},
@@ -2865,6 +2865,26 @@ def test_colorado_counts_a_retirement_account_after_tax(traditional, cash, shown
     """9 CCR 2503-5 3.520.73 B.1: the balance less the tax due, or less 20%."""
     you = {"birth_year": 1958, "traditional_balance": traditional}
     inputs = _inputs(state="CO", you=you, cash_savings=cash, draw_amount=0.0)
+    assert any("3.520.73 B.1" in c for c in caveats_for(inputs)) is shown
+
+
+@pytest.mark.parametrize(
+    ("spouse_balance", "shown"),
+    [
+        (0.0, True),  # $2,800 of $3,500 counts, within a couple's $3,000
+        (250.0, True),  # $3,000 of $3,750, exactly the limit
+        (3_000.0, False),  # $5,200 of $6,500, though each has under $3,000
+    ],
+)
+def test_colorado_adds_up_a_couples_accounts_after_tax(spouse_balance, shown):
+    """9 CCR 2503-5 3.520.72 A counts both spouses' resources together."""
+    inputs = _inputs(
+        state="CO",
+        filing_status="married_filing_jointly",
+        you={"birth_year": 1958, "traditional_balance": 3_500.0},
+        spouse={"birth_year": 1958, "traditional_balance": spouse_balance},
+        draw_amount=0.0,
+    )
     assert any("3.520.73 B.1" in c for c in caveats_for(inputs)) is shown
 
 

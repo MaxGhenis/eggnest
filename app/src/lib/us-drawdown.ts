@@ -588,7 +588,7 @@ export function describeRequiredMinimum(
       inputs.draw_owner === minimum.person &&
       inputs.draw_amount > 0;
     const others = `${spouse ? "their" : "your"} other withdrawals`;
-    const it = second ? `it, if ${spouse ? "they" : "you"} owed none for 2025` : "it";
+    const it = second ? `it, if ${spouse ? "they" : "you"} didn’t put off any of ${spouse ? "their" : "your"} 2025 minimum` : "it";
     const cover =
       fromDraw && minimum.other_withdrawals > 0
         ? `This draw and ${others} cover ${it}.`
@@ -1031,7 +1031,7 @@ const STATE_PENSIONS: Record<string, { label?: string; hint: string }> = {
     hint: `Only a federal CSRS annuity or military retired pay. Enter FERS, state and local pensions under ${PENSION_LABEL}.`,
   },
   NY: {
-    hint: `Pensions from the federal government, the District of Columbia or a US territory, or from New York and its local governments. New York doesn’t tax them. Enter other states’ pensions under ${PENSION_LABEL}.`,
+    hint: `Pensions from the federal government, the District of Columbia or a US territory, or from New York and its local governments. New York doesn’t tax them. Enter another state’s government pension under ${PENSION_LABEL}.`,
   },
 };
 

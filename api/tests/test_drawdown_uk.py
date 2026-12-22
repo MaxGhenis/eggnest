@@ -2330,7 +2330,9 @@ class TestInputRules:
             person(sipp_balance=1_000.0, draw_source="isa", draw_amount=1.0)
 
     def test_pension_pot_locked_before_minimum_pension_age(self):
-        with pytest.raises(ValidationError, match="doesn't reach the minimum age"):
+        with pytest.raises(
+            ValidationError, match="doesn't reach the usual minimum age"
+        ):
             person(birth_date=date(1975, 1, 1), sipp_balance=1_000.0, draw_amount=1.0)
 
     def test_pot_can_be_drawn_by_someone_turning_55_during_the_year(self):
@@ -2343,7 +2345,9 @@ class TestInputRules:
         assert person(
             birth_date=date(1972, 4, 5), sipp_balance=1_000.0, draw_amount=1.0
         )
-        with pytest.raises(ValidationError, match="doesn't reach the minimum age"):
+        with pytest.raises(
+            ValidationError, match="doesn't reach the usual minimum age"
+        ):
             person(birth_date=date(1972, 4, 6), sipp_balance=1_000.0, draw_amount=1.0)
 
     @pytest.mark.parametrize(
@@ -2612,6 +2616,9 @@ class TestCaveats:
         text = self.text(person())
         for words in ("rent, self-employed", "Gift Aid", "reg 15", "ground rent"):
             assert words in text
+        # Pension Credit counts no week for someone born in 1970.
+        young = self.text(person(birth_date=date(1970, 1, 1)))
+        assert "Gift Aid" in young and "reg 15" not in young
 
     @pytest.mark.parametrize(
         ("overrides", "shown"),

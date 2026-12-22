@@ -195,7 +195,7 @@ def caveats_for(inputs: UKDrawdownYearInput) -> list[str]:
     caveats = [
         "We give educational estimates, not financial, tax or legal advice or a benefits decision.",
         "We cover one person living alone, and leave out couples, Savings Credit, and the extra amounts Pension Credit adds for severe disability, caring and some housing costs, such as ground rent and service charges. If you’d get any of these, Pension Credit here is too low, and a draw can cost you more of it than we show.",
-        "We count only the income and savings this page asks for. If you have rent, self-employed profits or other taxable income, your tax can be higher than we show. If you give through Gift Aid or pay into a pension, it can be lower (ITA 2007 s.10(6)). DWP also counts most other benefits, foreign state pensions, maintenance (SI 2002/1792 reg 15) and property you own but don’t live in, so if you have any of these, Pension Credit here can be too high.",
+        "We count only the income and savings this page asks for. If you have rent, self-employed profits or other taxable income, your tax can be higher than we show. If you give through Gift Aid or pay into a pension, it can be lower (ITA 2007 s.10(6)).",
         _local_help_caveat(inputs),
         "We don’t cover Scottish taxpayers, who pay the income tax rates the Scottish Parliament sets.",
         _pension_credit_timing_caveat(inputs),
@@ -281,16 +281,17 @@ def _national_insurance_caveats(inputs: UKDrawdownYearInput) -> list[str]:
 
 
 def _other_pension_caveats(inputs: UKDrawdownYearInput) -> list[str]:
-    """How Pension Credit counts pensions other than the State Pension, where it
-    counts a week."""
+    """How Pension Credit counts income the page doesn't ask about, and pensions
+    other than the State Pension, where it counts a week."""
     if not _counted_weeks(inputs):
         return []
     caveats = [
-        "DWP also counts a workplace pension you could draw but have put off (SI 2002/1792 reg 18(1D)). We count only what you enter, so if you have one, Pension Credit here can be too high."
+        "DWP also counts self-employed profits, rent from part of your home, most other benefits, foreign state pensions, maintenance (SI 2002/1792 reg 15) and property you own but don’t live in. We don’t ask about these, so if you have any, Pension Credit here can be too high.",
+        "DWP also counts a workplace pension that pays a set income, such as a final salary pension, if you could draw it but have put it off (SI 2002/1792 reg 18(1D)). We don’t ask about one, so if you have one, Pension Credit here can be too high. We already count the pots you enter.",
     ]
     if inputs.other_pension_income > 0:
         caveats.append(
-            "We count other pensions in full. DWP ignores the first £10 a week of a war disablement, war widow’s or war widower’s pension and all of a War Widow’s Supplementary Pension (DWP’s Pension Credit technical guide), so if you entered one, Pension Credit here is too low."
+            "We count other pensions in full. DWP ignores the first £10 a week of a war disablement, war widow’s or war widower’s pension and all of a War Widow’s Supplementary Pension (DWP’s Pension Credit technical guide), so if you entered one, Pension Credit here may be too low."
         )
     # Indefinite periods went only to people 75 or over, and none was set from
     # 6 April 2016 (DWP's technical guide; SI 2002/1792 reg 10).

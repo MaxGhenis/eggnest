@@ -460,7 +460,9 @@ them wait, and someone whose only beneficiary all year is a spouse more than 10
 years younger, whose table can give a smaller minimum (26 CFR
 1.401(a)(9)-5(c)(2)). The inputs can't settle either, so
 the calculator holds them to the estimate too, and the refusal says why their
-limit can be higher. Whatever it accepts leaves enough to take the minimum.
+limit can be higher. Whatever it accepts leaves enough to take the 2026 minimum.
+Someone who put off a 2025 minimum has to take that first too, so their limit can
+be lower, and a caveat says so.
 Where withdrawals fall short of the minimum, that much
 of the conversion counts as the minimum (`conversion_as_minimum`) and leaves no
 shortfall; a caveat says to take the minimum before converting.
@@ -567,8 +569,8 @@ it for the households it can concern:
 - Contributions never deducted. The calculator taxes all of a traditional
   withdrawal or conversion, though a return of them isn't income (26 USC
   408(d)(1), (2)).
-- Gifts sent straight from an IRA to a charity, which count toward the minimum
-  but aren't income (26 USC 408(d)(8); 26 CFR 1.408-8(g)(1)).
+- Gifts sent straight from an IRA to a charity once its owner is 70½, which, up
+  to a yearly limit, count toward the minimum but aren't income (26 USC 408(d)(8); 26 CFR 1.408-8(g)(1)).
 - A 2025 minimum that someone who turned 73 that year put off until 2026, which
   falls due on top of 2026's (26 CFR 54.4974-1(f)).
 - Inherited IRAs, which can owe a minimum at any age (26 CFR

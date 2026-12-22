@@ -302,6 +302,7 @@ export function DrawdownForm({
           <>
             <NumberField
               label="Your spouse’s traditional IRAs and 401(k)s"
+              hint="If part of this is an IRA they inherited, that part can owe a yearly minimum of its own at any age, which we don’t work out, unless it was a late spouse’s and they’ve made it their own."
               prefix="$"
               value={form.spouse.traditional_balance}
               onChange={(traditional_balance) => spouse({ traditional_balance })}
@@ -336,7 +337,7 @@ export function DrawdownForm({
         <div className="mt-3 space-y-3">
           <NumberField
             label={`${yours}${joint ? "other" : "Other"} traditional withdrawals`}
-            hint="Withdrawals from traditional IRAs and workplace plans in 2026 besides the draw above. Those from IRAs count toward the required minimum. Leave out money your IRA sent straight to a charity."
+            hint="Withdrawals from traditional IRAs and workplace plans in 2026 besides the draw above. Those from IRAs count toward the required minimum. If you were 70½ or older when your IRA sent money straight to a charity, leave that money out."
             prefix="$"
             value={form.you.other_traditional_withdrawals}
             onChange={(other_traditional_withdrawals) => you({ other_traditional_withdrawals })}
@@ -358,6 +359,7 @@ export function DrawdownForm({
             <>
               <NumberField
                 label="Your spouse’s other traditional withdrawals"
+                hint="If they were 70½ or older when their IRA sent money straight to a charity, leave that money out."
                 prefix="$"
                 value={form.spouse.other_traditional_withdrawals}
                 onChange={(other_traditional_withdrawals) =>

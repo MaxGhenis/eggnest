@@ -522,14 +522,15 @@ def _colorado_caveats(
         if any(_retirement_balance(other[who]) > 0 for who in within):
             caveat += " PolicyEngine-US also counts the other spouse’s unearned income above $1,032 a month toward that pension (3.534 B), retirement-account withdrawals included, so it can fall as that spouse takes money from a retirement account."
         caveats.append(caveat)
-    # Over the limit at full balance, within it at Colorado's 80%.
-    if any(
-        limit < own_savings(inputs, who, person)
-        and own_savings(inputs, who, person) - 0.2 * person.traditional_balance <= limit
+    # PolicyEngine-US finds someone over the limit at full balance, though the
+    # household's savings, which Colorado adds up, are within it at 80%.
+    after_tax = sum(
+        own_savings(inputs, who, person) - 0.2 * person.traditional_balance
         for who, person in people
-    ):
+    )
+    if len(within) < len(people) and after_tax <= limit:
         caveats.append(
-            "Colorado counts a retirement account at its balance less the tax due, or at 80% of it if you don’t know the tax (9 CCR 2503-5 3.520.73 B.1). We count the full balance, which puts you over the Old Age Pension’s savings limit, so you may get a pension that we don’t show."
+            "Colorado counts a retirement account at its balance less the tax due, or at 80% of it if you don’t know the tax (9 CCR 2503-5 3.520.73 B.1). We count the full balance, which puts you over the Old Age Pension’s savings limit, so if your income is low enough, you may get a pension that we don’t show."
         )
     if (
         within
@@ -673,7 +674,7 @@ def caveats_for(
             caveat = f"You turned 73 in {last_year}. If you hadn’t taken your {last_year} minimum by the end of {last_year}, you owed it by April 1, {inputs.tax_year}, on top of the {inputs.tax_year} minimum (26 CFR 54.4974-1(f)). We leave it out, so you can owe more than we show, and any excise tax can be higher."
         if person.roth_conversion > 0:
             they, theirs = ("they", "their") if who == "spouse" else ("you", "your")
-            caveat += f" Both minimums have to come out before {they} convert (26 CFR 1.402(c)-2(f)(1)), so {theirs} conversion limit is lower than we allow."
+            caveat += f" Both minimums have to come out before {they} convert (26 CFR 1.402(c)-2(f)(1)), so {theirs} conversion limit can be lower than we allow."
         caveats.append(caveat)
     for who, person in inputs.people:
         if minimum_cents(person) <= 0 or not inputs.uses_workplace_plan(who):
@@ -709,7 +710,7 @@ def caveats_for(
             "We figure required minimum distributions from the IRS Uniform Lifetime Table, as if each person’s whole traditional balance sat in their own traditional IRAs. You can take that minimum from any traditional IRA you own, but not from a Roth IRA, an inherited IRA or a workplace plan. A 403(b)’s minimum can come from any of your own 403(b)s, and each 401(k) or other employer plan must pay out its own (26 CFR 1.408-8(e); 1.403(b)-6(e)(7); 1.401(a)(9)-1(a)(2))."
         )
         caveats.append(
-            "We don’t handle money an IRA sends straight to a charity. Up to a yearly limit, it counts toward the minimum but isn’t income (26 USC 408(d)(8); 26 CFR 1.408-8(g)(1)). Leave it out of your withdrawals, and take it off any shortfall we show."
+            "We don’t handle money an IRA sends straight to a charity. Once the owner is 70½, and up to a yearly limit, it counts toward the minimum but isn’t income (26 USC 408(d)(8); 26 CFR 1.408-8(g)(1)). Leave it out of your withdrawals, and take it off any shortfall we show."
         )
         first_years = [minimum for minimum in minimums if minimum.first_year]
         if first_years:
