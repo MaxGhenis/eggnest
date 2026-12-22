@@ -10,6 +10,7 @@ import type {
   USDrawdownYearInput,
   USDrawdownYearResult,
   USMedicareSurcharge,
+  USNotedFigure,
   USRequiredMinimum,
 } from "./api-us-drawdown";
 import {
@@ -44,7 +45,7 @@ import {
   ladderRows,
   markerLabel,
   markerLabels,
-  coverageMark,
+  noteMark,
   coverageName,
   coverageSubject,
   markedCoverageNotes,
@@ -1526,10 +1527,12 @@ describe("coverage notes", () => {
   // The page reads which results each note names, never the caveat's words.
   const CALIFORNIA: USCoverageNote = {
     coverage: ["medicaid", "msp"],
+    figures: ["snap", "money_to_spend"],
     caveat: "California’s rules for retirement savings in payout (stand-in text).",
   };
   const MASSACHUSETTS: USCoverageNote = {
     coverage: ["msp"],
+    figures: [],
     caveat: "Massachusetts’s Medicare Savings Program limits (stand-in text).",
   };
   const end = (program: USCoverage): USDrawdownMarker => ({
@@ -1549,7 +1552,7 @@ describe("coverage notes", () => {
 
   it("marks the coverage a note names, on the chart and in words", () => {
     expect(markedCoverageNotes(undefined)).toEqual([]);
-    expect(coverageMark("medicaid", undefined)).toBe("");
+    expect(noteMark("medicaid", undefined)).toBe("");
     expect(markerLabels("CA", [CALIFORNIA])(end("medicaid"))).toBe("Medi-Cal ends*");
     expect(markerLabels("CA", [CALIFORNIA])(end("msp"))).toBe("Medicare Savings Program ends*");
     expect(markerLabels("CA")(end("medicaid"))).toBe("Medi-Cal ends");
@@ -1567,10 +1570,12 @@ describe("coverage notes", () => {
     );
   });
 
-  it("marks a coverage exactly when a note names it, each note with its own mark", () => {
+  it("marks a coverage or a figure exactly when a note names it, each note with its own mark", () => {
     const names: USCoverage[] = ["medicaid", "msp"];
+    const figures: USNotedFigure[] = ["snap", "money_to_spend"];
     const note = fc.record({
       coverage: fc.subarray(names, { minLength: 1 }),
+      figures: fc.subarray(figures),
       caveat: fc.string({ minLength: 1 }),
     });
     fc.assert(
@@ -1581,13 +1586,18 @@ describe("coverage notes", () => {
           const marked = markedCoverageNotes(notes);
           expect(new Set(marked.map((n) => n.mark)).size).toBe(notes.length);
           for (const name of names) {
-            const mark = coverageMark(name, notes);
+            const mark = noteMark(name, notes);
             const naming = marked.filter((n) => n.coverage.includes(name));
             expect(mark).toBe(naming.map((n) => n.mark).join(""));
             expect(mark === "").toBe(naming.length === 0);
             const label = markerLabels(state, notes)(end(name));
             expect(label).toBe(`${coverageName(name, state)} ends${mark}`);
           }
+          for (const figure of figures) {
+            const naming = marked.filter((n) => n.figures.includes(figure));
+            expect(noteMark(figure, notes)).toBe(naming.map((n) => n.mark).join(""));
+          }
+          expect(noteMark("federal_income_tax", notes)).toBe("");
         },
       ),
     );

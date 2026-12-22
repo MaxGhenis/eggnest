@@ -135,6 +135,9 @@ export interface USMedicareSurcharge {
   with_no_draw: number;
 }
 
+/** A figure in the year's ledger that a coverage result feeds. */
+export type USNotedFigure = "snap" | "money_to_spend";
+
 /**
  * A caveat on some of the household's coverage results: its state decides them
  * by rules PolicyEngine-US doesn't follow (California's for retirement savings
@@ -143,6 +146,8 @@ export interface USMedicareSurcharge {
 export interface USCoverageNote {
   /** The coverage results the caveat qualifies. */
   coverage: USCoverage[];
+  /** The figures those results can also make wrong. */
+  figures: USNotedFigure[];
   /** The caveat, word for word as the run's caveats give it. */
   caveat: string;
 }

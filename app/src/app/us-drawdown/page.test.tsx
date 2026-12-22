@@ -188,10 +188,12 @@ function rowText(table: HTMLElement, name: string) {
 /** Stand-ins for the API's coverage notes; the page reads which results each names. */
 const CALIFORNIA_NOTE: USCoverageNote = {
   coverage: ["medicaid", "msp"],
+  figures: ["snap", "money_to_spend"],
   caveat: "California’s rules for retirement savings in payout (stand-in text).",
 };
 const MASSACHUSETTS_NOTE: USCoverageNote = {
   coverage: ["msp"],
+  figures: [],
   caveat: "Massachusetts’s Medicare Savings Program limits (stand-in text).",
 };
 
@@ -635,6 +637,43 @@ describe("USDrawdownPage", () => {
     }
     expect(screen.getByText(CALIFORNIA_NOTE.caveat, { selector: "p" }).textContent).toBe(
       `* ${CALIFORNIA_NOTE.caveat}`,
+    );
+  });
+
+  it("marks SNAP and money to spend when California's note reaches them", async () => {
+    // A4: a wrong Medicare Savings Program answer changes who pays the Part B
+    // premium, and so SNAP's medical deduction and money to spend: $912 a year
+    // in the reviewer's run, beside figures the page didn't mark.
+    mockChanged("low_income", { coverage_notes: [CALIFORNIA_NOTE] });
+    await openScenario(
+      "low_income",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,019 to spend.",
+    );
+    const headings = within(ledger()).getAllByRole("rowheader");
+    expect(headings.filter((cell) => cell.textContent?.endsWith("*")).map((cell) => cell.textContent)).toEqual([
+      "SNAP*",
+      "Money to spend*",
+    ]);
+    for (const name of ["SNAP", "Money to spend"]) {
+      expect(within(ledger()).getByRole("rowheader", { name })).toHaveAccessibleDescription(
+        CALIFORNIA_NOTE.caveat,
+      );
+    }
+  });
+
+  it("marks no figure for a note that names none, or from an API that sends no figures", async () => {
+    const older = { ...CALIFORNIA_NOTE, figures: undefined } as unknown as USCoverageNote;
+    mockChanged("low_income", { coverage_notes: [older, MASSACHUSETTS_NOTE] });
+    await openScenario(
+      "low_income",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,019 to spend.",
+    );
+    for (const heading of within(ledger()).getAllByRole("rowheader")) {
+      expect(heading.textContent).not.toMatch(/[*†]/);
+      expect(heading).not.toHaveAttribute("aria-describedby");
+    }
+    expect(within(coverage()).getByRole("rowheader", { name: "Medicare Savings Program" }).textContent).toBe(
+      "Medicare Savings Program*†",
     );
   });
 

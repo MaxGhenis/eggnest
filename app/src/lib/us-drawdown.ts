@@ -193,6 +193,8 @@ const NOTE_MARKS = ["*", "†", "‡", "§"];
 /** A coverage note from the API with the mark the page puts on what it qualifies. */
 export interface MarkedCoverageNote extends USCoverageNote {
   mark: string;
+  /** The id of its text on the page, which each row it marks names. */
+  id: string;
 }
 
 /** The API's coverage notes, each with its mark, in the API's order. */
@@ -202,16 +204,23 @@ export function markedCoverageNotes(
   return (notes ?? []).map((note, index) => ({
     ...note,
     mark: NOTE_MARKS[index] ?? String(index + 1),
+    id: `coverage-note-${index}`,
   }));
 }
 
-/** The marks of the notes that qualify one coverage, or nothing. */
-export function coverageMark(
-  name: USCoverage,
+/** The notes that qualify one row: a coverage, or a ledger line by its key in the API's result. */
+export function notesOn(
+  row: string,
   notes: readonly USCoverageNote[] | undefined,
-): string {
-  return markedCoverageNotes(notes)
-    .filter((note) => note.coverage.includes(name))
+): MarkedCoverageNote[] {
+  return markedCoverageNotes(notes).filter(({ coverage, figures = [] }) =>
+    [...coverage, ...figures].some((name) => name === row),
+  );
+}
+
+/** The marks of the notes that qualify one row, or nothing. */
+export function noteMark(row: string, notes: readonly USCoverageNote[] | undefined): string {
+  return notesOn(row, notes)
     .map((note) => note.mark)
     .join("");
 }
@@ -477,7 +486,7 @@ export function describeCoverageEnds(
   const sentence = joined(
     ends.map((marker, index) => {
       const program = marker.program as USCoverage;
-      const subject = `${coverageSubject(program, state)}${coverageMark(program, notes)}`;
+      const subject = `${coverageSubject(program, state)}${noteMark(program, notes)}`;
       return index === 0
         ? `${subject} ends at a draw of about ${dollars(marker.draw)}`
         : `${subject} at about ${dollars(marker.draw)}`;
@@ -959,7 +968,7 @@ function labelOf(
     case "coverage_ends": {
       const program = marker.program as USCoverage;
       if (!(program in COVERAGE_NAMES)) return "Coverage ends";
-      return `${coverageName(program, state)} ends${coverageMark(program, notes)}`;
+      return `${coverageName(program, state)} ends${noteMark(program, notes)}`;
     }
     case "medicare_surcharge_step":
       return `2028 Medicare premiums up ${dollars(marker.amount ?? 0)}`;

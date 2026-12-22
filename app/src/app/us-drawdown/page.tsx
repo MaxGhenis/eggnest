@@ -28,7 +28,6 @@ import {
   comparedWithNoDraw,
   coverageAt,
   coverageLost,
-  coverageMark,
   coverageName,
   coverageSubject,
   describeAccountLeft,
@@ -47,6 +46,8 @@ import {
   isExamplePerson,
   markedCoverageNotes,
   markerLabels,
+  noteMark,
+  notesOn,
   outcomeAt,
   programName,
   requiredMinimumAt,
@@ -66,7 +67,33 @@ function minus(value: number): string {
   return value > 0 && amount !== dollars(0) ? `−${amount}` : amount;
 }
 
-type LedgerRow = [string, (column: USDrawdownOutcome) => string];
+/** A row's label, its amount in a column, and the key a coverage note knows it by, if one can. */
+type LedgerRow = [string, (column: USDrawdownOutcome) => string, string?];
+
+/** A row's heading, with the marks of the notes that qualify the row. */
+function RowHeading({
+  row = "",
+  notes,
+  className,
+  children,
+}: {
+  row?: string;
+  notes: USCoverageNote[] | undefined;
+  className: string;
+  children: ReactNode;
+}) {
+  const on = notesOn(row, notes);
+  return (
+    <th
+      scope="row"
+      className={className}
+      aria-describedby={on.map((note) => note.id).join(" ") || undefined}
+    >
+      {children}
+      {on.length > 0 && <sup aria-hidden="true">{on.map((note) => note.mark).join("")}</sup>}
+    </th>
+  );
+}
 
 function columnHeading(draw: number): string {
   return draw > 0 ? `Draw ${drawDollars(draw)}` : "Draw nothing";
@@ -76,10 +103,12 @@ function YearLedger({
   income,
   chosen,
   none,
+  notes,
 }: {
   income: number;
   chosen: USDrawdownOutcome;
   none: USDrawdownOutcome;
+  notes: USCoverageNote[] | undefined;
 }) {
   const columns = chosen.draw > 0 ? [none, chosen] : [none];
   const programs = Object.keys(none.benefits_by_program).filter((program) =>
@@ -91,6 +120,7 @@ function YearLedger({
     ...programs.map((program): LedgerRow => [
       programName(program).label,
       (column) => dollars(column.benefits_by_program[program] ?? 0),
+      program,
     ]),
     ["Federal income tax", (column) => minus(column.federal_income_tax)],
     ["State income tax", (column) => minus(column.state_income_tax)],
@@ -112,11 +142,11 @@ function YearLedger({
         </tr>
       </thead>
       <tbody>
-        {rows.map(([label, value]) => (
+        {rows.map(([label, value, row]) => (
           <tr key={label} className="border-t border-[var(--color-border)]">
-            <th scope="row" className="py-1.5 pr-3 text-left font-normal">
+            <RowHeading row={row} notes={notes} className="py-1.5 pr-3 text-left font-normal">
               {label}
-            </th>
+            </RowHeading>
             {columns.map((column) => (
               <td key={column.draw} className="pl-4 text-right">
                 {value(column)}
@@ -127,9 +157,9 @@ function YearLedger({
       </tbody>
       <tfoot>
         <tr className="border-t-2 border-[var(--color-text)] font-semibold">
-          <th scope="row" className="py-2 pr-3 text-left">
+          <RowHeading row="money_to_spend" notes={notes} className="py-2 pr-3 text-left">
             Money to spend
-          </th>
+          </RowHeading>
           {columns.map((column) => (
             <td key={column.draw} className="pl-4 text-right">
               {dollars(column.money_to_spend)}
@@ -161,16 +191,10 @@ function CoverageTable({
   state: string;
   notes: USCoverageNote[] | undefined;
 }) {
-  const marked = markedCoverageNotes(notes);
   const names = (Object.keys(withNoDraw) as USCoverage[]).filter(
-    (name) => withNoDraw[name] || atDraw[name] || coverageMark(name, notes),
+    (name) => withNoDraw[name] || atDraw[name] || noteMark(name, notes),
   );
   if (!names.length) return null;
-  const noteIds = (name: USCoverage) =>
-    marked
-      .map((note, index) => (note.coverage.includes(name) ? `coverage-note-${index}` : null))
-      .filter((id) => id !== null)
-      .join(" ") || undefined;
   const columns: [number, Record<USCoverage, boolean>][] =
     draw > 0
       ? [
@@ -196,16 +220,9 @@ function CoverageTable({
         <tbody>
           {names.map((name) => (
             <tr key={name} className="border-t border-[var(--color-border)]">
-              <th
-                scope="row"
-                className="py-1.5 pr-3 text-left font-normal"
-                aria-describedby={noteIds(name)}
-              >
+              <RowHeading row={name} notes={notes} className="py-1.5 pr-3 text-left font-normal">
                 {coverageName(name, state)}
-                {coverageMark(name, notes) && (
-                  <sup aria-hidden="true">{coverageMark(name, notes)}</sup>
-                )}
-              </th>
+              </RowHeading>
               {columns.map(([amount, coverage]) => (
                 <td key={amount} className="pl-4 text-right">
                   {coverage[name] ? "Yes" : "No"}
@@ -216,10 +233,10 @@ function CoverageTable({
         </tbody>
       </table>
       {ends && <p className="mt-2 text-[0.95rem] text-[var(--color-text-muted)]">{ends}</p>}
-      {marked.map((note, index) => (
+      {markedCoverageNotes(notes).map((note) => (
         <p
           key={note.caveat}
-          id={`coverage-note-${index}`}
+          id={note.id}
           className="mt-2 text-[0.95rem] text-[var(--color-text-muted)]"
         >
           <span aria-hidden="true">{note.mark} </span>
@@ -421,7 +438,7 @@ function Results({
             {joined(
               lost.map(
                 (name) =>
-                  `${coverageSubject(name, result.state)}${coverageMark(name, result.coverage_notes)}`,
+                  `${coverageSubject(name, result.state)}${noteMark(name, result.coverage_notes)}`,
               ),
             )}{" "}
             at this draw. We mark
@@ -462,7 +479,12 @@ function Results({
 
       <section className="grid gap-8 md:grid-cols-2" aria-label="Your 2026">
         <div>
-          <YearLedger income={cashIncome(inputs)} chosen={chosen} none={none} />
+          <YearLedger
+            income={cashIncome(inputs)}
+            chosen={chosen}
+            none={none}
+            notes={result.coverage_notes}
+          />
           {balance > 0 && (
             <p className="mt-2 text-[0.95rem] text-[var(--color-text-muted)]">
               {describeAccountLeft(inputs)}
