@@ -8,7 +8,11 @@ from hypothesis import strategies as st
 from eggnest.holdings import HoldingsTracker
 from eggnest.models import AnnuityInput, Holding, SimulationInput, SpouseInput
 from eggnest.returns import generate_blended_returns
-from eggnest.simulation import MonteCarloSimulator, _household_social_security
+from eggnest.simulation import (
+    MonteCarloSimulator,
+    _household_social_security,
+    compare_to_annuity,
+)
 
 
 def _flat_market_input(**overrides) -> SimulationInput:
@@ -143,6 +147,69 @@ class TestFundedWithdrawals:
         np.testing.assert_array_equal(
             simulator._total_taxes, [750] * 60 + [1_200] * 20 + [2_400] * 20
         )
+
+
+class TestPairedMedians:
+    """Derived figures come from whole paths, not from separate medians."""
+
+    # One year of three markets. The middle draw, tax, dividend and closing
+    # balance belong to different paths, so combining their medians gives
+    # $7,770 of net income and a -12.6% return, which no path had.
+    PRICE = np.repeat([-0.103, -0.20, -0.103], [30, 30, 40])[:, None]
+    DIVIDEND = np.repeat([0.02, 0.0, 0.04], [30, 30, 40])[:, None]
+
+    def _run(self, **overrides):
+        params = _flat_market_input(
+            initial_capital=10_000, annual_spending=8_000, max_age=66, **overrides
+        )
+        simulator = MonteCarloSimulator(
+            params, return_paths=(self.PRICE, self.DIVIDEND)
+        )
+        result = _run_with_gain_taxes(simulator, federal_rate=0.10, state_rate=0.05)
+        return simulator, result
+
+    def test_breakdown_uses_each_paths_own_figures(self):
+        simulator, result = self._run()
+        row = result.year_breakdown[0]
+        dividends = 10_000 * self.DIVIDEND[:, 0]
+        net = dividends + simulator._total_withdrawn - simulator._total_taxes
+
+        assert row.net_income == pytest.approx(np.median(net)) == pytest.approx(8_000)
+        assert row.portfolio_return == pytest.approx(-0.103)
+
+    def test_after_tax_withdrawals_pair_each_paths_tax(self):
+        simulator, result = self._run()
+        net = simulator._total_withdrawn - simulator._total_taxes
+        gap = result.total_withdrawn_median - result.total_taxes_median
+
+        assert result.net_withdrawn_median == pytest.approx(np.median(net))
+        assert result.net_withdrawn_median == pytest.approx(7_600)
+        assert gap == pytest.approx(7_570)
+
+        # The median and the share of paths ahead must describe the same
+        # totals: a guarantee between the two figures splits them.
+        comparison = compare_to_annuity(
+            result, 632.0, 1, 1, simulator._total_withdrawn, simulator._total_taxes
+        )
+        assert comparison["annuity_total_guaranteed"] == 7_584
+        assert comparison["simulation_median_total_income"] == pytest.approx(7_600)
+        assert comparison["probability_simulation_beats_annuity"] >= 0.5
+
+    def test_return_leaves_out_paths_with_no_balance(self):
+        growth = np.zeros((100, 2))
+        growth[:60, 0] = -0.5  # Depletes in the first year.
+        growth[60:, 0] = 1.0
+        growth[60:, 1] = 0.25
+        params = _flat_market_input(
+            initial_capital=10_000, annual_spending=8_000, max_age=67
+        )
+        simulator = MonteCarloSimulator(
+            params, return_paths=(growth, np.zeros_like(growth))
+        )
+        second = _run_with_gain_taxes(simulator).year_breakdown[1]
+
+        assert second.portfolio_start == 0
+        assert second.portfolio_return == pytest.approx(0.25)
 
 
 class TestInitialWithdrawalRate:
