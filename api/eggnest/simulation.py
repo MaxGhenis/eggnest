@@ -196,29 +196,7 @@ class MonteCarloSimulator:
             # silently drop spouse income from the household.
             spouse_alive = either_alive if (p.has_spouse and p.spouse) else None
 
-        # Calculate initial withdrawal rate for reporting
-        guaranteed_income = (
-            p.social_security_monthly * 12
-            + p.pension_annual
-            + (p.employment_income if p.current_age < p.retirement_age else 0)
-        )
-        if p.has_spouse and p.spouse:
-            guaranteed_income += (
-                p.spouse.social_security_monthly * 12
-                + p.spouse.pension_annual
-                + (
-                    p.spouse.employment_income
-                    if p.spouse.age < p.spouse.retirement_age
-                    else 0
-                )
-            )
-        if p.has_annuity and p.annuity:
-            guaranteed_income += p.annuity.monthly_payment * 12
-
-        initial_net_need = max(0, annual_spending - guaranteed_income)
-        initial_withdrawal_rate = (
-            (initial_net_need / p.total_capital * 100) if p.total_capital > 0 else 0
-        )
+        initial_withdrawal_rate = 0.0
 
         # Yield initial progress
         yield ("progress", 0, n_years, "Preparing simulation")
@@ -233,6 +211,8 @@ class MonteCarloSimulator:
         yearly_federal_tax = np.zeros((n_sims, n_years))
         yearly_state_tax = np.zeros((n_sims, n_years))
         yearly_total_tax = np.zeros((n_sims, n_years))
+        yearly_net_income = np.zeros((n_sims, n_years))
+        yearly_return = np.full((n_sims, n_years), np.nan)
 
         # Process year by year
         for year in range(n_years):
@@ -350,6 +330,11 @@ class MonteCarloSimulator:
             total_guaranteed = (
                 employment_total + ss_income + pension_total + annuity_income
             )
+            if year == 0 and p.total_capital > 0:
+                # Everyone starts alive, so guaranteed income is identical
+                # across paths. The initial rate excludes dividends and taxes.
+                initial_net_need = max(0.0, annual_spending - total_guaranteed[0])
+                initial_withdrawal_rate = initial_net_need / p.total_capital * 100
 
             # Total income including dividends reduces withdrawal needs
             total_income_for_spending = total_guaranteed + dividends
@@ -411,7 +396,15 @@ class MonteCarloSimulator:
                 new_value = self.tracker.total_balance
 
             else:
-                # Legacy mode: simplified tax treatment (all withdrawals as capital gains)
+                # Legacy mode pays dividends as income. Price growth comes
+                # before withdrawals and cannot wipe out more than the balance.
+                price_return = np.maximum(-1.0, price_growth[:, year])
+                growth = np.where(alive, current_value * price_return, 0.0)
+                available = current_value + growth
+
+                # Unfunded spending realizes no gains. As in holdings mode,
+                # estimate tax once, without taxing the extra draw for tax.
+                funded_need = np.minimum(net_need, available)
                 yield (
                     "progress",
                     year + 0.35,
@@ -419,7 +412,7 @@ class MonteCarloSimulator:
                     "Calculating PolicyEngine taxes",
                 )
                 tax_results = self.tax_calc.calculate_batch_taxes(
-                    capital_gains_array=np.asarray(net_need).flatten(),
+                    capital_gains_array=funded_need,
                     social_security_array=np.asarray(ss_income).flatten(),
                     ages=np.full(n_sims, current_age),
                     filing_status=p.filing_status,
@@ -430,14 +423,8 @@ class MonteCarloSimulator:
                 estimated_taxes = np.asarray(tax_results["total_tax"]).flatten()
                 estimated_taxes = np.where(alive, np.maximum(0, estimated_taxes), 0.0)
 
-                net_need = np.asarray(net_need).flatten()
-                dividends = np.asarray(dividends).flatten()
-                gross_withdrawal = net_need + estimated_taxes
-
-                # Portfolio dynamics - price returns only, dividends are income
-                # not growth. Dead paths freeze at their value at death.
-                growth = np.where(alive, current_value * price_growth[:, year], 0.0)
-                new_value = current_value + growth - gross_withdrawal
+                gross_withdrawal = np.minimum(available, funded_need + estimated_taxes)
+                new_value = available - gross_withdrawal
 
             # Track depletion
             depleted = (current_value > 0) & (new_value <= 0)
@@ -467,6 +454,18 @@ class MonteCarloSimulator:
                 tax_results["state_income_tax"]
             ).flatten()
             yearly_total_tax[:, year] = estimated_taxes
+            yearly_net_income[:, year] = (
+                yearly_employment[:, year]
+                + yearly_ss[:, year]
+                + yearly_pension[:, year]
+                + yearly_dividends[:, year]
+                + yearly_annuity[:, year]
+                + yearly_withdrawal[:, year]
+                - yearly_total_tax[:, year]
+            )
+            yearly_return[active, year] = (
+                new_value + gross_withdrawal - current_value
+            )[active] / current_value[active]
 
             # Yield progress after each year, including a small partial result
             # so clients can show useful output while the full run continues.
@@ -523,7 +522,9 @@ class MonteCarloSimulator:
         # Exclude the no-failure sentinel (n_years + 1) even when it is <= 10.
         prob_10_year_failure = float(np.mean(failure_year <= min(10, n_years)))
 
-        # Build year-by-year breakdown for median scenario
+        # Each figure below is a median across paths. Net income and return are
+        # worked out on each path first: combining the medians of their parts
+        # would mix different paths and can give a figure that no path had.
         year_breakdown = []
         for year in range(n_years):
             current_age = p.current_age + year
@@ -542,13 +543,12 @@ class MonteCarloSimulator:
             total_tax = float(np.median(yearly_total_tax[:, year]))
 
             total_income = employment + ss + pension_val + divs + annuity_val
-            net_income = total_income + withdrawal - total_tax
+            net_income = float(np.median(yearly_net_income[:, year]))
             effective_rate = total_tax / total_income if total_income > 0 else 0
-            portfolio_return = (
-                (portfolio_end - portfolio_start + withdrawal) / portfolio_start
-                if portfolio_start > 0
-                else 0
-            )
+            # Paths that began the year with no balance, or after death, have
+            # no return.
+            returns = yearly_return[~np.isnan(yearly_return[:, year]), year]
+            portfolio_return = float(np.median(returns)) if len(returns) else 0.0
 
             year_breakdown.append(
                 YearBreakdown(
@@ -589,6 +589,7 @@ class MonteCarloSimulator:
             ),
             total_withdrawn_median=float(np.median(total_withdrawn)),
             total_taxes_median=float(np.median(total_taxes)),
+            net_withdrawn_median=float(np.median(total_withdrawn - total_taxes)),
             percentile_paths=percentile_paths,
             year_breakdown=year_breakdown,
             initial_withdrawal_rate=initial_withdrawal_rate,
@@ -649,10 +650,13 @@ def compare_to_annuity(
     """
     annuity_total = annuity_monthly_payment * 12 * annuity_guarantee_years
 
-    # Simulation total income (withdrawals minus taxes)
-    sim_total = (
-        simulation_result.total_withdrawn_median - simulation_result.total_taxes_median
-    )
+    # Simulation total income (withdrawals minus taxes, paired on each path)
+    sim_total = simulation_result.net_withdrawn_median
+    if sim_total is None:
+        raise ValueError(
+            "This result was saved by an earlier release, without after-tax "
+            "withdrawals. Run the simulation again to compare it to an annuity."
+        )
 
     # Compute real probability from path-level data
     if total_withdrawn is not None and total_taxes is not None:

@@ -272,7 +272,10 @@ class SimulationInput(BaseModel):
 
 
 class YearBreakdown(BaseModel):
-    """Detailed breakdown for a single year in the simulation (median path)."""
+    """One simulated year, each figure a median across paths.
+
+    Different paths can supply each median, so the figures need not add up.
+    """
 
     age: int = Field(..., description="Age during this year")
     year_index: int = Field(..., description="Year index (0 = first year)")
@@ -280,7 +283,14 @@ class YearBreakdown(BaseModel):
     # Portfolio
     portfolio_start: float = Field(..., description="Portfolio value at start of year")
     portfolio_end: float = Field(..., description="Portfolio value at end of year")
-    portfolio_return: float = Field(..., description="Investment return for this year")
+    portfolio_return: float = Field(
+        ...,
+        description=(
+            "Median across living paths of the year's investment gain as a share "
+            "of the opening balance, leaving out dividends paid as income. With "
+            "holdings, withdrawals come out before the year's growth."
+        ),
+    )
 
     # Income sources
     employment_income: float = Field(default=0, description="Employment income")
@@ -298,7 +308,10 @@ class YearBreakdown(BaseModel):
     effective_tax_rate: float = Field(default=0, description="Effective tax rate")
 
     # Net
-    net_income: float = Field(..., description="Net income after taxes")
+    net_income: float = Field(
+        ...,
+        description="Median of each path's income plus withdrawal minus taxes",
+    )
 
 
 class SimulationResult(BaseModel):
@@ -319,16 +332,24 @@ class SimulationResult(BaseModel):
         ..., description="Median total withdrawals over simulation"
     )
     total_taxes_median: float = Field(..., description="Median total taxes paid")
+    net_withdrawn_median: float | None = Field(
+        default=None,
+        description=(
+            "Median of each path's total withdrawals minus its total taxes. "
+            "Subtracting the two medians above can give a different figure. "
+            "Null only in a result saved by a release without this field."
+        ),
+    )
 
     # For charting
     percentile_paths: dict[str, list[float]] = Field(
         ..., description="Time series of percentile values (by age)"
     )
 
-    # Year-by-year breakdown (median path)
+    # Year-by-year breakdown (medians across paths)
     year_breakdown: list[YearBreakdown] = Field(
         default_factory=list,
-        description="Detailed year-by-year breakdown for median scenario",
+        description="Year-by-year medians across paths",
     )
 
     # Withdrawal rate info
