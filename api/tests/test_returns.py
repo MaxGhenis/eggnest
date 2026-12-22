@@ -194,18 +194,23 @@ def test_bootstrap_keeps_seeded_draws(generate, kwargs, history):
 def test_block_bootstrap_weights_each_year_equally(generate, kwargs, history):
     n = len(history[0])
     price, dividend = generate(
-        n_simulations=20 * n,
+        n_simulations=2_000 * n,
         n_years=5,
         method="block_bootstrap",
         rng=np.random.default_rng(42),
         **kwargs,
     )
-    # This seed covers all starts. Count each block once, using both
-    # components to distinguish years with identical price returns.
-    blocks = np.unique(np.stack((price, dividend), axis=-1), axis=0)
+    # Each path is one block. Both components together tell apart years with
+    # identical price returns.
+    blocks, draws = np.unique(
+        np.stack((price, dividend), axis=-1), axis=0, return_counts=True
+    )
     assert len(blocks) == n
     for year in zip(*history, strict=True):
         assert np.count_nonzero((blocks == year).all(axis=-1)) == 5
+    # Every year sits in five blocks, so years weigh the same only if blocks
+    # are drawn equally often. A 10% gap is 4.6 standard deviations here.
+    np.testing.assert_allclose(draws, 2_000, rtol=0.1)
 
 
 _BLOCK_SEED = 208  # Starts at 15 and 16 in the 17-year history, so both blocks wrap.

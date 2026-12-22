@@ -105,11 +105,16 @@ def test_sequential_sampling_is_contiguous_history():
 
 def test_block_bootstrap_weights_each_year_equally():
     n = len(load_history())
-    indices = _block_bootstrap_indices(20 * n, BLOCK_SIZE, n, np.random.default_rng(42))
-    # This seed covers every start. Count each distinct block exactly once.
-    blocks = np.unique(indices, axis=0)
-    assert len(blocks) == n
-    np.testing.assert_array_equal(np.bincount(blocks.ravel(), minlength=n), BLOCK_SIZE)
+    indices = _block_bootstrap_indices(
+        2_000 * n, BLOCK_SIZE, n, np.random.default_rng(42)
+    )
+    starts = indices[:, 0]
+    np.testing.assert_array_equal(
+        indices, (starts[:, None] + np.arange(BLOCK_SIZE)) % n
+    )
+    # Blocks wrap, so years weigh the same if blocks start equally often in
+    # each. A 10% gap is 4.5 standard deviations here.
+    np.testing.assert_allclose(np.bincount(starts, minlength=n), 2_000, rtol=0.1)
 
 
 def test_block_bootstrap_wraps_full_and_partial_blocks():
