@@ -169,9 +169,11 @@ def _sources() -> list[ModelSource]:
             notes="Microsimulation framework used by PolicyEngine US.",
         ),
         ModelSource(
-            name="SSA Period Life Table",
-            url="https://www.ssa.gov/oact/STATS/table4c6.html",
-            notes="Mortality rates used for single and joint alive masks.",
+            name="Eggnest's embedded mortality assumptions (unknown source)",
+            notes=(
+                "Eggnest uses these rates to simulate survival for individuals "
+                "and couples. Their source is unidentified (issue #35)."
+            ),
         ),
         ModelSource(
             name="US market return datasets",
