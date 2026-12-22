@@ -5,9 +5,9 @@ return, CPI inflation, 1871-2020) and offers three sampling strategies:
 
 * ``bootstrap``       — iid resample years with replacement. Fast; loses
                         serial correlation.
-* ``block_bootstrap`` — resample contiguous 5-year blocks with replacement.
-                        Preserves short-run autocorrelation (e.g. 1974-1975
-                        stay together).
+* ``block_bootstrap`` — resample circular 5-year blocks with replacement.
+                        Blocks wrap from the last year to the first so
+                        every year has equal weight.
 * ``sequential``      — each path picks a random start year and walks
                         forward ``n_years`` in history (wrapping if needed).
                         Each path is a real historical retirement outcome.
@@ -28,6 +28,8 @@ from typing import Literal
 
 import numpy as np
 import pandas as pd
+
+from .returns import circular_block_indices
 
 DATA_PATH = Path(__file__).resolve().parent / "data" / "uk_historical_returns.csv"
 
@@ -75,14 +77,8 @@ def _bootstrap_indices(
 def _block_bootstrap_indices(
     n_sims: int, n_years: int, n_history: int, rng: np.random.Generator
 ) -> np.ndarray:
-    """Moving-block bootstrap: concatenate random contiguous blocks."""
-    n_blocks = (n_years + BLOCK_SIZE - 1) // BLOCK_SIZE
-    block_starts = rng.integers(0, n_history - BLOCK_SIZE + 1, size=(n_sims, n_blocks))
-    offsets = np.arange(BLOCK_SIZE)
-    # Shape (n_sims, n_blocks, BLOCK_SIZE)
-    idx = block_starts[:, :, None] + offsets[None, None, :]
-    idx = idx.reshape(n_sims, n_blocks * BLOCK_SIZE)[:, :n_years]
-    return idx
+    """Sample circular five-year blocks from UK history."""
+    return circular_block_indices(n_sims, n_years, n_history, BLOCK_SIZE, rng)
 
 
 def _sequential_indices(
