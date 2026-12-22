@@ -52,9 +52,13 @@ interest and dividends earned on countable resources (42 USC 1382a(b)(23);
 20 CFR 416.1124(c)(22)), and the calculator counts all the household's
 savings. PolicyEngine-US counts retirement withdrawals, interest and dividends
 as SSI unearned income, so the calculator runs it with those three sources
-taken out of SSI's unearned income sources (``ssi_income_reform``). That
-parameter reform is the one change Eggnest makes to PolicyEngine-US's rules.
-Everything PolicyEngine-US builds on SSI's income follows it, whether it
+taken out of SSI's unearned income sources. New York's exclusion of up to
+$20,000 of pension income covers only periodic payments from a workplace plan
+(N.Y. Tax Law 612(c)(3-a)), and PolicyEngine-US gives it to any
+``taxable_401k_distributions``, so the calculator takes that source out too and
+taxes every workplace withdrawal as a one-off. Those are the two changes
+Eggnest makes to PolicyEngine-US's rules (``rule_changes``). Everything
+PolicyEngine-US builds on SSI's income follows the first, whether it
 reads ``ssi_unearned_income`` itself or SSI's countable income or payment:
 SSI, the Medicare Savings Programs, Medicaid's senior and disability and
 medically needy groups, and the state supplements that read SSI's income or
@@ -144,7 +148,7 @@ FEDERAL_TAX_PARTS = ("net_investment_income_tax", "alternative_minimum_tax")
 
 # SSI's unearned income sources, and the ones the calculator takes out of them.
 # PolicyEngine-US PR #10382 (open on 2026-11-18) would take interest_income and
-# dividend_income out of SSI's list itself from 2005; ssi_income_reform then
+# dividend_income out of SSI's list itself from 2005; rule_changes then
 # raises until they come out of SSI_EXCLUDED_SOURCES. With it, Iowa's,
 # Virginia's and Ohio's care budgets subtract them only while SSI's list holds
 # them, and South Dakota's and Wyoming's no-other-income tests count them again
@@ -159,6 +163,18 @@ SSI_EXCLUDED_SOURCES = (
     "interest_income",
     "dividend_income",
 )
+# The income New York's exclusion covers. An IRA withdrawal counts "whether or
+# not the payments are periodic", but one from a workplace plan only if it is
+# periodic (N.Y. Tax Law 612(c)(3-a); 20 NYCRR 112.3(c)(2)(i)(b), (ii)), which
+# is a legal test the calculator doesn't put to the household.
+NEW_YORK_EXCLUSION_SOURCES = (
+    "gov.states.ny.tax.income.agi.subtractions.pension_exclusion.sources"
+)
+# Every income source Eggnest takes out of a PolicyEngine-US list, by list.
+REMOVED_SOURCES = {
+    SSI_UNEARNED_SOURCES: SSI_EXCLUDED_SOURCES,
+    NEW_YORK_EXCLUSION_SOURCES: ("taxable_401k_distributions",),
+}
 
 
 def engine_label() -> str:
@@ -219,42 +235,47 @@ def medicare_published_year() -> int:
     )
 
 
-def ssi_income_reform(tax_year: int) -> dict:
-    """A PolicyEngine-US parameter reform: from ``tax_year`` on, SSI's unearned
-    income sources without ``SSI_EXCLUDED_SOURCES``.
+def rule_changes(tax_year: int) -> dict:
+    """The PolicyEngine-US parameter reform the calculator runs: from
+    ``tax_year`` on, two lists of income sources without ``REMOVED_SOURCES``.
 
-    The calculator counts every retirement, brokerage and cash balance as an
-    SSI resource. It reads a withdrawal from one as the resource in another
-    form, not income (20 CFR 416.1103(c), 416.1207(e); POMS SI 01110.600 B.4),
-    as POMS says in words for Trump Account distributions (SI 01120.250 B.2)
-    and a deemed spouse's pension withdrawals (SI 01330.120 C.2). SSI excludes
-    interest and dividends on countable resources (42 USC 1382a(b)(23); 20 CFR
-    416.1124(c)(22)).
+    SSI's unearned income: the calculator counts every retirement, brokerage
+    and cash balance as an SSI resource. It reads a withdrawal from one as the
+    resource in another form, not income (20 CFR 416.1103(c), 416.1207(e); POMS
+    SI 01110.600 B.4), as POMS says in words for Trump Account distributions
+    (SI 01120.250 B.2) and a deemed spouse's pension withdrawals (SI 01330.120
+    C.2). SSI excludes interest and dividends on countable resources (42 USC
+    1382a(b)(23); 20 CFR 416.1124(c)(22)).
+
+    New York's pension exclusion: ``NEW_YORK_EXCLUSION_SOURCES`` says why
+    workplace plan withdrawals come out. No other state reads that list.
     """
     from policyengine_us.system import system
 
     instant = f"{tax_year}-01-01"
-    sources = list(system.parameters.get_child(SSI_UNEARNED_SOURCES)(instant))
-    missing = [source for source in SSI_EXCLUDED_SOURCES if source not in sources]
-    if missing:
-        raise RuntimeError(
-            f"PolicyEngine-US no longer lists {', '.join(missing)} among "
-            f"{SSI_UNEARNED_SOURCES}; review the SSI reform"
-        )
-    kept = [source for source in sources if source not in SSI_EXCLUDED_SOURCES]
-    return {SSI_UNEARNED_SOURCES: {instant: kept}}
+    reform = {}
+    for path, removed in REMOVED_SOURCES.items():
+        sources = list(system.parameters.get_child(path)(instant))
+        missing = [source for source in removed if source not in sources]
+        if missing:
+            raise RuntimeError(
+                f"PolicyEngine-US no longer lists {', '.join(missing)} among "
+                f"{path}; review Eggnest's change to it"
+            )
+        reform[path] = {instant: [s for s in sources if s not in removed]}
+    return reform
 
 
 @lru_cache(maxsize=1)
 def tax_benefit_system(tax_year: int):
-    """PolicyEngine-US with ``ssi_income_reform``, built once per process.
+    """PolicyEngine-US with ``rule_changes``, built once per process.
 
     Building a system takes several seconds, so every simulation shares this
     one, as PolicyEngine-US's household API shares its own.
     """
     from policyengine_us import CountryTaxBenefitSystem
 
-    return CountryTaxBenefitSystem(reform=ssi_income_reform(tax_year))
+    return CountryTaxBenefitSystem(reform=rule_changes(tax_year))
 
 
 def simulation(inputs: USDrawdownYearInput, draws: np.ndarray):

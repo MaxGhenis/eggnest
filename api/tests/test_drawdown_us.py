@@ -148,6 +148,7 @@ grid intervals apart:
 from __future__ import annotations
 
 import itertools
+import sys
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -192,6 +193,7 @@ from eggnest.us_year_engine import (
     build_situation,
     latest_year_in_every_file,
     own_savings,
+    rule_changes,
 )
 
 # Stand-in rules, single filer; a joint return doubles each line.
@@ -2578,6 +2580,57 @@ def test_the_pension_fields_say_which_government_pensions_go_where():
     )
 
 
+def test_new_yorks_caveats_follow_plans_and_annuities():
+    """New York's $20,000 exclusion covers only periodic payments from a
+    workplace plan, and no annuity bought outside a retirement plan (N.Y. Tax
+    Law 612(c)(3-a); 20 NYCRR 112.3(c)(2)(i)(b), (c)). Payments from the
+    federal Thrift Savings Plan or a plan a New York government employer paid
+    into are exempt, lump sums included (612(c)(3); 112.3(c)(1)(i);
+    TSB-A-17(1)I). We tax every workplace withdrawal and give the exclusion to
+    all of pension_income (round 2 A3)."""
+
+    def found(inputs) -> list[str]:
+        return [c for c in caveats_for(inputs, _run(inputs)) if "New York" in c]
+
+    you = {"birth_year": 1959, "traditional_balance": 100_000.0}
+    plan = _inputs(state="NY", you=you, draw_account="workplace_plan")
+    (periodic,) = found(plan)
+    for words in ("regular payments", "Thrift Savings Plan", "TSB-A-17(1)I"):
+        assert words in periodic, words
+    other = {**you, "other_traditional_withdrawals": 1_000.0}
+    other = {**other, "other_withdrawals_account": "workplace_plan"}
+    assert found(_inputs(state="NY", you=other)) == [periodic]
+    pension = {**you, "pension_income": 10_000.0}
+    (annuity,) = found(_inputs(state="NY", you=pension))
+    assert "112.3(c)(2)(i)(c)" in annuity and "annuity you bought" in annuity
+    assert found(_inputs(state="NY", you=you)) == []
+    assert found(_inputs(state="NJ", you=pension, draw_account="workplace_plan")) == []
+
+
+def test_the_rule_changes_take_out_only_the_sources_we_name(monkeypatch):
+    """Each list keeps every other source in order. A PolicyEngine-US release
+    that no longer lists one of ours stops the calculator, so the change gets
+    reviewed. The real lists are checked in
+    test_drawdown_us_policyengine.py."""
+    new_york = "gov.states.ny.tax.income.agi.subtractions.pension_exclusion.sources"
+    ssi = "gov.ssa.ssi.income.sources.unearned"
+    lists = {
+        ssi: ["a", "retirement_distributions", "interest_income", "dividend_income"],
+        new_york: ["b", "taxable_401k_distributions", "taxable_403b_distributions"],
+    }
+    parameters = SimpleNamespace(get_child=lambda path: lambda instant: lists[path])
+    package = SimpleNamespace(system=SimpleNamespace(parameters=parameters))
+    monkeypatch.setitem(sys.modules, "policyengine_us", package)
+    monkeypatch.setitem(sys.modules, "policyengine_us.system", package)
+    assert rule_changes(2026) == {
+        ssi: {"2026-01-01": ["a"]},
+        new_york: {"2026-01-01": ["b", "taxable_403b_distributions"]},
+    }
+    lists[new_york].remove("taxable_401k_distributions")
+    with pytest.raises(RuntimeError, match="no longer lists taxable_401k"):
+        rule_changes(2026)
+
+
 def test_the_minimum_caveat_pools_iras_and_403bs_each_apart():
     """An IRA minimum can come from any traditional IRA the person owns, but
     not from a Roth IRA, one they inherited or a workplace plan (26 CFR
@@ -3453,6 +3506,24 @@ def test_ssi_wording_marks_the_conversion_reading_as_eggnest_s():
     assert "1382a(b)(23)" in conversion
     assert [c for c in caveats if "SI 01120.210 A.3, B, D.2" in c]
     assert [c for c in caveats if "416.1207(a)" in c]
+
+
+def test_the_catalog_names_both_rule_changes_and_whose_reading_one_is():
+    """round 2 A10: the program catalog said withdrawals aren't SSI income as
+    if 20 CFR 416.1103(c) said so in words. It marks that as Eggnest's reading,
+    says the change also leaves out interest and dividends (42 USC
+    1382a(b)(23)), and names the New York change (A3)."""
+    program = {p.id: p for p in list_programs()}["us_drawdown_year"]
+    (changes,) = [c for c in program.caveats if "416.1103(c)" in c]
+    for words in (
+        "two changes",
+        "Eggnest's reading",
+        "interest and dividends",
+        "1382a(b)(23)",
+        "New York",
+        "612(c)(3-a)",
+    ):
+        assert words in changes, words
 
 
 def test_investment_income_with_no_savings_gets_a_caveat():

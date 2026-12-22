@@ -8,7 +8,7 @@
 - The latest year of CMS's figures PolicyEngine-US 2.145.6 holds is 2026,
   though its loaded parameters hold projected 2027 lines.
 - Money to spend ties to PolicyEngine-US's own household_net_income, under
-  the calculator's SSI reform: it is that figure plus the part of the draw
+  the calculator's two rule changes: it is that figure plus the part of the draw
   that isn't income, in Wisconsin on the retirement income exclusion path
   too.
 - A withdrawal from a retirement account SSI counts as a resource leaves SSI
@@ -35,6 +35,9 @@
   in a simulation of its own.
 - Each kind of draw reaches the programs the way ``us_year_engine`` says, and
   a workplace plan draw gets the state subtractions an IRA draw doesn't.
+- New York taxes every workplace plan withdrawal in full and gives an IRA
+  withdrawal its $20,000 exclusion, and the calculator's two rule changes take
+  out the four income sources they name and no others.
 - Another state's government pension, entered as an ordinary pension as the
   form asks, gets New York's private exclusion, not its full exemption.
 - Benefit steps far smaller than a grid interval's width are placed to
@@ -614,10 +617,11 @@ def test_a_withdrawal_from_a_counted_account_leaves_ssi_unchanged(source):
     )
 
 
-def test_ssi_income_reform_takes_out_three_sources_and_nothing_else():
+def test_the_rule_changes_take_out_four_sources_and_nothing_else():
     """The reform takes retirement_distributions, interest_income and
-    dividend_income out of SSI's unearned income sources and nothing else,
-    so SNAP keeps all three."""
+    dividend_income out of SSI's unearned income sources, so SNAP keeps all
+    three, takes taxable_401k_distributions out of the income New York's
+    pension exclusion covers, and nothing else."""
     excluded = {"retirement_distributions", "interest_income", "dividend_income"}
     reformed = tax_benefit_system(2026).parameters
     ssi = reformed.gov.ssa.ssi.income.sources.unearned("2026-01-01")
@@ -627,6 +631,14 @@ def test_ssi_income_reform_takes_out_three_sources_and_nothing_else():
     assert excluded <= set(before.unearned("2026-01-01"))
     assert set(ssi) == set(before.unearned("2026-01-01")) - excluded
     assert excluded <= set(snap)
+
+    def new_york(parameters) -> set:
+        subtractions = parameters.gov.states.ny.tax.income.agi.subtractions
+        return set(subtractions.pension_exclusion.sources("2026-01-01"))
+
+    covered = new_york(baseline.tax_benefit_system.parameters)
+    assert new_york(reformed) == covered - {"taxable_401k_distributions"}
+    assert "taxable_401k_distributions" in covered
 
 
 @pytest.mark.parametrize(
@@ -963,6 +975,35 @@ def test_a_workplace_plan_withdrawal_gets_the_state_retirement_subtraction(state
     assert state_tax(0.0, "ira", 20_000.0, "workplace_plan") == pytest.approx(
         0.0, abs=CENT
     )
+
+
+@pytest.mark.parametrize(
+    ("account", "draw", "tax"),
+    [
+        ("workplace_plan", 50_000.0, 2_103.0),
+        ("workplace_plan", 20_000.0, 442.75),
+        ("ira", 50_000.0, 1_023.0),
+    ],
+)
+def test_new_york_taxes_a_one_off_workplace_withdrawal_in_full(account, draw, tax):
+    """New York's $20,000 exclusion covers any IRA withdrawal but only periodic
+    payments from a workplace plan (N.Y. Tax Law 612(c)(3-a); 20 NYCRR
+    112.3(c)(2)(i)(b), (ii)), so we tax every workplace withdrawal as a one-off
+    (round 2 A3). Single, born 1959, $100,000 balance, no other income. By
+    hand, $50,000 less the $8,000 standard deduction leaves $42,000, taxed
+    $331.50 + $140.80 + $113.30 + 5.4% of $28,100 = $2,103.00. All three
+    figures are from the round 2 skeptic's run of the same change on
+    2.145.6."""
+    inputs = USDrawdownYearInput.model_validate(
+        {
+            "state": "NY",
+            "you": {"birth_year": 1959, "traditional_balance": 100_000.0},
+            "draw_account": account,
+            "draw_amount": draw,
+        }
+    )
+    arrays = ENGINE.evaluate(inputs, np.array([draw]))
+    assert arrays.state_income_tax[0] == pytest.approx(tax, abs=0.05)
 
 
 def test_another_states_government_pension_gets_new_yorks_private_exclusion():

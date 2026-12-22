@@ -50,10 +50,11 @@ to spend; only what PolicyEngine-US figures from it sees the rounded draw.
 ## What decides each number
 
 PolicyEngine-US computes every tax and benefit, and Eggnest holds no tax or
-benefit formulas here. It changes one PolicyEngine-US parameter, SSI's unearned
-income sources, for the reason the next section gives. `api/eggnest/us_year_engine.py` builds one
-PolicyEngine-US household per draw amount in a single simulation and decides
-what each household's inputs hold. `api/eggnest/drawdown_us.py` chooses the
+benefit formulas here. It changes two PolicyEngine-US parameters
+(`us_year_engine.rule_changes`): the income New York's pension exclusion covers
+and SSI's unearned income sources, for reasons given below.
+`api/eggnest/us_year_engine.py` builds one PolicyEngine-US household per draw
+amount in a single simulation and decides what each household's inputs hold. `api/eggnest/drawdown_us.py` chooses the
 draw amounts and reads the results.
 
 | Draw | What PolicyEngine-US receives |
@@ -73,6 +74,21 @@ variables. PolicyEngine-US's rules treat 401(k) and 403(b) withdrawals alike, so
 IRA withdrawals: Maryland's pension subtraction (Md. Code Tax-Gen. 10-209) and
 Rhode Island's retirement income subtraction (R.I. Gen. Laws 44-30-12(c)(9))
 cover workplace plans but not IRAs.
+
+New York goes the other way. Its exclusion of up to $20,000 covers any IRA
+withdrawal, but one from a workplace plan only when it is one of a series of
+periodic payments (N.Y. Tax Law 612(c)(3-a); 20 NYCRR 112.3(c)(2)(i)(b), (ii)).
+PolicyEngine-US gives it to every `taxable_401k_distributions`, so the
+calculator takes that variable out of the list
+(`gov.states.ny.tax.income.agi.subtractions.pension_exclusion.sources`) and
+taxes every workplace withdrawal as a one-off: a $50,000 one takes a single
+filer born in 1959 from $1,023 of New York tax to $2,103. A caveat says regular
+payments can get the exclusion, and that New York leaves out everything paid
+from the federal Thrift Savings Plan or a plan a New York government employer
+paid into (N.Y. Tax Law 612(c)(3); 20 NYCRR 112.3(c)(1)(i); TSB-A-17(1)I).
+Another says the exclusion doesn't cover an annuity bought outside a retirement
+plan (20 NYCRR 112.3(c)(2)(i)(c)), though the calculator applies it to all of
+`pension_income`.
 
 Each person's `pension_income` goes to PolicyEngine-US's
 `taxable_private_pension_income` and `government_pension_income` to
@@ -187,10 +203,8 @@ PolicyEngine-US leaves retirement accounts out of SSI resources and counts
 `retirement_distributions`, `interest_income` and `dividend_income` as SSI
 unearned income. To follow the rules that go with counting the balances, the
 calculator runs PolicyEngine-US with those three taken out of SSI's unearned
-income sources (`gov.ssa.ssi.income.sources.unearned`) from 2026 on
-(`us_year_engine.ssi_income_reform`). That is the one place Eggnest changes
-PolicyEngine-US's rules. Everything PolicyEngine-US builds on SSI's income
-follows it, whether it reads `ssi_unearned_income` itself or SSI's countable
+income sources (`gov.ssa.ssi.income.sources.unearned`) from 2026 on.
+Everything PolicyEngine-US builds on SSI's income follows that change, whether it reads `ssi_unearned_income` itself or SSI's countable
 income or payment:
 
 - SSI itself, including deeming between spouses;

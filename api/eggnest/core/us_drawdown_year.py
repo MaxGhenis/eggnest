@@ -189,7 +189,12 @@ def _assumptions(
             "from an account counted as a resource as a resource changing form, "
             "not income (20 CFR 416.1103(c), 416.1207(e); POMS SI 01110.600 "
             "B.4, SI 01120.250 B.2), and SSI excludes interest and dividends on "
-            "countable resources (42 USC 1382a(b)(23); 20 CFR 416.1124(c)(22))"
+            "countable resources (42 USC 1382a(b)(23); 20 CFR 416.1124(c)(22)); "
+            "and taxable_401k_distributions taken out of the income New York's "
+            "$20,000 pension exclusion covers "
+            "(gov.states.ny.tax.income.agi.subtractions.pension_exclusion.sources), "
+            "since it covers only periodic payments from a workplace plan (N.Y. "
+            "Tax Law 612(c)(3-a); 20 NYCRR 112.3(c)(2)(i)(b))"
         ),
         "household_income_owner": (
             "split evenly between the spouses on a joint return; the filer otherwise"
@@ -287,6 +292,23 @@ def _ssi_caveats(
         if who_must(without_income) and (result is None or _pays(result, "ssi")):
             caveats.append(
                 f"{name} goes only to SSI recipients with no other income ({law}). PolicyEngine-US tests that against SSI’s income sources, so when we take interest and dividends out of SSI income, the test leaves them out too, and the page can show the supplement though you have interest or dividends. The state may not pay it."
+            )
+    return caveats
+
+
+def _state_tax_caveats(inputs: USDrawdownYearInput) -> list[str]:
+    """Where the household's state may tax its pensions and withdrawals
+    otherwise than we show."""
+    caveats = []
+    people = inputs.people
+    if inputs.state == "NY":
+        if any(inputs.uses_workplace_plan(who) for who, _ in people):
+            caveats.append(
+                "We tax every withdrawal from a workplace plan in New York as a one-off. The state leaves out up to $20,000 a year of regular payments from a plan (N.Y. Tax Law 612(c)(3-a)), so if yours are regular, your tax can be lower than we show. It leaves out every payment, lump sums included, from the federal Thrift Savings Plan or a plan your New York government employer paid into (N.Y. Tax Law 612(c)(3); 20 NYCRR 112.3(c)(1)(i); TSB-A-17(1)I), and we tax those too."
+            )
+        if any(person.pension_income > 0 for _, person in people):
+            caveats.append(
+                "New York’s $20,000 pension exclusion doesn’t cover an annuity you bought yourself outside a retirement plan (20 NYCRR 112.3(c)(2)(i)(c)). We apply it to everything you enter as pensions and annuities."
             )
     return caveats
 
@@ -411,6 +433,7 @@ def caveats_for(
         "We assume everyone on Medicare has Part D drug coverage and so pays its income-related amount too.",
         "We treat every dividend as qualified.",
     ]
+    caveats.extend(_state_tax_caveats(inputs))
     caveats.extend(_ssi_caveats(inputs, result))
     caveats.extend(note.caveat for note in coverage_notes(inputs))
     if inputs.draw_source == "roth" or any(
