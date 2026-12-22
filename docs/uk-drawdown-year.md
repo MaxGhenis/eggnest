@@ -147,7 +147,11 @@ carries the table, and `api/scripts/build_gad_drawdown_factors.py` rebuilds it.
   none.
 - `sweep`: the same at every draw on a grid up to the pot, or at least far
   enough to pass the additional-rate threshold and the draw where the tax-free
-  cash runs out, so the last band's rate holds to the pot. With the tax-free
+  cash runs out, so the last band's income tax rate holds to the pot. Pension
+  Credit's can change past the top: on a one-off draw from a £400,000 pot,
+  beside £9,360 of State Pension and with the tax-free cash already taken, each
+  pound past £115,780 leaves 55p, but at £399,000 it leaves 56p, because the pot
+  left buys so small an annuity that credit comes back. With the tax-free
   cash taken first, every pound past the cash is taxable, so the grid runs
   £180,000 past it. Each draw on it is a whole penny: the API rounds the
   draw where the tax-free cash runs out, and the top, to the penny, so no
@@ -167,7 +171,7 @@ carries the table, and `api/scripts/build_gad_drawdown_factors.py` rebuilds it.
   sweep or beside another jump, it takes the other side's rate, or the wider
   side's where neither does. Either way it dims those figures until
   the API answers for the draw, since the jump may fall either side. The
-  ladder says where each jump falls ("At £770" for one placed to the penny,
+  ladder says where each jump falls ("At £770.01" for one placed to the penny,
   "Between" its ends for one the API leaves in a wider piece), and inside a
   jump band the chart's tooltip says the same and what changes, with no
   figure for the draw. The page's fields and slider give whole pennies, which

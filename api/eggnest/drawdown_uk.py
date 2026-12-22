@@ -295,8 +295,9 @@ def _sweep_draws(inputs: UKDrawdownYearInput) -> np.ndarray:
 
     The top reaches past the draw where the tax-free part stops growing, so the
     last band never stretches a tax-free rate over draws that pay full tax, and
-    past the additional-rate threshold, so the last band's rate holds to the
-    balance.
+    past the additional-rate threshold, so the last band's income tax rate holds
+    to the balance. Pension Credit can still change past the top: a one-off draw
+    of most of a large pot leaves little to buy an annuity, and credit returns.
     """
     if pot_locked_all_year(inputs):
         # The pot can pay nothing this tax year, so no other draw exists.
@@ -943,7 +944,8 @@ def _refs(citations: list[Citation]) -> list[UKCitationRef]:
 def run_uk_drawdown_year(
     inputs: UKDrawdownYearInput, engines: DrawdownEngines | None = None
 ) -> UKDrawdownYearResult:
-    """Cost out one year's draw and every other draw this pot allows."""
+    """Cost out one year's draw and a sweep of others, up to the balance or the
+    top _sweep_draws sets."""
     engines = engines or default_engines()
     calculation = _Calculation(inputs, engines)
     balance = _source_balance(inputs)
