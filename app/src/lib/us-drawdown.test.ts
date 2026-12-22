@@ -613,6 +613,17 @@ describe("withDrawInBounds", () => {
     expect(drawLimitNote(inputs, 70_000)).toBe(
       "You can draw up to $60,000 from your Roth IRAs with your Roth conversion, so we use $60,000.",
     );
+    // A spouse's draw names the spouse's own conversion.
+    const theirs: USDrawdownYearInput = {
+      ...inputs,
+      filing_status: "married_filing_jointly",
+      draw_owner: "spouse",
+      you: EXAMPLE_INPUTS.you,
+      spouse: { ...NEW_SPOUSE, roth_balance: 50_000, roth_conversion: 10_000 },
+    };
+    expect(drawLimitNote(theirs, 70_000)).toBe(
+      "You can draw up to $60,000 from your spouse’s Roth IRAs with their Roth conversion, so we use $60,000.",
+    );
     // A spouse's conversion goes to the spouse's Roth IRA.
     const spouse = { ...NEW_SPOUSE, traditional_balance: 9_000, roth_conversion: 9_000 };
     expect(sourceBalance({ ...inputs, filing_status: "married_filing_jointly", spouse })).toBe(60_000);
@@ -1251,8 +1262,11 @@ describe("wording", () => {
       `${first} Even counting the conversion, you’d fall $6,000 short of your required minimum and owe an excise tax of $1,500, which we leave out of money to spend.`,
     );
     expect(words({ roth_conversion: 4_000, first_year: true, due_by: "2027-04-01" })).toBe(
-      `${first} Even counting the conversion, you’d fall $6,000 short of your first required minimum. You can take the rest by April 1, 2027 and owe no excise tax.`,
+      `${first} Even counting the conversion, you’d fall $6,000 short of your first required minimum. You can wait until April 1, 2027 to take it only if you don’t convert in 2026.`,
     );
+    expect(
+      words({ person: "spouse", roth_conversion: 4_000, first_year: true, due_by: "2027-04-01" }),
+    ).toMatch(/They can wait until April 1, 2027 to take it only if they don’t convert in 2026\.$/);
     expect(words({ person: "spouse", roth_conversion: 4_000, other_withdrawals: 3_000 })).toBe(
       "Withdraw $7,000 more from your spouse’s traditional IRAs before they convert. The first money out each year counts as their required minimum, and a minimum can’t go into a Roth IRA. Even counting the conversion, your spouse would fall $3,000 short of their required minimum and owe an excise tax of $750, which we leave out of money to spend.",
     );

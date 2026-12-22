@@ -471,11 +471,14 @@ class _Calculation:
         # Earnings run from 6 April to the last day of work, a share of the 52
         # weeks by days as the State Pension is, and count in the weeks that
         # start by then. No eligible week does where the job ended before the
-        # qualifying date, so none counts (SI 2002/1792 Sch VI para 6).
+        # qualifying date, so none counts (SI 2002/1792 Sch VI para 6). A job
+        # that ends in the first week still pays a week's wage, not a share of
+        # one at a higher weekly rate.
         last_day = inputs.employment_ends or next_tax_year - timedelta(days=1)
         days_worked = (last_day - self.tax_year_start).days + 1
-        self.weeks_worked = (
-            WEEKS_IN_YEAR * days_worked / (next_tax_year - self.tax_year_start).days
+        self.weeks_worked = max(
+            1.0,
+            WEEKS_IN_YEAR * days_worked / (next_tax_year - self.tax_year_start).days,
         )
         self.working = 7 * np.arange(WEEKS_IN_YEAR) < days_worked
         # Births from 6 December 1953 have one State Pension age for both

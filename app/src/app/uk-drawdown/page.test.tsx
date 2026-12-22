@@ -361,7 +361,7 @@ describe("UKDrawdownPage", () => {
     runMock.mockClear();
     fireEvent.change(screen.getByLabelText("Date of birth"), { target: { value: "1975-01-01" } });
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "You can’t draw from a pension pot before age 55, and you turn 55 after this tax year ends",
+      "You don’t reach the minimum age for drawing a pension pot by 5 April 2027",
     );
     await debounceSettles();
     expect(runMock).not.toHaveBeenCalled();
@@ -492,7 +492,7 @@ describe("UKDrawdownPage", () => {
     edit("Amount to draw in 2026/27", "0");
     fireEvent.change(screen.getByLabelText("Date of birth"), { target: { value: "1980-01-10" } });
     expect(
-      screen.getByText(/your pension pot can’t pay you a pension or lump sum in 2026\/27/),
+      screen.getByText(/yours can’t pay you a pension or lump sum in 2026\/27/),
     ).toBeInTheDocument();
     await waitFor(() => expect(lastInputs().birth_date).toBe("1980-01-10"));
     // The API's caveats say when the pot opens: at 57 for someone born in 1980

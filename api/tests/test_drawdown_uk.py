@@ -988,6 +988,24 @@ class TestJobThatEnds:
         assert result.pension_credit.amount == 2_741.0
         assert result.pension_credit_working.earnings_counted == 25.0
 
+    @pytest.mark.parametrize(
+        ("ends", "amount"),
+        [(date(2026, 11, 15), 1_160.0), (date(2026, 11, 16), 1_102.0)],
+    )
+    def test_earnings_count_in_the_week_that_starts_on_the_last_day(self, ends, amount):
+        # The first of the 20 counted weeks starts on 16 November 2026. A job
+        # that ends that day costs that week's £58; one that ends the day
+        # before costs nothing.
+        result = run(
+            person(
+                birth_date=date(1960, 7, 15),
+                state_pension=9_360.0,
+                employment_income=4_800.0,
+                employment_ends=ends,
+            )
+        )
+        assert result.pension_credit.amount == amount
+
     @given(scenarios(), st.integers(1, 365))
     def test_a_job_that_ended_first_leaves_credit_as_with_no_earnings(
         self, inputs, days_before
@@ -1020,6 +1038,11 @@ class TestJobThatEnds:
     def test_the_last_day_of_work_falls_in_the_tax_year(self, ends):
         with pytest.raises(ValidationError, match="employment_ends must fall"):
             person(employment_income=1_000.0, employment_ends=ends)
+
+    @pytest.mark.parametrize("ends", [date(2026, 4, 6), date(2027, 4, 5)])
+    def test_the_first_and_last_days_of_the_year_are_days_of_work(self, ends):
+        inputs = person(employment_income=1_000.0, employment_ends=ends)
+        assert inputs.employment_ends == ends
 
 
 class TestStatePension:
@@ -2256,7 +2279,7 @@ class TestInputRules:
             person(sipp_balance=1_000.0, draw_source="isa", draw_amount=1.0)
 
     def test_pension_pot_locked_before_minimum_pension_age(self):
-        with pytest.raises(ValidationError, match="before age 55"):
+        with pytest.raises(ValidationError, match="doesn't reach the minimum age"):
             person(birth_date=date(1975, 1, 1), sipp_balance=1_000.0, draw_amount=1.0)
 
     def test_pot_can_be_drawn_by_someone_turning_55_during_the_year(self):
@@ -2269,7 +2292,7 @@ class TestInputRules:
         assert person(
             birth_date=date(1972, 4, 5), sipp_balance=1_000.0, draw_amount=1.0
         )
-        with pytest.raises(ValidationError, match="before age 55"):
+        with pytest.raises(ValidationError, match="doesn't reach the minimum age"):
             person(birth_date=date(1972, 4, 6), sipp_balance=1_000.0, draw_amount=1.0)
 
     @pytest.mark.parametrize(

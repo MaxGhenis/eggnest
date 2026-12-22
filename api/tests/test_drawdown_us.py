@@ -2552,7 +2552,17 @@ def test_rmd_caveats_follow_the_first_year_and_earnings():
     )
     caveats = caveats_for(first, _run(first))
     assert not [c for c in caveats if "you owe an excise tax of 25%" in c]
-    assert [c for c in caveats if "April 1, 2027" in c]
+    (wait,) = [c for c in caveats if "April 1, 2027" in c]
+    assert "To convert" not in wait
+    converting = first.model_copy(
+        update={"you": first.you.model_copy(update={"roth_conversion": 4_000.0})}
+    )
+    (wait,) = [
+        c for c in caveats_for(converting, _run(converting)) if "April 1, 2027" in c
+    ]
+    assert (
+        "To convert to a Roth IRA in 2026, you need to take the minimum first" in wait
+    )
     assert [c for c in caveats if "each 401(k) or other employer plan" in c]
     assert not [c for c in caveats if "still work" in c]
     working = first.model_copy(
@@ -2607,8 +2617,8 @@ def _unchecked(inputs) -> list[str]:
 @pytest.mark.parametrize("state", sorted(STATE_FIPS))
 def test_a_state_whose_pension_rules_nobody_read_is_named(state):
     """Every state either has no income tax, is in the checked set with its law
-    named, or gets the caveat when the household has a pension or a traditional
-    withdrawal (round 2 A2 and S4). The nine without one are the states that
+    named, or gets the caveat when the household has a pension, a traditional
+    withdrawal or a Roth conversion (round 2 A2 and S4). The nine without one are the states that
     tax no wage, pension or withdrawal income in 2026."""
     no_tax = {"AK", "FL", "NV", "NH", "SD", "TN", "TX", "WA", "WY"}
     checked = {"LA", "NC", "NE", "NY"}
@@ -2620,6 +2630,7 @@ def test_a_state_whose_pension_rules_nobody_read_is_named(state):
         _inputs(you={**saver, "other_traditional_withdrawals": 1.0}, **cash),
         _inputs(you={**you, "pension_income": 1.0}, **cash),
         _inputs(you={**you, "government_pension_income": 1.0}, **cash),
+        _inputs(you={**saver, "roth_conversion": 1.0}, **cash),
     ]
     for inputs in concerned:
         caveats = _unchecked(inputs)
@@ -2628,11 +2639,11 @@ def test_a_state_whose_pension_rules_nobody_read_is_named(state):
         else:
             name = INCOME_TAX_STATES[state]
             assert caveats == [
-                "We haven’t checked how PolicyEngine-US taxes pensions and "
-                f"retirement withdrawals in {name} against the state’s own rules, "
-                "so your state tax could differ."
+                "We haven’t checked how PolicyEngine-US taxes pensions, retirement "
+                f"withdrawals and Roth conversions in {name} against the state’s own "
+                "rules, so your state tax could differ."
             ]
-    # Neither a pension nor a traditional withdrawal: nothing to check.
+    # No pension, traditional withdrawal or conversion: nothing to check.
     assert _unchecked(_inputs(you=saver, **cash)) == []
     assert _unchecked(_inputs(state=state, you=you, draw_amount=0.0)) == []
 
@@ -2651,11 +2662,15 @@ def test_north_carolina_and_louisiana_carry_their_own_caveats():
     you = {"birth_year": 1955, "traditional_balance": 100_000.0}
     for pension in ("pension_income", "government_pension_income"):
         (bailey,) = found("105-153.5(b)(5)", state="NC", you={**you, pension: 1.0})
-        assert "August 12, 1989" in bailey and "105-153.5(b)(5a)" in bailey
+        assert "five years of service by August 12, 1989" in bailey
+        assert "105-153.5(b)(5a)" in bailey
     assert found("105-153.5", state="NC", you=you, draw_account="workplace_plan")
     assert not found("105-153.5", state="NC", you=you)
     (exemption,) = found("47:44.1(A)", state="LA", you=you)
-    assert "$12,000" in exemption
+    assert "$12,000" in exemption and "Roth conversions" in exemption
+    converting = {**you, "roth_conversion": 12_000.0}
+    cash = {"draw_source": "cash", "draw_amount": 0.0}
+    assert found("47:44.1(A)", state="LA", you=converting, **cash) == [exemption]
     pension_only = {"birth_year": 1955, "pension_income": 20_000.0}
     assert not found("47:44.1", state="LA", you=pension_only, draw_amount=0.0)
 
@@ -2675,7 +2690,11 @@ def test_new_yorks_caveats_follow_plans_and_annuities():
     you = {"birth_year": 1959, "traditional_balance": 100_000.0}
     plan = _inputs(state="NY", you=you, draw_account="workplace_plan")
     (periodic,) = found(plan)
-    for words in ("regular payments", "Thrift Savings Plan", "TSB-A-17(1)I"):
+    for words in (
+        "up to $20,000 a year of regular payments",
+        "Thrift Savings Plan",
+        "TSB-A-17(1)I",
+    ):
         assert words in periodic, words
     other = {**you, "other_traditional_withdrawals": 1_000.0}
     other = {**other, "other_withdrawals_account": "workplace_plan"}
@@ -2683,6 +2702,12 @@ def test_new_yorks_caveats_follow_plans_and_annuities():
     pension = {**you, "pension_income": 10_000.0}
     (annuity,) = found(_inputs(state="NY", you=pension))
     assert "112.3(c)(2)(i)(c)" in annuity and "annuity you bought" in annuity
+    # The exclusion covers a conversion from an IRA, not a one-off one from a
+    # workplace plan (TSB-M-98(7)I; 112.3(c)(2)(i)(b)).
+    converting = {**you, "roth_conversion": 50_000.0}
+    cash = {"draw_source": "cash", "draw_amount": 0.0}
+    (conversion,) = found(_inputs(state="NY", you=converting, **cash))
+    assert "TSB-M-98(7)I" in conversion and "higher than we show" in conversion
     # A pension the state or the federal government pays is exempt anyway.
     government = {**you, "government_pension_income": 10_000.0}
     for person in (you, government):

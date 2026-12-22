@@ -56,7 +56,8 @@ s.25(3A) will require from 2027/28.
 Earnings run evenly from 6 April to `employment_ends`, the last day of work, or
 through the year without one. National Insurance falls on each week's pay, so
 £20,000 earned by 30 September bears £1,109.60, not the £594.40 due on the same
-pay spread over the year. `employment_income` is what the job pays up to that
+pay spread over the year. A job that ends in the first week counts as one
+week's pay. `employment_income` is what the job pays up to that
 day.
 
 A quarter of each pot withdrawal comes tax free unless someone has already

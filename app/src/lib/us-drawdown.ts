@@ -644,6 +644,11 @@ export function describeShortfall(
       ? "Your spouse would"
       : "You’d";
   const short = `${who} fall ${drawDollars(atDraw.shortfall)} short of ${whose}`;
+  // Nothing converts until the year's minimum is out, even the first year's,
+  // which can otherwise wait (26 CFR 1.408A-4 Q&A-6(b)).
+  if (first && minimum.first_year) {
+    return `${short} first required minimum. ${spouse ? "They" : "You"} can wait until ${dateInWords(minimum.due_by)} to take it only if ${spouse ? "they" : "you"} don’t convert in 2026.`;
+  }
   return minimum.first_year
     ? `${short} first required minimum. ${spouse ? "They" : "You"} can take the rest by ${dateInWords(minimum.due_by)} and owe no excise tax.`
     : `${short} required minimum and owe an excise tax of ${drawDollars(atDraw.excise)}, which we leave out of money to spend.`;
@@ -821,7 +826,7 @@ export function drawLimitNote(inputs: USDrawdownYearInput, typed: number): strin
   const after = sharesTraditionalAccount(inputs)
     ? " after other withdrawals and Roth conversions"
     : convertsIntoSource(inputs)
-      ? " with your Roth conversion"
+      ? ` with ${inputs.draw_owner === "spouse" ? "their" : "your"} Roth conversion`
       : "";
   return drawLimitNoteIn(drawDollars, typed, sourceBalance(inputs), `${balanceName(inputs)}${after}`);
 }

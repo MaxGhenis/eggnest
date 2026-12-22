@@ -88,7 +88,10 @@ from the federal Thrift Savings Plan or a plan a New York government employer
 paid into (N.Y. Tax Law 612(c)(3); 20 NYCRR 112.3(c)(1)(i); TSB-A-17(1)I).
 Another says the exclusion doesn't cover an annuity bought outside a retirement
 plan (20 NYCRR 112.3(c)(2)(i)(c)), though the calculator applies it to all of
-`pension_income`.
+`pension_income`. A Roth conversion keeps the exclusion, which covers money
+converted from a traditional IRA (TSB-M-98(7)I). The form doesn't ask which
+account a conversion comes from, so a caveat says New York taxes a one-off
+conversion from a workplace plan in full.
 
 Each person's `pension_income` goes to PolicyEngine-US's
 `taxable_private_pension_income` and `government_pension_income` to
@@ -115,11 +118,12 @@ Four states' rules on pensions, IRA withdrawals and workplace plan withdrawals
 have been checked against their own law: Louisiana, Nebraska, New York and North
 Carolina (`core.us_drawdown_year.CHECKED_PENSION_STATES`, whose comment lists
 the sources). In any other state with an income tax, a caveat tells a household
-with a pension or a traditional withdrawal that we haven't checked them. Two
+with a pension, a traditional withdrawal or a Roth conversion that we haven't
+checked them. Two
 more caveats name what PolicyEngine-US leaves out: North Carolina's exemptions
 for government retirees with five years of service by August 12, 1989 and for
 military retired pay (N.C. Gen. Stat. 105-153.5(b)(5), (5a)), and, for IRA and
-workplace plan withdrawals, Louisiana's exemption of $12,000 a person from age
+workplace plan withdrawals and Roth conversions, Louisiana's exemption of $12,000 a person from age
 65 (La. R.S. 47:44.1(A)).
 
 The calculator counts each draw as spent evenly through the year and holds

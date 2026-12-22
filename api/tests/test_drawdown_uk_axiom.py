@@ -463,6 +463,10 @@ class TestJobThatEnds:
             # 31.7699 weeks. 270 days to 31 December are 38.4658 weeks at
             # £519.94: 8% of £278.21, £22.26 a week.
             (REACHES_SPA_IN_YEAR, 20_000.0, date(2026, 12, 31), 707.10),
+            # A job of one day is one week's pay, never a share of a week at a
+            # higher rate: £240 is under £241.73, and £900 is 8% of £658.27.
+            (date(1964, 1, 15), 240.0, date(2026, 4, 6), 0.0),
+            (date(1964, 1, 15), 900.0, date(2026, 4, 8), 52.66),
         ],
     )
     def test_ni_on_the_weeks_worked(self, born, earnings, ends, ni):

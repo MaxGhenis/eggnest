@@ -245,7 +245,8 @@ class UKDrawdownYearInput(BaseModel):
             )
         if self.draw_amount > 0 and pot_locked_all_year(self):
             raise ValueError(
-                f"A pension pot can't be drawn before age {MINIMUM_PENSION_AGE}"
+                "This person doesn't reach the minimum age for drawing a pension "
+                f"pot by {tax_year_end.day} April {tax_year_end.year}, when the tax year ends"
             )
         if self.sipp_tax_free_cash_first and not (
             self.draw_source == "sipp"

@@ -344,7 +344,7 @@ export function reachesPensionCreditAgeAfterTaxYear(qualifyingDate: string): boo
 
 /** What the page shows in place of the curve for a pot locked all year. */
 export const LOCKED_POT_MESSAGE =
-  "You turn 55 after this tax year ends on 5 April 2027, so your pension pot can’t pay you a pension or lump sum in 2026/27. Take money from your savings instead to see what you’d keep.";
+  "You don’t reach the minimum age for drawing a pension pot by 5 April 2027, when this tax year ends, so yours can’t pay you a pension or lump sum in 2026/27. Take money from your savings instead to see what you’d keep.";
 
 /** What stops the calculation running, in words someone can act on. */
 export function inputProblem(inputs: UKDrawdownYearInput): string | null {
@@ -354,7 +354,7 @@ export function inputProblem(inputs: UKDrawdownYearInput): string | null {
     return "Enter a date of birth for someone aged 18 to 120 on 6 April 2026.";
   }
   if (inputs.draw_amount > 0 && potLockedAllYear(inputs)) {
-    return "You can’t draw from a pension pot before age 55, and you turn 55 after this tax year ends on 5 April 2027. Draw from your savings, or set the draw to £0.";
+    return "You don’t reach the minimum age for drawing a pension pot by 5 April 2027, when this tax year ends. Draw from your savings, or set the draw to £0.";
   }
   const ends = inputs.employment_ends;
   if (ends !== null && (ends < TAX_YEAR_START || ends > TAX_YEAR_END)) {

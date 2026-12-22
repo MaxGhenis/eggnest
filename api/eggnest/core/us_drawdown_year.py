@@ -397,17 +397,19 @@ def _state_tax_caveats(inputs: USDrawdownYearInput) -> list[str]:
         inputs.draw_source == "traditional" and source_balance(inputs) > 0
     ) or any(person.other_traditional_withdrawals > 0 for _, person in people)
     from_plan = withdraws and any(inputs.uses_workplace_plan(who) for who, _ in people)
+    # A conversion is taxed as a withdrawal from a traditional account.
+    converts = any(person.roth_conversion > 0 for _, person in people)
     if (
         inputs.state in INCOME_TAX_STATES
         and inputs.state not in CHECKED_PENSION_STATES
-        and (has_pension or withdraws)
+        and (has_pension or withdraws or converts)
     ):
         caveats.append(
-            f"We haven’t checked how PolicyEngine-US taxes pensions and retirement withdrawals in {INCOME_TAX_STATES[inputs.state]} against the state’s own rules, so your state tax could differ."
+            f"We haven’t checked how PolicyEngine-US taxes pensions, retirement withdrawals and Roth conversions in {INCOME_TAX_STATES[inputs.state]} against the state’s own rules, so your state tax could differ."
         )
-    if inputs.state == "LA" and withdraws:
+    if inputs.state == "LA" and (withdraws or converts):
         caveats.append(
-            "Louisiana leaves out $12,000 of each person’s retirement income from age 65, rising with prices from 2026 (La. R.S. 47:44.1(A)), and its tax form counts IRA and workplace plan withdrawals. PolicyEngine-US leaves it out of pensions only, so your state tax can be lower than we show."
+            "Louisiana leaves out $12,000 of each person’s retirement income from age 65, rising with prices from 2026 (La. R.S. 47:44.1(A)), and its tax form counts IRA and workplace plan withdrawals and Roth conversions. PolicyEngine-US leaves it out of pensions only, so your state tax can be lower than we show."
         )
     if inputs.state == "NC" and (has_pension or from_plan):
         caveats.append(
@@ -417,6 +419,10 @@ def _state_tax_caveats(inputs: USDrawdownYearInput) -> list[str]:
         if from_plan:
             caveats.append(
                 "We tax every withdrawal from a workplace plan in New York as a one-off. The state leaves out up to $20,000 a year of regular payments from a plan (N.Y. Tax Law 612(c)(3-a)), so if yours are regular, your tax can be lower than we show. It leaves out every payment, lump sums included, from the federal Thrift Savings Plan or a plan your New York government employer paid into (N.Y. Tax Law 612(c)(3); 20 NYCRR 112.3(c)(1)(i); TSB-A-17(1)I), and we tax those too."
+            )
+        if converts:
+            caveats.append(
+                "New York leaves out up to $20,000 a year of money converted from a traditional IRA (N.Y. Tax Law 612(c)(3-a); TSB-M-98(7)I), and we treat every Roth conversion as one. It taxes a one-off conversion from a workplace plan in full (20 NYCRR 112.3(c)(2)(i)(b)), unless it leaves out everything that plan pays, so if yours comes from a workplace plan, your tax can be higher than we show."
             )
         if any(person.pension_income > 0 for _, person in people):
             caveats.append(
@@ -616,10 +622,12 @@ def caveats_for(
         caveats.append(
             "We figure required minimum distributions from the IRS Uniform Lifetime Table, as if each person’s whole traditional balance sat in their own traditional IRAs. You can take that minimum from any traditional IRA you own, but not from a Roth IRA, an inherited IRA or a workplace plan. A 403(b)’s minimum can come from any of your own 403(b)s, and each 401(k) or other employer plan must pay out its own (26 CFR 1.408-8(e); 1.403(b)-6(e)(7); 1.401(a)(9)-1(a)(2))."
         )
-        if any(minimum.first_year for minimum in minimums):
-            caveats.append(
-                f"In the first year you owe a minimum, the year you turn 73, you can wait until April 1, {inputs.tax_year + 1}, to take it, and you then take your {inputs.tax_year + 1} minimum by the end of {inputs.tax_year + 1} as well (26 USC 401(a)(9)(C)). We count only what you take in {inputs.tax_year}."
-            )
+        first_years = [minimum for minimum in minimums if minimum.first_year]
+        if first_years:
+            caveat = f"In the first year you owe a minimum, the year you turn 73, you can wait until April 1, {inputs.tax_year + 1}, to take it, and you then take your {inputs.tax_year + 1} minimum by the end of {inputs.tax_year + 1} as well (26 USC 401(a)(9)(C)). We count only what you take in {inputs.tax_year}."
+            if any(minimum.roth_conversion > 0 for minimum in first_years):
+                caveat += f" To convert to a Roth IRA in {inputs.tax_year}, you need to take the minimum first, with no wait (26 CFR 1.408A-4 Q&A-6)."
+            caveats.append(caveat)
         for minimum in minimums:
             if inputs.person(minimum.person).earnings <= 0:
                 continue
