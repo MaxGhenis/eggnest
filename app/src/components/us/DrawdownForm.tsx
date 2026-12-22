@@ -287,7 +287,7 @@ export function DrawdownForm({
       <Group title="What you hold at the start of 2026">
         <NumberField
           label={`${yours}${joint ? "traditional" : "Traditional"} IRAs and 401(k)s`}
-          hint="The balance on December 31, 2025. We figure the 2026 required minimum from it, unless you choose a workplace plan for a withdrawal."
+          hint="The balance on December 31, 2025. We figure the 2026 required minimum from it, unless you choose a workplace plan for a withdrawal. If part of this is an IRA you inherited, that part can owe a yearly minimum of its own at any age, which we don’t work out, unless it was your spouse’s and you’ve made it your own."
           prefix="$"
           value={form.you.traditional_balance}
           onChange={(traditional_balance) => you({ traditional_balance })}
@@ -336,7 +336,7 @@ export function DrawdownForm({
         <div className="mt-3 space-y-3">
           <NumberField
             label={`${yours}${joint ? "other" : "Other"} traditional withdrawals`}
-            hint="Withdrawals from traditional IRAs and workplace plans in 2026 besides the draw above. Those from IRAs count toward the required minimum."
+            hint="Withdrawals from traditional IRAs and workplace plans in 2026 besides the draw above. Those from IRAs count toward the required minimum. Leave out money your IRA sent straight to a charity."
             prefix="$"
             value={form.you.other_traditional_withdrawals}
             onChange={(other_traditional_withdrawals) => you({ other_traditional_withdrawals })}

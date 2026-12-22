@@ -114,6 +114,7 @@ pension and annuity goes in `pension_income`.
 | Minnesota | Military retired pay (Minn. Stat. 290.0132 subd. 21, which exempts it unless the person claims Minnesota's credit for past military service), or a pension from government work that didn't pay into Social Security or from another state that exempts Minnesota's pensions (subd. 34(c)) |
 | Missouri | Any state's government pension (Mo. Rev. Stat. 143.124) |
 | Nebraska | A federal CSRS annuity or military retired pay (Neb. Rev. Stat. 77-2716(15), (20)) |
+| New York | A federal, New York or local pension, or one from the District of Columbia or a US territory (N.Y. Tax Law 612(c)(3)) |
 | Elsewhere | A federal pension, or one from the household's own state or its local governments |
 
 The wrong box changes the state tax: another state's $50,000 pension entered as
@@ -559,6 +560,24 @@ Medicare Savings Programs. It treats every dividend as qualified, every gain as
 long-term and every Roth withdrawal as a qualified distribution. The envelope's
 `caveats` name the ones that concern the household: the dividend caveat needs
 dividends, and the Medicare one a draw in the sweep that raises its premiums.
+
+Some money the calculator can't tell apart, so caveats or the form's hints name
+it for the households it can concern:
+
+- Contributions never deducted. The calculator taxes all of a traditional
+  withdrawal or conversion, though a return of them isn't income (26 USC
+  408(d)(1), (2)).
+- Gifts sent straight from an IRA to a charity, which count toward the minimum
+  but aren't income (26 USC 408(d)(8); 26 CFR 1.408-8(g)(1)).
+- A 2025 minimum that someone who turned 73 that year put off until 2026, which
+  falls due on top of 2026's (26 CFR 54.4974-1(f)).
+- Inherited IRAs, which can owe a minimum at any age (26 CFR
+  1.401(a)(9)-5(d)(1)).
+- Interest on Treasury securities, which many states don't tax, and on other
+  states' bonds, which many do (N.C. Gen. Stat. 105-153.5(b)(1), (c)(1); N.Y. Tax
+  Law 612(b)(1), (c)(1)).
+- Railroad retirement benefits and, in North Carolina, Survivor Benefit Plan
+  annuities (N.C. Gen. Stat. 105-153.5(b)(3), (5a)).
 
 SNAP agencies count a one-off lump sum as a resource rather than income
 (7 CFR 273.9(c)(8)), so a single large withdrawal may count as savings where

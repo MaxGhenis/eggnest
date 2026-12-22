@@ -236,10 +236,10 @@ describe("DrawdownForm", () => {
     // both hints said we figure it from the whole balance.
     renderForm();
     expect(screen.getByLabelText("Traditional IRAs and 401(k)s")).toHaveAccessibleDescription(
-      "The balance on December 31, 2025. We figure the 2026 required minimum from it, unless you choose a workplace plan for a withdrawal.",
+      "The balance on December 31, 2025. We figure the 2026 required minimum from it, unless you choose a workplace plan for a withdrawal. If part of this is an IRA you inherited, that part can owe a yearly minimum of its own at any age, which we don’t work out, unless it was your spouse’s and you’ve made it your own.",
     );
     expect(screen.getByLabelText("Other traditional withdrawals")).toHaveAccessibleDescription(
-      "Withdrawals from traditional IRAs and workplace plans in 2026 besides the draw above. Those from IRAs count toward the required minimum.",
+      "Withdrawals from traditional IRAs and workplace plans in 2026 besides the draw above. Those from IRAs count toward the required minimum. Leave out money your IRA sent straight to a charity.",
     );
   });
 

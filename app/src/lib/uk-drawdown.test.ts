@@ -651,11 +651,11 @@ describe("inputProblem", () => {
     [{ birth_date: "1900-01-01" }, "Enter a date of birth for someone aged 18 to 120 on 6 April 2026."],
     [
       { birth_date: "1975-01-01" },
-      "You don’t reach the minimum age for drawing a pension pot by 5 April 2027, when this tax year ends. Draw from your savings, or set the draw to £0.",
+      "You don’t reach the usual minimum age for drawing a pension pot by 5 April 2027, when this tax year ends. A protected pension age or ill health can open a pot sooner, but we don’t cover that. Draw from your savings, or set the draw to £0.",
     ],
     [
       { birth_date: "1972-04-06" },
-      "You don’t reach the minimum age for drawing a pension pot by 5 April 2027, when this tax year ends. Draw from your savings, or set the draw to £0.",
+      "You don’t reach the usual minimum age for drawing a pension pot by 5 April 2027, when this tax year ends. A protected pension age or ill health can open a pot sooner, but we don’t cover that. Draw from your savings, or set the draw to £0.",
     ],
     [{ cash_savings: 100_000_001 }, "Enter amounts up to £100 million."],
     [{ gilt_yield_percent: 21 }, "Enter a gilt yield of 20% or less."],

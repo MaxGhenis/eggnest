@@ -17,6 +17,7 @@ from eggnest.models_us_drawdown import (
     minimum_cents,
     source_balance,
 )
+from eggnest.rmd import RMD_START_AGE
 from eggnest.us_year_engine import medicare_published_year, own_savings
 
 from .schemas import (
@@ -112,6 +113,11 @@ INCOME_TAX_STATES = {
 # person claims the credit for past military service), MO (government-run
 # workplace plans) and WI (everything but the age 67 exclusion).
 CHECKED_PENSION_STATES = frozenset({"LA", "NC", "NE", "NY"})
+
+
+# PolicyEngine-US's rules for these states add all tax-exempt interest to state
+# income, so nothing entered there escapes state tax.
+ADDS_TAX_EXEMPT_INTEREST = frozenset({"IL", "VT", "WI"})
 
 
 def build_us_drawdown_year_scenario(
@@ -420,7 +426,7 @@ def _state_tax_caveats(inputs: USDrawdownYearInput) -> list[str]:
         )
     if inputs.state == "NC" and (has_pension or from_plan or converts):
         caveats.append(
-            "North Carolina doesn’t tax a pension from the federal government, the state or its local governments if the retiree had five years of service as of August 12, 1989, or withdrawals and Roth conversions from the state’s own 401(k) and 457 plans if they signed up before that date (N.C. Gen. Stat. 105-153.5(b)(5)). Nor does it tax military retired pay after 20 years of service or a medical retirement (105-153.5(b)(5a)). We tax all of these, so your state tax can be lower than we show."
+            "North Carolina doesn’t tax a pension from the federal government, the state or its local governments if the retiree had five years of service as of August 12, 1989, or withdrawals and Roth conversions from the state’s own 401(k) and 457 plans if they signed up before that date (N.C. Gen. Stat. 105-153.5(b)(5)). Nor does it tax military retired pay after 20 years of service or a medical retirement, a Survivor Benefit Plan annuity from someone who retired that way (105-153.5(b)(5a)), or railroad retirement benefits (105-153.5(b)(3)). We tax all of these, so your state tax can be lower than we show."
         )
     if inputs.state == "MN" and any(
         person.government_pension_income > 0 for _, person in people
@@ -439,8 +445,27 @@ def _state_tax_caveats(inputs: USDrawdownYearInput) -> list[str]:
             )
         if any(person.pension_income > 0 for _, person in people):
             caveats.append(
-                "New York’s $20,000 pension exclusion doesn’t cover an annuity you bought yourself outside a retirement plan (20 NYCRR 112.3(c)(2)(i)(c)). We apply it to everything you enter as pensions and annuities."
+                "New York’s $20,000 pension exclusion doesn’t cover an annuity you bought yourself outside a retirement plan (20 NYCRR 112.3(c)(2)(i)(c)), or a share of a former spouse’s private pension paid to you under a court’s domestic relations order (Form IT-201-I, line 29). We apply it to everything you enter as pensions and annuities, so if you have either, your tax can be higher than we show. The state doesn’t tax Tier 2 or supplemental railroad retirement benefits. We tax them as a private pension, so if you entered any, your tax can be lower than we show."
             )
+    return caveats
+
+
+def _state_interest_caveats(inputs: USDrawdownYearInput) -> list[str]:
+    """Where a state taxes interest otherwise than the federal government does,
+    which the inputs don't tell apart: many leave out interest on US
+    obligations and add interest on other states' bonds, as North Carolina does
+    (G.S. 105-153.5(b)(1), (c)(1))."""
+    if inputs.state not in INCOME_TAX_STATES:
+        return []
+    caveats = []
+    if inputs.taxable_interest > 0:
+        caveats.append(
+            "Many states don’t tax interest on US Treasury securities. We tax all the taxable interest you enter, so if some comes from Treasuries, your state tax can be lower than we show."
+        )
+    if inputs.tax_exempt_interest > 0 and inputs.state not in ADDS_TAX_EXEMPT_INTEREST:
+        caveats.append(
+            "Many states tax interest on other states’ bonds. We don’t, so if some of your tax-exempt interest comes from them, your state tax can be higher than we show."
+        )
     return caveats
 
 
@@ -497,6 +522,15 @@ def _colorado_caveats(
         if any(_retirement_balance(other[who]) > 0 for who in within):
             caveat += " PolicyEngine-US also counts the other spouse’s unearned income above $1,032 a month toward that pension (3.534 B), retirement-account withdrawals included, so it can fall as that spouse takes money from a retirement account."
         caveats.append(caveat)
+    # Over the limit at full balance, within it at Colorado's 80%.
+    if any(
+        limit < own_savings(inputs, who, person)
+        and own_savings(inputs, who, person) - 0.2 * person.traditional_balance <= limit
+        for who, person in people
+    ):
+        caveats.append(
+            "Colorado counts a retirement account at its balance less the tax due, or at 80% of it if you don’t know the tax (9 CCR 2503-5 3.520.73 B.1). We count the full balance, which puts you over the Old Age Pension’s savings limit, so you may get a pension that we don’t show."
+        )
     if (
         within
         and any(_retirement_balance(person) > 0 for _, person in people)
@@ -530,7 +564,10 @@ def caveats_for(
     )
     medicare = (
         f"Social Security uses your {inputs.tax_year} income to set the extra you pay "
-        f"for Medicare in {premium_year} (42 USC 1395r(i)(4))."
+        f"for Medicare in {premium_year} (42 USC 1395r(i)(4)). If your income later falls "
+        "because your spouse dies, you marry or divorce, or you have another major "
+        "life-changing event, you can ask it to use a more recent year "
+        "(1395r(i)(4)(C))."
     )
     if published < premium_year:
         # The premium year's lines index CPI-U for the 12 months ending the
@@ -595,7 +632,15 @@ def caveats_for(
         caveats.append(medicare)
     if inputs.dividends > 0:
         caveats.append("We treat every dividend as qualified.")
+    if (inputs.draw_source == "traditional" and has_retirement_balance) or any(
+        person.other_traditional_withdrawals + person.roth_conversion > 0
+        for person in people
+    ):
+        caveats.append(
+            "We tax all of a traditional withdrawal or conversion. If you put in money you didn’t deduct, part of each comes out untaxed (26 USC 408(d)(1), (2)), so your tax and your income for Medicare can be lower than we show."
+        )
     caveats.extend(_state_tax_caveats(inputs))
+    caveats.extend(_state_interest_caveats(inputs))
     caveats.extend(_ssi_caveats(inputs, result))
     notes = result.coverage_notes if result else coverage_notes(inputs)
     caveats.extend(note.caveat for note in notes)
@@ -615,6 +660,20 @@ def caveats_for(
         caveat = "The first money out of your traditional accounts each year counts as your required minimum, which can’t go into a Roth IRA (26 CFR 1.408A-4; 1.402(c)-2(f)(1) for a workplace plan). Take it before you convert."
         if any(minimum.conversion_as_minimum > 0 for minimum in minimums):
             caveat += " Where withdrawals fall short of the minimum, we count that much of the conversion as the minimum."
+        caveats.append(caveat)
+    for who, person in inputs.people:
+        # Someone who turned 73 last year could wait until April 1 of this one,
+        # and then owes both years' minimums in it.
+        if person.age != RMD_START_AGE + 1 or minimum_cents(person) <= 0:
+            continue
+        last_year = inputs.tax_year - 1
+        if who == "spouse":
+            caveat = f"Your spouse turned 73 in {last_year}. If they hadn’t taken their {last_year} minimum by the end of {last_year}, they owed it by April 1, {inputs.tax_year}, on top of the {inputs.tax_year} minimum (26 CFR 54.4974-1(f)). We leave it out, so they can owe more than we show, and any excise tax can be higher."
+        else:
+            caveat = f"You turned 73 in {last_year}. If you hadn’t taken your {last_year} minimum by the end of {last_year}, you owed it by April 1, {inputs.tax_year}, on top of the {inputs.tax_year} minimum (26 CFR 54.4974-1(f)). We leave it out, so you can owe more than we show, and any excise tax can be higher."
+        if person.roth_conversion > 0:
+            they, theirs = ("they", "their") if who == "spouse" else ("you", "your")
+            caveat += f" Both minimums have to come out before {they} convert (26 CFR 1.402(c)-2(f)(1)), so {theirs} conversion limit is lower than we allow."
         caveats.append(caveat)
     for who, person in inputs.people:
         if minimum_cents(person) <= 0 or not inputs.uses_workplace_plan(who):
@@ -648,6 +707,9 @@ def caveats_for(
     if minimums:
         caveats.append(
             "We figure required minimum distributions from the IRS Uniform Lifetime Table, as if each person’s whole traditional balance sat in their own traditional IRAs. You can take that minimum from any traditional IRA you own, but not from a Roth IRA, an inherited IRA or a workplace plan. A 403(b)’s minimum can come from any of your own 403(b)s, and each 401(k) or other employer plan must pay out its own (26 CFR 1.408-8(e); 1.403(b)-6(e)(7); 1.401(a)(9)-1(a)(2))."
+        )
+        caveats.append(
+            "We don’t handle money an IRA sends straight to a charity. Up to a yearly limit, it counts toward the minimum but isn’t income (26 USC 408(d)(8); 26 CFR 1.408-8(g)(1)). Leave it out of your withdrawals, and take it off any shortfall we show."
         )
         first_years = [minimum for minimum in minimums if minimum.first_year]
         if first_years:

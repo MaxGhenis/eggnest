@@ -196,7 +196,7 @@ PROGRAMS: list[ProgramSpec] = [
         ],
         caveats=[
             "Needs the Axiom rules engine and a rulespec-uk checkout.",
-            "Covers one person living alone and leaves out Savings Credit, Housing Benefit and Council Tax Reduction.",
+            "Covers one person living alone and leaves out Savings Credit, Pension Credit's additions for severe disability, caring and housing costs, Housing Benefit and Council Tax Reduction.",
             "Doesn't cover Scottish taxpayers.",
         ],
     ),

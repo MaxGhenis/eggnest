@@ -46,6 +46,10 @@ interest, dividends and the taxable part of a pension draw. The State Pension
 paid is the yearly rate for the share of the tax year from State Pension age,
 and nothing while someone defers it.
 
+HMRC taxes one week of State Pension at the rate before the April rise and 51 at
+the new rate. The calculator uses the new rate for all 52, so tax can be a few
+pounds too high.
+
 The Personal Allowance comes off income in the order that gives the least tax
 (ITA 2007 s.25(2)). Someone with £9,360 of State Pension, £3,000 of interest and
 £3,210 of dividends owes nothing: the allowance covers the dividends and all but
@@ -83,7 +87,8 @@ Sch 29 paras 1(1)(d) and 4A(1)(c), and s.279). So the calculator draws from it
 for anyone 55 by 5 April 2027. For anyone younger the pot can pay nothing in the
 year, so the calculator costs only a draw of nothing from it, and gives the day
 the pot opens: the 55th birthday for births up to 5 April 1973 and the 57th for
-later ones. Someone aged 55 or 56 on 6 April 2028 can't start drawing a pot from
+later ones. The age stays 55 for armed forces, police and fire service schemes
+(s.279(1), (4)), which the caveats say and the date doesn't allow for. Someone aged 55 or 56 on 6 April 2028 can't start drawing a pot from
 then until 57, and the caveats give both dates. A protected pension age (Sch 36
 paras 21-23ZC) or ill health can open a pot sooner; neither is an input, so the
 caveats name them.
@@ -106,7 +111,7 @@ In each week it counts:
 | Money | How DWP counts it | Authority |
 | --- | --- | --- |
 | State Pension | At its weekly rate in each week from the qualifying age, claimed or deferred | SI 2002/1792 regs 17(1), 18(1) |
-| Other pensions | In full | SPCA 2002 s.16(1)(f) |
+| Other pensions | In full, as entered; caveats name war pensions, which DWP counts in part, and a workplace pension put off, which it counts too | SPCA 2002 s.16(1)(f); reg 18(1D) |
 | Regular withdrawals from a pot | In full as income, tax-free part included | DMG 85456, 85476 |
 | One-off withdrawals from a pot | As capital, and DWP values what's left again | DMG 85457-85458 |
 | An undrawn pot | The annuity it could buy at the age of the first eligible week, less regular withdrawals | Reg 18(2)-(3); DMG 85460 |
@@ -222,8 +227,9 @@ carries the table, and `api/scripts/build_gad_drawdown_factors.py` rebuilds it.
 ## What it leaves out
 
 Couples, Scottish taxpayers, Savings Credit, additional amounts for severe
-disability or caring, Housing Benefit, Council Tax Reduction and any year but
-2026/27. The envelope's `caveats` list these for each result, including the
+disability, caring or housing costs, income the form doesn't ask about (rent,
+self-employed profits, most benefits), Gift Aid and pension contributions,
+Housing Benefit, Council Tax Reduction and any year but 2026/27. The envelope's `caveats` list these for each result, including the
 ones that depend on the inputs.
 
 The Scottish rates need a 2026/27 encoding that neither tax engine holds. Most

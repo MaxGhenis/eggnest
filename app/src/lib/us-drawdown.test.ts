@@ -1170,8 +1170,8 @@ describe("wording", () => {
     expect(
       describeRequiredMinimum(covered, requiredMinimumAt(covered, EXAMPLE_INPUTS), EXAMPLE_INPUTS),
     ).toEqual([
-      "We estimate that you must take at least $9,803.92 from traditional IRAs in 2026. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74, as if that whole balance sat in traditional IRAs.",
-      "This draw covers it.",
+      "We estimate that you must take at least $9,803.92 from traditional IRAs in 2026, on top of any 2025 minimum you put off. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74, as if that whole balance sat in traditional IRAs.",
+      "This draw covers it, if you owed none for 2025.",
     ]);
     const roth = { ...EXAMPLE_INPUTS, draw_source: "roth" as const };
     expect(describeRequiredMinimum(covered, requiredMinimumAt(covered, roth), roth)[1]).toBe(
@@ -1468,10 +1468,10 @@ describe("pension hints", () => {
   // FERS annuity in Minnesota) to $1,817 (a private defined benefit pension in
   // Alabama). Each state's law is beside STATE_PENSIONS in us-drawdown.ts.
   it("asks for the federal government's and the state's own pensions as government pensions", () => {
-    expect(governmentPensionHint("NY")).toBe(
-      "Pensions from the federal government, or from New York and its local governments, which some states tax differently from private pensions. Enter another state’s government pension under Pensions and annuities.",
+    expect(governmentPensionHint("NJ")).toBe(
+      "Pensions from the federal government, or from New Jersey and its local governments, which some states tax differently from private pensions. Enter another state’s government pension under Pensions and annuities.",
     );
-    expect(pensionHint("NY")).toBe(
+    expect(pensionHint("NJ")).toBe(
       "The taxable part of private pensions and annuities, and of pensions from other states’ governments.",
     );
     expect(governmentPensionHint("DC")).toBe(
@@ -1479,6 +1479,13 @@ describe("pension hints", () => {
     );
     expect(pensionHint("DC")).toBe(
       "The taxable part of private pensions and annuities, and of pensions from state governments.",
+    );
+  });
+
+  it("asks for DC and territory pensions as government pensions in New York", () => {
+    // N.Y. Tax Law 612(c)(3)(ii).
+    expect(governmentPensionHint("NY")).toBe(
+      "Pensions from the federal government, the District of Columbia or a US territory, or from New York and its local governments. New York doesn’t tax them. Enter other states’ pensions under Pensions and annuities.",
     );
   });
 

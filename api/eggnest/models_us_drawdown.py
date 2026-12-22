@@ -77,7 +77,7 @@ class USDrawdownPerson(BaseModel):
     government_pension_income: Money = _dollars(
         "Taxable pension income for 2026 from the federal government, or from the "
         "household's state and its local governments. A pension from another "
-        "state's government goes in pension_income. Six states differ. Alabama: "
+        "state's government goes in pension_income. Seven states differ. Alabama: "
         "any defined benefit pension, from a government or a private employer "
         "(Ala. Admin. Code 810-3-19-.04). Idaho: only a CSRS or older Foreign "
         "Service annuity, military retired pay, a pension from Idaho's "
@@ -94,7 +94,8 @@ class USDrawdownPerson(BaseModel):
         "pensions (subd. 34(c)). Missouri: any "
         "state's government pension (Mo. Rev. Stat. 143.124). Nebraska: only a "
         "federal CSRS annuity or military retired pay (Neb. Rev. Stat. "
-        "77-2716(15), (20))."
+        "77-2716(15), (20)). New York: also a pension from the District of "
+        "Columbia or a US territory (N.Y. Tax Law 612(c)(3))."
     )
     earnings: Money = _dollars("Wages for 2026.")
     traditional_balance: Money = _dollars(
@@ -382,8 +383,8 @@ class USDrawdownOutcome(BaseModel):
     taxable_draw: float = Field(
         description=(
             "Part of the draw counted in adjusted gross income: all of a "
-            "traditional draw, the gain on investments sold, none of a Roth or "
-            "cash draw."
+            "traditional draw, as if every contribution was deducted, the gain on "
+            "investments sold, none of a Roth or cash draw."
         )
     )
     federal_income_tax: float = Field(

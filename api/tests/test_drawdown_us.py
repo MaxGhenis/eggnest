@@ -2641,7 +2641,7 @@ def test_rmd_caveats_follow_the_first_year_and_earnings():
 def test_the_pension_fields_say_which_pensions_each_state_favors():
     """PolicyEngine-US gives taxable_public_pension_income a state's pension
     relief, so the field takes the pensions that state's law favors (indep-24
-    #4, round 2 A2). Elsewhere, as in New York (N.Y. Tax Law 612(c)(3)), that is
+    #4, round 2 A2). Elsewhere, that is
     the federal government's and the state's own. The API can't know the state a
     caller has in mind, so the description gives every rule, in the page's
     order. Each clause is from the law it cites."""
@@ -2671,6 +2671,7 @@ def test_the_pension_fields_say_which_pensions_each_state_favors():
         ),
         "Missouri": ("any state's government pension", "143.124"),
         "Nebraska": ("only a federal CSRS annuity or military", "77-2716(15), (20)"),
+        "New York": ("District of Columbia or a US territory", "612(c)(3)"),
     }
     starts = [government.index(f"{state}: ") for state in rules]
     assert starts == sorted(starts)
@@ -2740,6 +2741,8 @@ def test_north_carolina_and_louisiana_carry_their_own_caveats():
         assert "five years of service as of August 12, 1989" in bailey
         assert "457 plans if they signed up before that date" in bailey
         assert "105-153.5(b)(5a)" in bailey
+        assert "Survivor Benefit Plan annuity" in bailey
+        assert "railroad retirement benefits (105-153.5(b)(3))" in bailey
     assert found("105-153.5", state="NC", you=you, draw_account="workplace_plan")
     assert not found("105-153.5", state="NC", you=you)
     # A conversion from an exempt plan is exempt too (NCDOR's Bailey page).
@@ -2768,6 +2771,101 @@ def test_minnesota_says_military_retired_pay_is_taxed_too_high():
     assert "unless you claim its credit for past military service" in military
     assert not found("MN", pension_income=50_000.0)
     assert not found("WI", government_pension_income=50_000.0)
+
+
+@pytest.mark.parametrize(
+    ("birth_year", "balance", "shown"),
+    [
+        (1952, 255_000.0, True),
+        (1952, 0.0, False),
+        (1953, 255_000.0, False),
+        (1951, 255_000.0, False),
+    ],
+)
+def test_someone_who_turned_73_last_year_hears_of_a_second_minimum(
+    birth_year, balance, shown
+):
+    """2025's minimum could wait until April 1, 2026, and then falls due with
+    2026's (26 CFR 54.4974-1(f)); neither can be converted (1.402(c)-2(f)(1))."""
+
+    def found(**you) -> list[str]:
+        person = {"birth_year": birth_year, "traditional_balance": balance, **you}
+        inputs = _inputs(you=person, draw_amount=0.0)
+        return [
+            c for c in caveats_for(inputs, _run(inputs)) if "turned 73 in 2025" in c
+        ]
+
+    assert len(found()) == shown
+    if shown:
+        (plain,), (converting,) = found(), found(roth_conversion=1_000.0)
+        assert "on top of the 2026 minimum (26 CFR 54.4974-1(f))" in plain
+        assert "conversion limit" not in plain
+        assert "your conversion limit is lower than we allow" in converting
+        spouse = _inputs(
+            filing_status="married_filing_jointly",
+            you={"birth_year": 1955},
+            spouse={"birth_year": birth_year, "traditional_balance": balance},
+            draw_amount=0.0,
+        )
+        theirs = [c for c in caveats_for(spouse, _run(spouse)) if "turned 73" in c]
+        assert len(theirs) == 1 and theirs[0].startswith("Your spouse turned 73")
+
+
+def test_money_that_leaves_a_traditional_account_untaxed_is_named():
+    """We tax all of a withdrawal or conversion, though a return of
+    contributions never deducted isn't income (26 USC 408(d)(1), (2)), and a gift
+    straight from an IRA to a charity counts toward the minimum without being
+    income (408(d)(8); 26 CFR 1.408-8(g)(1))."""
+
+    def named(words: str, **values) -> bool:
+        inputs = _inputs(**values)
+        return any(words in c for c in caveats_for(inputs, _run(inputs)))
+
+    cash = {"draw_source": "cash", "draw_amount": 0.0}
+    saver = {"birth_year": 1955, "traditional_balance": 100_000.0}
+    deducted, charity = "you didn’t deduct", "straight to a charity"
+    assert named(deducted, you=saver)
+    assert not named(deducted, you=saver, **cash)
+    assert named(deducted, you={**saver, "roth_conversion": 1.0}, **cash)
+    assert named(deducted, you={**saver, "other_traditional_withdrawals": 1.0}, **cash)
+    assert not named(charity, you=saver)
+    assert named(charity, you={**saver, "birth_year": 1950})
+
+
+def test_state_tax_on_interest_is_named_where_a_state_taxes_income():
+    """Many states leave out US obligations' interest and tax other states'
+    bonds (N.C. Gen. Stat. 105-153.5(b)(1), (c)(1); N.Y. Tax Law 612(b)(1),
+    (c)(1)). The inputs don't say whose bonds they are."""
+
+    def found(state: str, **interest) -> list[bool]:
+        caveats = caveats_for(_inputs(state=state, **interest))
+        words = ("US Treasury securities", "interest on other states’ bonds")
+        return [any(word in c for c in caveats) for word in words]
+
+    both = {"taxable_interest": 1.0, "tax_exempt_interest": 1.0}
+    assert found("NC") == [False, False]
+    assert found("NC", taxable_interest=1.0) == [True, False]
+    assert found("NC", tax_exempt_interest=1.0) == [False, True]
+    assert found("TX", **both) == [False, False]
+    # PolicyEngine-US already adds all tax-exempt interest in Illinois.
+    assert found("IL", **both) == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("traditional", "cash", "shown"),
+    [
+        (2_400.0, 0.0, True),  # $1,920 at 80%
+        (2_500.0, 0.0, True),  # $2,000 exactly, still within the limit
+        (2_501.0, 0.0, False),
+        (2_000.0, 0.0, False),  # within it at full balance
+        (0.0, 2_400.0, False),  # cash counts in full
+    ],
+)
+def test_colorado_counts_a_retirement_account_after_tax(traditional, cash, shown):
+    """9 CCR 2503-5 3.520.73 B.1: the balance less the tax due, or less 20%."""
+    you = {"birth_year": 1958, "traditional_balance": traditional}
+    inputs = _inputs(state="CO", you=you, cash_savings=cash, draw_amount=0.0)
+    assert any("3.520.73 B.1" in c for c in caveats_for(inputs)) is shown
 
 
 def test_new_yorks_caveats_follow_plans_and_annuities():
@@ -2801,6 +2899,8 @@ def test_new_yorks_caveats_follow_plans_and_annuities():
     pension = {**you, "pension_income": 10_000.0}
     (annuity,) = found(_inputs(state="NY", you=pension))
     assert "112.3(c)(2)(i)(c)" in annuity and "annuity you bought" in annuity
+    # Form IT-201-I, line 29, and New York's page for retired people.
+    assert "domestic relations order" in annuity and "railroad" in annuity
     # The exclusion covers a conversion from an IRA, not a one-off one from a
     # workplace plan (TSB-M-98(7)I; 112.3(c)(2)(i)(b)).
     converting = {**you, "roth_conversion": 50_000.0}
@@ -2914,7 +3014,9 @@ def test_medicare_caveat_names_projections_until_policyengine_us_holds_the_year(
     )
     assert [c for c in caveats_for(inputs, result) if "1395r(i)(4)" in c] == [
         "Social Security uses your 2026 income to set the extra you pay for Medicare "
-        "in 2028 (42 USC 1395r(i)(4)). We apply PolicyEngine-US’s projections of "
+        "in 2028 (42 USC 1395r(i)(4)). If your income later falls because your spouse "
+        "dies, you marry or divorce, or you have another major life-changing event, "
+        "you can ask it to use a more recent year (1395r(i)(4)(C)). We apply PolicyEngine-US’s projections of "
         "Medicare’s 2028 income lines and amounts. PolicyEngine-US holds Medicare’s "
         "figures through 2026. The projected lines count only the inflation figures "
         "PolicyEngine-US holds, while the law counts inflation through August 2027 "
@@ -2932,7 +3034,9 @@ def test_medicare_caveat_names_projections_until_policyengine_us_holds_the_year(
     )
     assert [c for c in caveats_for(inputs, published) if "1395r(i)(4)" in c] == [
         "Social Security uses your 2026 income to set the extra you pay for Medicare "
-        "in 2028 (42 USC 1395r(i)(4)). We apply Medicare’s 2028 income lines and "
+        "in 2028 (42 USC 1395r(i)(4)). If your income later falls because your spouse "
+        "dies, you marry or divorce, or you have another major life-changing event, "
+        "you can ask it to use a more recent year (1395r(i)(4)(C)). We apply Medicare’s 2028 income lines and "
         "amounts. We assume everyone on Medicare has Part D drug coverage and so pays "
         "its income-related amount too."
     ]

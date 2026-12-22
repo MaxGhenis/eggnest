@@ -569,7 +569,13 @@ export function describeRequiredMinimum(
   inputs: USDrawdownYearInput,
 ): string[] {
   const spouse = minimum.person === "spouse";
-  const when = minimum.first_year ? `for 2026, by ${dateInWords(minimum.due_by)}` : "in 2026";
+  // Turned 73 in 2025, so 2025's minimum could wait until April 1, 2026.
+  const second = minimum.age === 74;
+  const when = minimum.first_year
+    ? `for 2026, by ${dateInWords(minimum.due_by)}`
+    : second
+      ? `in 2026, on top of any 2025 minimum ${spouse ? "they" : "you"} put off`
+      : "in 2026";
   const opening =
     `We estimate that ${spouse ? "your spouse" : "you"} must take at least ${drawDollars(minimum.amount)} from ` +
     `traditional IRAs ${when}. We divide ${spouse ? "their" : "your"} ` +
@@ -582,12 +588,13 @@ export function describeRequiredMinimum(
       inputs.draw_owner === minimum.person &&
       inputs.draw_amount > 0;
     const others = `${spouse ? "their" : "your"} other withdrawals`;
+    const it = second ? `it, if ${spouse ? "they" : "you"} owed none for 2025` : "it";
     const cover =
       fromDraw && minimum.other_withdrawals > 0
-        ? `This draw and ${others} cover it.`
+        ? `This draw and ${others} cover ${it}.`
         : fromDraw
-          ? "This draw covers it."
-          : `${others.charAt(0).toUpperCase()}${others.slice(1)} cover it.`;
+          ? `This draw covers ${it}.`
+          : `${others.charAt(0).toUpperCase()}${others.slice(1)} cover ${it}.`;
     return [opening, cover];
   }
   if (convertsMinimum(atDraw)) {
@@ -1001,6 +1008,7 @@ export const PENSION_LABEL = "Pensions and annuities";
  * - Minnesota: Minn. Stat. 290.0132 subds. 21 and 34(c).
  * - Missouri: any government's (Mo. Rev. Stat. 143.124).
  * - Nebraska: Neb. Rev. Stat. 77-2716(15), (20).
+ * - New York: Tax Law 612(c)(3)(i), (ii).
  */
 const STATE_PENSIONS: Record<string, { label?: string; hint: string }> = {
   AL: {
@@ -1022,6 +1030,9 @@ const STATE_PENSIONS: Record<string, { label?: string; hint: string }> = {
   NE: {
     hint: `Only a federal CSRS annuity or military retired pay. Enter FERS, state and local pensions under ${PENSION_LABEL}.`,
   },
+  NY: {
+    hint: `Pensions from the federal government, the District of Columbia or a US territory, or from New York and its local governments. New York doesn’t tax them. Enter other states’ pensions under ${PENSION_LABEL}.`,
+  },
 };
 
 /** The label of the form's other pension field, in the household's state. */
@@ -1036,7 +1047,7 @@ function stateName(code: string): string {
 /**
  * Which pensions the government pension field takes, in the household's state.
  * Most states that favor government pensions favor the federal government's and
- * their own, as New York does (N.Y. Tax Law 612(c)(3), (3-a)).
+ * their own.
  */
 export function governmentPensionHint(state: string): string {
   if (STATE_PENSIONS[state]) return STATE_PENSIONS[state].hint;

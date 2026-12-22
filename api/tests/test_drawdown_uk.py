@@ -2605,6 +2605,71 @@ class TestCaveats:
             assert f"State Pension age, on {named} (SSCBA 1992 s.6(3))" in text
             assert "can be lower than we show" in text and "it can be higher" in text
 
+    def test_names_what_the_page_never_asks_about(self):
+        # Rent and profits are taxed, Gift Aid lifts the rate limits (ITA 2007
+        # s.10(6)), DWP counts most benefits (SI 2002/1792 reg 15), and ground
+        # rent adds to the guarantee (reg 6 and Sch II).
+        text = self.text(person())
+        for words in ("rent, self-employed", "Gift Aid", "reg 15", "ground rent"):
+            assert words in text
+
+    @pytest.mark.parametrize(
+        ("overrides", "shown"),
+        [
+            ({"employment_income": 1.0, "birth_date": date(1966, 3, 1)}, True),
+            ({"employment_income": 0.0, "birth_date": date(1966, 3, 1)}, False),
+            # Past State Pension age all year, so no National Insurance.
+            ({"employment_income": 1.0}, False),
+        ],
+    )
+    def test_says_ni_treats_all_earnings_as_one_job(self, overrides, shown):
+        # Each employment has its own threshold (SSCBA 1992 s.6(5)).
+        text = self.text(person(**overrides))
+        assert ("as if one employer pays all your earnings" in text) is shown
+
+    def test_names_pensions_that_pension_credit_counts_differently(self):
+        put_off, war = "reg 18(1D)", "war widower’s pension"
+        text = self.text(person())
+        assert put_off in text and war not in text
+        assert war in self.text(person(other_pension_income=1.0))
+        young = self.text(person(birth_date=date(1970, 1, 1), other_pension_income=1.0))
+        assert put_off not in young and war not in young
+
+    @pytest.mark.parametrize(
+        ("born", "shown"), [(date(1941, 4, 6), True), (date(1941, 4, 7), False)]
+    )
+    def test_names_indefinite_assessed_income_periods(self, born, shown):
+        # Only for people 75 by 6 April 2016 (DWP's technical guide).
+        text = self.text(person(birth_date=born))
+        assert ("indefinite assessed income period" in text) is shown
+
+    @pytest.mark.parametrize(
+        ("born", "older", "newer"),
+        [
+            # Women born before 6 April 1953 and men born before 6 April 1951
+            # get the old State Pension. Between the two, sex decides.
+            (date(1950, 1, 1), True, False),
+            (date(1951, 4, 5), True, False),
+            (date(1951, 4, 6), True, True),
+            (date(1953, 4, 5), True, True),
+            (date(1953, 4, 6), False, True),
+            (date(1955, 3, 1), False, True),
+            # State Pension age in this tax year: no extra earned yet.
+            (date(1960, 7, 15), False, False),
+        ],
+    )
+    def test_says_which_deferred_rate_to_enter(self, born, older, newer):
+        text = self.text(
+            person(birth_date=born, state_pension=9_360.0, state_pension_deferred=True)
+        )
+        assert ("For an older State Pension" in text) is older
+        assert ("For a new State Pension" in text) is newer
+
+    def test_says_uniformed_services_keep_a_minimum_age_of_55(self):
+        for born in (date(1971, 8, 1), date(1980, 1, 10)):
+            text = self.text(person(birth_date=born, sipp_balance=1_000.0))
+            assert "stays 55 for armed forces, police and fire service" in text
+
     @pytest.mark.parametrize(
         ("overrides", "shown"),
         [

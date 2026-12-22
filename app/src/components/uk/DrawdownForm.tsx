@@ -169,7 +169,7 @@ export function DrawdownForm({
           onChange={(other_pension_income) => onChange({ other_pension_income })}
         />
         <NumberField
-          label="Earnings"
+          label="Earnings from a job, before tax"
           prefix="£"
           value={inputs.employment_income}
           onChange={(employment_income) => onChange({ employment_income })}
@@ -254,7 +254,7 @@ export function DrawdownForm({
           />
           <NumberField
             label="Lump Sum Allowance left"
-            hint="The most tax-free cash you can still take from your pensions."
+            hint="The most tax-free cash you can still take from your pensions, up to the standard £268,275. If you hold a protected allowance, you may be able to take more tax free, so your tax can be lower than we show."
             prefix="£"
             value={inputs.lump_sum_allowance_remaining}
             onChange={(value) =>

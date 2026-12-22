@@ -110,7 +110,7 @@ describe("DrawdownForm", () => {
 
   it("treats anything that isn't a positive amount as nothing", () => {
     const onChange = renderForm();
-    const field = screen.getByLabelText("Earnings");
+    const field = screen.getByLabelText("Earnings from a job, before tax");
     fireEvent.focus(field);
     fireEvent.change(field, { target: { value: "abc" } });
     expect(onChange).toHaveBeenLastCalledWith({ employment_income: 0 });

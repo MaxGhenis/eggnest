@@ -246,7 +246,7 @@ class UKDrawdownYearInput(BaseModel):
             )
         if self.draw_amount > 0 and pot_locked_all_year(self):
             raise ValueError(
-                "This person doesn't reach the minimum age for drawing a pension "
+                "This person doesn't reach the usual minimum age for drawing a pension "
                 f"pot by {tax_year_end.day} April {tax_year_end.year}, when the tax year ends"
             )
         if self.sipp_tax_free_cash_first and not (
@@ -412,7 +412,9 @@ class UKDrawdownYearResult(BaseModel):
         description=(
             "The day the person reaches the minimum age for drawing a pension "
             "pot, unless the scheme gives them a protected one: 55, or 57 for "
-            "births from 6 April 1973 (Finance Act 2004 s.279). Null for births "
+            "births from 6 April 1973 (Finance Act 2004 s.279). It stays 55 for "
+            "uniformed services schemes (s.279(1), (4)), which this date doesn't "
+            "allow for. Null for births "
             "before 6 April 1955, who turned 55 before 55 was the minimum age."
         )
     )

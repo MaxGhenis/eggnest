@@ -361,7 +361,7 @@ describe("UKDrawdownPage", () => {
     runMock.mockClear();
     fireEvent.change(screen.getByLabelText("Date of birth"), { target: { value: "1975-01-01" } });
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "You don’t reach the minimum age for drawing a pension pot by 5 April 2027",
+      "You don’t reach the usual minimum age for drawing a pension pot by 5 April 2027",
     );
     await debounceSettles();
     expect(runMock).not.toHaveBeenCalled();
@@ -411,7 +411,7 @@ describe("UKDrawdownPage", () => {
   it("sends the last day of work with earnings, and drops it without", async () => {
     await openPage();
     expect(lastInputs().employment_ends).toBeNull();
-    edit("Earnings", "4800");
+    edit("Earnings from a job, before tax", "4800");
     const field = screen.getByLabelText("Last day of work, if before 6 April 2027");
     fireEvent.change(field, { target: { value: "2026-09-30" } });
     await waitFor(() => expect(lastInputs().employment_ends).toBe("2026-09-30"));
@@ -421,7 +421,7 @@ describe("UKDrawdownPage", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Enter a last day of work from 6 April 2026 to 5 April 2027, or leave it blank.",
     );
-    edit("Earnings", "0");
+    edit("Earnings from a job, before tax", "0");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     await waitFor(() => expect(lastInputs().employment_income).toBe(0));
     expect(lastInputs().employment_ends).toBeNull();
@@ -436,7 +436,7 @@ describe("UKDrawdownPage", () => {
     const pension_credit_working = { ...run.result.pension_credit_working, earnings_counted: 87.31 };
     runMock.mockImplementation(async () => ({ ...run, result: { ...run.result, pension_credit_working } }));
     await openPage();
-    edit("Earnings", "4800");
+    edit("Earnings from a job, before tax", "4800");
     expect(
       screen.getByRole("row", { name: "Earnings after their tax, less £5 a week £87.31" }),
     ).toBeInTheDocument();
@@ -463,7 +463,7 @@ describe("UKDrawdownPage", () => {
     expect(run.result.pension_credit_working).toMatchObject({ earnings_counted: 0 });
     await openPage();
     runMock.mockImplementation(async () => run);
-    edit("Earnings", "4800");
+    edit("Earnings from a job, before tax", "4800");
     fireEvent.change(screen.getByLabelText("Last day of work, if before 6 April 2027"), {
       target: { value: "2026-06-30" },
     });
@@ -486,9 +486,9 @@ describe("UKDrawdownPage", () => {
           });
         }),
     );
-    edit("Earnings", "100");
+    edit("Earnings from a job, before tax", "100");
     await waitFor(() => expect(runMock).toHaveBeenCalledTimes(2));
-    edit("Earnings", "200");
+    edit("Earnings from a job, before tax", "200");
     await waitFor(() => expect(aborted).toEqual([true]));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -499,7 +499,7 @@ describe("UKDrawdownPage", () => {
     edit("Amount to draw in 2026/27", "0");
     fireEvent.change(screen.getByLabelText("Date of birth"), { target: { value: "1980-01-10" } });
     expect(
-      screen.getByText(/yours can’t pay you a pension or lump sum in 2026\/27/),
+      screen.getByText(/A protected pension age or ill health can open a pot sooner, but we don’t cover that/),
     ).toBeInTheDocument();
     await waitFor(() => expect(lastInputs().birth_date).toBe("1980-01-10"));
     // The API's caveats say when the pot opens: at 57 for someone born in 1980
