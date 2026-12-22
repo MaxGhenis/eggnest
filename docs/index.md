@@ -281,7 +281,7 @@ For the reference case at age 75 with ${eval}`f"{r.rmd_example.traditional_balan
 
 {eval}`r.rmd_example.calculation`
 
-RMDs are **mandatory**—they occur regardless of withdrawal strategy selection. If the RMD exceeds the needed withdrawal, the excess is taxed but not spent.
+RMDs are **mandatory** regardless of the withdrawal strategy. When an RMD exceeds the amount needed for spending, the simulator taxes the full distribution and then drops the surplus from the portfolio. This known defect can understate future balances (see [issue #32](https://github.com/MaxGhenis/eggnest/issues/32)).
 
 ### Mortality Modeling
 
