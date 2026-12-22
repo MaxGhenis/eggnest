@@ -44,6 +44,7 @@ EXAMPLE: dict[str, Any] = {
     "state_pension_deferred": False,
     "other_pension_income": 0.0,
     "employment_income": 0.0,
+    "employment_ends": None,
     "savings_interest": 0.0,
     "dividend_income": 0.0,
     "sipp_balance": 10000.0,
@@ -80,7 +81,8 @@ SCENARIOS: dict[str, dict[str, Any]] = {
     # Pension Credit age on Tuesday 30 March 2027: in the tax year, but after
     # the last counted week starts on 29 March, so no week counts.
     "pension_credit_age_in_last_days": {**EXAMPLE, "birth_date": "1960-09-30"},
-    # 55 on 10 January 2035, after the tax year: the pot can pay nothing.
+    # 57 on 10 January 2037, the minimum age from 6 April 2028: the pot can pay
+    # nothing this tax year.
     "locked_pot": {
         **EXAMPLE,
         "birth_date": "1980-01-10",
