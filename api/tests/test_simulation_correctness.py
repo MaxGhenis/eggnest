@@ -256,6 +256,42 @@ class TestInitialWithdrawalRate:
         assert result.initial_withdrawal_rate == pytest.approx(3.5)
 
 
+@pytest.mark.parametrize(
+    "years, capital, success, failure",
+    [
+        (1, 114_000, 1.0, 0.0),
+        (9, 114_000, 1.0, 0.0),
+        (9, 90_000, 0.0, 1.0),
+        (10, 114_000, 0.0, 1.0),
+        (11, 126_000, 0.0, 0.0),
+    ],
+)
+def test_failure_probability_horizon(years, capital, success, failure, monkeypatch):
+    params = _flat_market_input(
+        initial_capital=capital,
+        annual_spending=12_000,
+        max_age=65 + years,
+    )
+    simulator = MonteCarloSimulator(params)
+
+    def zero_taxes(capital_gains_array, **kwargs):
+        zeros = np.zeros_like(capital_gains_array)
+        return {
+            "total_tax": zeros,
+            "federal_income_tax": zeros,
+            "state_income_tax": zeros,
+        }
+
+    monkeypatch.setattr(simulator.tax_calc, "calculate_batch_taxes", zero_taxes)
+    result = simulator.run()
+
+    assert result.success_rate == success
+    assert result.prob_10_year_failure == failure
+    assert result.prob_10_year_failure <= 1 - result.success_rate + 1e-12
+    if years <= 10:
+        assert result.prob_10_year_failure == pytest.approx(1 - result.success_rate)
+
+
 class TestMortalityAccounting:
     def test_depletion_while_alive_is_failure_even_if_dead_at_horizon(self):
         """A path that runs out of money while alive must count as a failure,

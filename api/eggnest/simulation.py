@@ -519,8 +519,8 @@ class MonteCarloSimulator:
             else None
         )
 
-        # 10-year failure probability
-        prob_10_year_failure = float(np.mean(failure_year <= 10))
+        # Exclude the no-failure sentinel (n_years + 1) even when it is <= 10.
+        prob_10_year_failure = float(np.mean(failure_year <= min(10, n_years)))
 
         # Each figure below is a median across paths. Net income and return are
         # worked out on each path first: combining the medians of their parts
