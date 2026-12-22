@@ -10,6 +10,9 @@ Data sources:
 Returns are stored as:
 - Price returns: Capital gains component (taxed as capital gains)
 - Dividend returns: Income component (taxed as qualified dividends)
+
+As a simplification, the model taxes Treasury coupons like qualified dividends.
+In practice, Treasury coupons are ordinary interest exempt from state income tax.
 """
 
 from typing import Literal
@@ -224,7 +227,7 @@ SP500_DIVIDEND_RETURNS = {
 # =============================================================================
 # 10-YEAR TREASURY NOMINAL RETURNS (1928-2024)
 # Source: NYU Stern Aswath Damodaran
-# Note: Bond returns are essentially all "income" (coupon) for tax purposes
+# These total returns include price changes and coupon income.
 # =============================================================================
 
 TREASURY_RETURNS = {
@@ -327,7 +330,10 @@ TREASURY_RETURNS = {
     2024: 0.0053,
 }
 
-# Treasury "dividend" yield (coupon income) - approximate based on prevailing rates
+# These appear to be calendar-year average 10-year Treasury yields. A bond
+# bought at par at the prior year-end pays a coupon based on that year-end yield.
+# Using the average approximates the price/income split but preserves the exact
+# total return in TREASURY_RETURNS.
 TREASURY_YIELDS = {
     1928: 0.0340,
     1929: 0.0360,
@@ -426,6 +432,11 @@ TREASURY_YIELDS = {
     2022: 0.0295,
     2023: 0.0396,
     2024: 0.0428,
+}
+
+TREASURY_PRICE_RETURNS = {
+    year: total_return - TREASURY_YIELDS[year]
+    for year, total_return in TREASURY_RETURNS.items()
 }
 
 # =============================================================================
@@ -543,7 +554,7 @@ SP500_DIVIDEND_ARRAY = np.array(list(SP500_DIVIDEND_RETURNS.values()))
 SP500_YEARS = np.array(list(SP500_PRICE_RETURNS.keys()))
 
 # Treasury
-TREASURY_PRICE_ARRAY = np.array(list(TREASURY_RETURNS.values()))
+TREASURY_PRICE_ARRAY = np.array(list(TREASURY_PRICE_RETURNS.values()))
 TREASURY_YIELD_ARRAY = np.array(list(TREASURY_YIELDS.values()))
 
 # VT
@@ -558,7 +569,7 @@ BND_DIVIDEND_ARRAY = np.array(list(BND_DIVIDEND_YIELDS.values()))
 RETURNS_ARRAY = SP500_PRICE_ARRAY + SP500_DIVIDEND_ARRAY  # Total returns
 RETURNS_YEARS = SP500_YEARS
 HISTORICAL_REAL_RETURNS = SP500_PRICE_RETURNS  # Legacy name
-BOND_RETURNS_ARRAY = TREASURY_PRICE_ARRAY  # Legacy name
+BOND_RETURNS_ARRAY = np.array(list(TREASURY_RETURNS.values()))  # Legacy total returns
 
 # Fund arrays lookup
 FUND_ARRAYS = {
@@ -570,10 +581,18 @@ FUND_ARRAYS = {
 
 FUND_SERIES = {
     "sp500": (SP500_PRICE_RETURNS, SP500_DIVIDEND_RETURNS),
-    "treasury": (TREASURY_RETURNS, TREASURY_YIELDS),
+    "treasury": (TREASURY_PRICE_RETURNS, TREASURY_YIELDS),
     "vt": (VT_PRICE_RETURNS, VT_DIVIDEND_YIELDS),
     "bnd": (BND_PRICE_RETURNS, BND_DIVIDEND_YIELDS),
 }
+
+
+def _validate_block_size(block_size: int, n_historical: int) -> None:
+    if not 1 <= block_size <= n_historical:
+        raise ValueError(
+            f"block_size must be between 1 and {n_historical} years "
+            f"(history length), got {block_size}"
+        )
 
 
 def generate_fund_returns(
@@ -609,6 +628,7 @@ def generate_fund_returns(
         return price_array[indices], div_array[indices]
 
     elif method == "block_bootstrap":
+        _validate_block_size(block_size, n_historical)
         price_growth = np.zeros((n_simulations, n_years))
         div_returns = np.zeros((n_simulations, n_years))
         n_blocks = (n_years + block_size - 1) // block_size
@@ -828,6 +848,7 @@ def generate_returns(
         return price_array[indices], div_array[indices]
 
     elif method == "block_bootstrap":
+        _validate_block_size(block_size, n_historical)
         n_blocks = (n_years + block_size - 1) // block_size
         price_growth = np.zeros((n_simulations, n_years))
         div_returns = np.zeros((n_simulations, n_years))
@@ -931,6 +952,7 @@ def generate_blended_returns(
         return blended_price, blended_div
 
     elif method == "block_bootstrap":
+        _validate_block_size(block_size, n_historical)
         n_blocks = (n_years + block_size - 1) // block_size
         blended_price = np.zeros((n_simulations, n_years))
         blended_div = np.zeros((n_simulations, n_years))
