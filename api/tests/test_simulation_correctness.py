@@ -6,7 +6,13 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from eggnest.holdings import HoldingsTracker
-from eggnest.models import AnnuityInput, Holding, SimulationInput, SpouseInput
+from eggnest.models import (
+    AnnuityInput,
+    Holding,
+    SimulationInput,
+    SimulationResult,
+    SpouseInput,
+)
 from eggnest.returns import generate_blended_returns
 from eggnest.simulation import (
     MonteCarloSimulator,
@@ -210,6 +216,12 @@ class TestPairedMedians:
 
         assert second.portfolio_start == 0
         assert second.portfolio_return == pytest.approx(0.25)
+
+    def test_annuity_comparison_refuses_a_result_from_an_earlier_release(self):
+        result = MonteCarloSimulator(_flat_market_input(max_age=66)).run()
+        saved = result.model_dump(exclude={"net_withdrawn_median"})
+        with pytest.raises(ValueError, match="Run the simulation again"):
+            compare_to_annuity(SimulationResult.model_validate(saved), 100, 10, 1)
 
     def test_return_leaves_out_frozen_estates(self, monkeypatch):
         alive = np.ones((100, 3), dtype=bool)

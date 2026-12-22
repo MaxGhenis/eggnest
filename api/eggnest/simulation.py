@@ -652,6 +652,11 @@ def compare_to_annuity(
 
     # Simulation total income (withdrawals minus taxes, paired on each path)
     sim_total = simulation_result.net_withdrawn_median
+    if sim_total is None:
+        raise ValueError(
+            "This result was saved by an earlier release, without after-tax "
+            "withdrawals. Run the simulation again to compare it to an annuity."
+        )
 
     # Compute real probability from path-level data
     if total_withdrawn is not None and total_taxes is not None:
