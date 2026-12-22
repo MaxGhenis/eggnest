@@ -8,6 +8,7 @@ import pytest
 from eggnest.historical_returns_uk import (
     BLOCK_SIZE,
     UKHistoricalReturns,
+    _block_bootstrap_indices,
     load_history,
     sample_historical_returns,
 )
@@ -59,6 +60,27 @@ def test_bootstrap_moments_converge_to_history():
     assert abs(infl.mean() - hist.inflation.mean()) < 0.01
 
 
+@pytest.mark.parametrize("method", ["historical_bootstrap", "historical_sequential"])
+def test_sampler_keeps_seeded_draws(method):
+    hist = load_history()
+    rng = np.random.default_rng(42)
+    if method == "historical_bootstrap":
+        indices = rng.integers(0, len(hist), size=(2, 7))
+        expected_years = None
+    else:
+        starts = rng.integers(0, len(hist), size=2)
+        indices = (starts[:, None] + np.arange(7)) % len(hist)
+        expected_years = hist.year[starts]
+
+    eq, bond, infl, years = sample_historical_returns(
+        method, n_sims=2, n_years=7, rng=np.random.default_rng(42)
+    )
+    np.testing.assert_array_equal(eq, hist.equity[indices])
+    np.testing.assert_array_equal(bond, hist.bond[indices])
+    np.testing.assert_array_equal(infl, hist.inflation[indices])
+    np.testing.assert_array_equal(years, expected_years)
+
+
 def test_sequential_sampling_is_contiguous_history():
     """Each path should be n_years contiguous historical observations
     (wrapping modulo len(history))."""
@@ -81,6 +103,35 @@ def test_sequential_sampling_is_contiguous_history():
         assert matched, f"sequential path {path_idx} isn't contiguous history"
 
 
+def test_block_bootstrap_weights_each_year_equally():
+    n = len(load_history())
+    indices = _block_bootstrap_indices(
+        2_000 * n, BLOCK_SIZE, n, np.random.default_rng(42)
+    )
+    starts = indices[:, 0]
+    np.testing.assert_array_equal(
+        indices, (starts[:, None] + np.arange(BLOCK_SIZE)) % n
+    )
+    # Blocks wrap, so years weigh the same if blocks start equally often in
+    # each. A 10% gap is 4.5 standard deviations here.
+    np.testing.assert_allclose(np.bincount(starts, minlength=n), 2_000, rtol=0.1)
+
+
+def test_block_bootstrap_wraps_full_and_partial_blocks():
+    hist = load_history()
+    # Seed 3049 starts the blocks two years and one year from the end.
+    eq, bond, infl, _ = sample_historical_returns(
+        "historical_block_bootstrap",
+        n_sims=1,
+        n_years=7,
+        rng=np.random.default_rng(3049),
+    )
+    indices = [-2, -1, 0, 1, 2, -1, 0]
+    np.testing.assert_array_equal(eq, [hist.equity[indices]])
+    np.testing.assert_array_equal(bond, [hist.bond[indices]])
+    np.testing.assert_array_equal(infl, [hist.inflation[indices]])
+
+
 def test_block_bootstrap_preserves_adjacency():
     """Within a 5-year block, successive years must be adjacent in history."""
     rng = np.random.default_rng(5)
@@ -97,15 +148,15 @@ def test_block_bootstrap_preserves_adjacency():
         block_count = len(path) // BLOCK_SIZE
         for block_idx in range(block_count):
             chunk = path[block_idx * BLOCK_SIZE : (block_idx + 1) * BLOCK_SIZE]
-            # Find some start position matching the chunk
+            # Circular blocks can cross from the last year to the first.
             match = False
-            for start in range(n - BLOCK_SIZE + 1):
-                if np.allclose(hist.equity[start : start + BLOCK_SIZE], chunk):
+            for start in range(n):
+                if np.allclose(hist.equity[(start + np.arange(BLOCK_SIZE)) % n], chunk):
                     match = True
                     break
             assert match, (
                 f"block at path {path_idx}, block {block_idx} isn't a contiguous "
-                f"5-year slice of history"
+                f"5-year circular block of history"
             )
 
 
