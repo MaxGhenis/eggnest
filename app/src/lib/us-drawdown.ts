@@ -558,7 +558,11 @@ function dateInWords(iso: string): string {
   return `${MONTHS[month - 1]} ${day}, ${year}`;
 }
 
-/** A required minimum in words, for the person it falls on. */
+/**
+ * A required minimum in words, for the person it falls on. The API's caveats
+ * say which accounts can meet it, and describeShortfall what falling short
+ * means, so this says neither.
+ */
 export function describeRequiredMinimum(
   minimum: USRequiredMinimum,
   atDraw: RequiredMinimumAtDraw,
@@ -571,16 +575,7 @@ export function describeRequiredMinimum(
     `traditional IRAs ${when}. We divide ${spouse ? "their" : "your"} ` +
     `${drawDollars(minimum.balance)} balance at the end of 2025 by ${minimum.divisor}, ` +
     `the IRS Uniform Lifetime Table’s factor for age ${minimum.age}, as if that whole ` +
-    "balance sat in traditional IRAs. " +
-    // An IRA's minimum can come from any traditional IRA the person owns, but
-    // not from an inherited or a Roth IRA (26 CFR 1.408-8(e)(2), (3)). A
-    // 403(b)'s can come from any of their 403(b)s (1.403(b)-6(e)(7)), and other
-    // employer plans each pay their own (1.401(a)(9)-1(a)(2)). The API leaves
-    // out the minimum of anyone whose withdrawals come from a workplace plan.
-    `${spouse ? "They" : "You"} can take it from any traditional IRA ${spouse ? "they" : "you"} own, ` +
-    "but not from a Roth IRA, an inherited IRA or a workplace plan. A 403(b)’s minimum can come " +
-    `from any of ${spouse ? "their" : "your"} own 403(b)s, and each 401(k) or other employer plan ` +
-    "must pay out its own.";
+    "balance sat in traditional IRAs.";
   if (atDraw.outstanding === 0) {
     const fromDraw =
       inputs.draw_source === "traditional" &&
@@ -595,7 +590,15 @@ export function describeRequiredMinimum(
           : `${others.charAt(0).toUpperCase()}${others.slice(1)} cover it.`;
     return [opening, cover];
   }
-  if (convertsMinimum(atDraw)) return [opening, describeShortfall(minimum, atDraw)];
+  if (convertsMinimum(atDraw)) {
+    const convert = `before ${spouse ? "they" : "you"} convert`;
+    return [
+      opening,
+      atDraw.withdrawn > 0
+        ? `Withdrawals of ${drawDollars(atDraw.withdrawn)} leave ${drawDollars(atDraw.outstanding)} of the minimum to take ${convert}.`
+        : `${spouse ? "They need to take" : "Take"} the minimum ${convert}.`,
+    ];
+  }
   const taking =
     atDraw.withdrawn > 0
       ? `Withdrawals of ${drawDollars(atDraw.withdrawn)} fall`
@@ -613,8 +616,7 @@ export function describeRequiredMinimum(
     opening,
     `${taking} ${drawDollars(atDraw.shortfall)} short, so ${spouse ? "your spouse would" : "you’d"} ` +
       `owe an excise tax of ${drawDollars(atDraw.excise)} ` +
-      `(${Math.round(minimum.excise_tax_rate * 100)}% of the shortfall). ` +
-      "We leave it out of money to spend.",
+      `(${Math.round(minimum.excise_tax_rate * 100)}% of the shortfall).`,
   ];
 }
 
@@ -704,7 +706,7 @@ export function describeMedicare(
   sentences.push(
     (surcharge.published_year ?? 0) >= year
       ? `We apply Medicare’s ${year} income lines and amounts.`
-      : `We apply PolicyEngine-US’s projections of Medicare’s ${year} income lines and amounts. The projected lines count only the inflation figures PolicyEngine-US holds, while the law counts inflation through August ${year - 1}. The amounts follow the Medicare Trustees’ projected premiums. Medicare’s own figures can differ.`,
+      : `We apply PolicyEngine-US’s projections of Medicare’s ${year} income lines and amounts. Medicare’s own figures can differ.`,
   );
   return sentences;
 }

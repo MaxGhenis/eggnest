@@ -469,7 +469,11 @@ describe("requiredMinimumAt", () => {
           expect(atDraw.shortfall).toBe(fromCents(shortfall));
           expect(Math.abs(atDraw.excise * 100 - (first_year ? 0 : shortfall / 4))).toBeLessThanOrEqual(0.5 + 1e-6);
 
-          const words = describeRequiredMinimum(required, atDraw, inputs).join(" ");
+          // The section's words, and the warning the page shows beside the headline.
+          const words = [
+            ...describeRequiredMinimum(required, atDraw, inputs),
+            ...(atDraw.outstanding > 0 ? [describeShortfall(required, atDraw)] : []),
+          ].join(" ");
           expect(/covers? it\./.test(words)).toBe(withdrawn >= amount);
           expect(words.includes("before you convert")).toBe(withdrawn < amount && conversion > 0);
           expect(words.includes("excise tax of")).toBe(shortfall > 0 && !first_year);
@@ -1072,7 +1076,7 @@ describe("wording", () => {
     with_no_draw: 0,
   };
   const PROJECTED =
-    "We apply PolicyEngine-US’s projections of Medicare’s 2028 income lines and amounts. The projected lines count only the inflation figures PolicyEngine-US holds, while the law counts inflation through August 2027. The amounts follow the Medicare Trustees’ projected premiums. Medicare’s own figures can differ.";
+    "We apply PolicyEngine-US’s projections of Medicare’s 2028 income lines and amounts. Medicare’s own figures can differ.";
 
   it("explains Medicare premiums below the first line", () => {
     const markers: USDrawdownMarker[] = [
@@ -1155,18 +1159,18 @@ describe("wording", () => {
     expect(
       describeRequiredMinimum(covered, requiredMinimumAt(covered, EXAMPLE_INPUTS), EXAMPLE_INPUTS),
     ).toEqual([
-      "You must take at least $9,803.92 from traditional IRAs in 2026. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74, as if that whole balance sat in traditional IRAs. You can take it from any traditional IRA you own, but not from a Roth IRA, an inherited IRA or a workplace plan. A 403(b)’s minimum can come from any of your own 403(b)s, and each 401(k) or other employer plan must pay out its own.",
+      "You must take at least $9,803.92 from traditional IRAs in 2026. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74, as if that whole balance sat in traditional IRAs.",
       "This draw covers it.",
     ]);
     const roth = { ...EXAMPLE_INPUTS, draw_source: "roth" as const };
     expect(describeRequiredMinimum(covered, requiredMinimumAt(covered, roth), roth)[1]).toBe(
-      "Taking nothing from traditional IRAs falls $9,803.92 short, so you’d owe an excise tax of $2,450.98 (25% of the shortfall). We leave it out of money to spend.",
+      "Taking nothing from traditional IRAs falls $9,803.92 short, so you’d owe an excise tax of $2,450.98 (25% of the shortfall).",
     );
     const spouse = minimum({ person: "spouse", other_withdrawals: 12_000 });
     expect(
       describeRequiredMinimum(spouse, requiredMinimumAt(spouse, EXAMPLE_INPUTS), EXAMPLE_INPUTS),
     ).toEqual([
-      "Your spouse must take at least $10,000 from traditional IRAs in 2026. We divide their $246,000 balance at the end of 2025 by 24.6, the IRS Uniform Lifetime Table’s factor for age 75, as if that whole balance sat in traditional IRAs. They can take it from any traditional IRA they own, but not from a Roth IRA, an inherited IRA or a workplace plan. A 403(b)’s minimum can come from any of their own 403(b)s, and each 401(k) or other employer plan must pay out its own.",
+      "Your spouse must take at least $10,000 from traditional IRAs in 2026. We divide their $246,000 balance at the end of 2025 by 24.6, the IRS Uniform Lifetime Table’s factor for age 75, as if that whole balance sat in traditional IRAs.",
       "Their other withdrawals cover it.",
     ]);
     const spouseShort = minimum({ person: "spouse", other_withdrawals: 2_000 });
@@ -1177,7 +1181,7 @@ describe("wording", () => {
         EXAMPLE_INPUTS,
       )[1],
     ).toBe(
-      "Withdrawals of $2,000 fall $8,000 short, so your spouse would owe an excise tax of $2,000 (25% of the shortfall). We leave it out of money to spend.",
+      "Withdrawals of $2,000 fall $8,000 short, so your spouse would owe an excise tax of $2,000 (25% of the shortfall).",
     );
   });
 
@@ -1196,7 +1200,7 @@ describe("wording", () => {
     expect(atDraw).toEqual({ withdrawn: 2_000, outstanding: 8_000, shortfall: 8_000, excise: 0 });
     const words = describeRequiredMinimum(first, atDraw, { ...EXAMPLE_INPUTS, draw_amount: 2_000 });
     expect(words[0]).toBe(
-      "You must take at least $10,000 from traditional IRAs for 2026, by April 1, 2027. We divide your $265,000 balance at the end of 2025 by 26.5, the IRS Uniform Lifetime Table’s factor for age 73, as if that whole balance sat in traditional IRAs. You can take it from any traditional IRA you own, but not from a Roth IRA, an inherited IRA or a workplace plan. A 403(b)’s minimum can come from any of your own 403(b)s, and each 401(k) or other employer plan must pay out its own.",
+      "You must take at least $10,000 from traditional IRAs for 2026, by April 1, 2027. We divide your $265,000 balance at the end of 2025 by 26.5, the IRS Uniform Lifetime Table’s factor for age 73, as if that whole balance sat in traditional IRAs.",
     );
     expect(words[1]).toBe(
       "Withdrawals of $2,000 fall $8,000 short. It’s your first required minimum, so you can take the rest by April 1, 2027 and owe no excise tax. We count only what you take in 2026.",
@@ -1228,7 +1232,7 @@ describe("wording", () => {
       "You’d fall $0.40 short of your required minimum and owe an excise tax of $0.10, which we leave out of money to spend.",
     );
     expect(describeRequiredMinimum(required, atDraw, inputs)[1]).toBe(
-      "Withdrawals of $10,000 fall $0.40 short, so you’d owe an excise tax of $0.10 (25% of the shortfall). We leave it out of money to spend.",
+      "Withdrawals of $10,000 fall $0.40 short, so you’d owe an excise tax of $0.10 (25% of the shortfall).",
     );
   });
 
@@ -1238,11 +1242,7 @@ describe("wording", () => {
     const none = { ...EXAMPLE_INPUTS, draw_amount: 0 };
     const words = (overrides: Partial<USRequiredMinimum>) => {
       const required = minimum(overrides);
-      const atDraw = requiredMinimumAt(required, none);
-      const warning = describeShortfall(required, atDraw);
-      // The section below the ladder repeats the warning's sentences.
-      expect(describeRequiredMinimum(required, atDraw, none)[1]).toBe(warning);
-      return warning;
+      return describeShortfall(required, requiredMinimumAt(required, none));
     };
     const first =
       "Withdraw $10,000 more from your traditional IRAs before you convert. The first money out each year counts as your required minimum, and a minimum can’t go into a Roth IRA.";
@@ -1255,6 +1255,18 @@ describe("wording", () => {
     );
     expect(words({ person: "spouse", roth_conversion: 4_000, other_withdrawals: 3_000 })).toBe(
       "Withdraw $7,000 more from your spouse’s traditional IRAs before they convert. The first money out each year counts as their required minimum, and a minimum can’t go into a Roth IRA. Even counting the conversion, your spouse would fall $3,000 short of their required minimum and owe an excise tax of $750, which we leave out of money to spend.",
+    );
+    // The section below the ladder leaves the reason to the warning.
+    const section = (overrides: Partial<USRequiredMinimum>) => {
+      const required = minimum(overrides);
+      return describeRequiredMinimum(required, requiredMinimumAt(required, none), none)[1];
+    };
+    expect(section({ roth_conversion: 100_000 })).toBe("Take the minimum before you convert.");
+    expect(section({ roth_conversion: 4_000, other_withdrawals: 3_000 })).toBe(
+      "Withdrawals of $3,000 leave $7,000 of the minimum to take before you convert.",
+    );
+    expect(section({ person: "spouse", roth_conversion: 4_000 })).toBe(
+      "They need to take the minimum before they convert.",
     );
   });
 

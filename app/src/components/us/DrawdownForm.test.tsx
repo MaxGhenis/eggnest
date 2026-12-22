@@ -239,7 +239,7 @@ describe("DrawdownForm", () => {
       "The balance on December 31, 2025. We figure the 2026 required minimum from it, unless you choose a workplace plan for a withdrawal.",
     );
     expect(screen.getByLabelText("Other traditional withdrawals")).toHaveAccessibleDescription(
-      "Withdrawals from traditional IRAs and workplace plans in 2026 besides the draw above. They count toward the required minimum, which we figure only when your withdrawals come from IRAs.",
+      "Withdrawals from traditional IRAs and workplace plans in 2026 besides the draw above. Those from IRAs count toward the required minimum.",
     );
   });
 

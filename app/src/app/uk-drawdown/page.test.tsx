@@ -525,13 +525,16 @@ describe("UKDrawdownPage", () => {
     expect(screen.queryByText(/after this tax year, so you get no Pension Credit/)).not.toBeInTheDocument();
   });
 
-  it("says DWP's count of weeks turns on the payday", async () => {
+  it("counts only the weeks from Pension Credit age, and the caveats say DWP's count can differ", async () => {
     await openPage();
     runMock.mockImplementation(async () => exampleRun("reaches_state_pension_age"));
     fireEvent.change(screen.getByLabelText("Date of birth"), { target: { value: "1960-07-15" } });
     await waitFor(() => expect(lastInputs().birth_date).toBe("1960-07-15"));
     expect(
-      await screen.findByText(/so we count 20 of the year’s 52 weeks\. DWP pays from your first full benefit week, which turns on your payday, so its count can be a week more or less\./),
+      await screen.findByText(/so we count 20 of the year’s 52 weeks\.$/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/DWP pays from your first full benefit week, which turns on your payday/),
     ).toBeInTheDocument();
   });
 

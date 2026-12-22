@@ -408,6 +408,8 @@ function Results({
     minimum,
     atDraw: requiredMinimumAt(minimum, inputs),
   }));
+  // The health coverage table already gives its notes' caveats in full.
+  const noted = new Set((result.coverage_notes ?? []).map((note) => note.caveat));
   const shortfalls = minimums.filter(({ atDraw }) => atDraw.outstanding > 0);
 
   return (
@@ -563,9 +565,11 @@ function Results({
           What we leave out
         </h2>
         <ul className="mt-3 max-w-[70ch] list-disc space-y-2 pl-5">
-          {run.caveats.map((caveat) => (
-            <li key={caveat}>{caveat}</li>
-          ))}
+          {run.caveats
+            .filter((caveat) => !noted.has(caveat))
+            .map((caveat) => (
+              <li key={caveat}>{caveat}</li>
+            ))}
         </ul>
       </section>
 

@@ -165,8 +165,7 @@ function PensionCreditWorking({ run, inputs }: { run: UKDrawdownRun; inputs: UKD
       {working.eligible_weeks < 52 && (
         <p className="mb-3">
           You reach Pension Credit age on {longDate(working.qualifying_date)}, so we count{" "}
-          {working.eligible_weeks} of the year’s 52 weeks. DWP pays from your first full benefit
-          week, which turns on your payday, so its count can be a week more or less.
+          {working.eligible_weeks} of the year’s 52 weeks.
         </p>
       )}
       <table className="w-full max-w-md border-collapse tabular-nums">

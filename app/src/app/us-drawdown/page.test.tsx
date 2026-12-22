@@ -292,7 +292,7 @@ describe("USDrawdownPage", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "You must take at least $9,803.92 from traditional IRAs in 2026. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74, as if that whole balance sat in traditional IRAs. You can take it from any traditional IRA you own, but not from a Roth IRA, an inherited IRA or a workplace plan. A 403(b)’s minimum can come from any of your own 403(b)s, and each 401(k) or other employer plan must pay out its own.",
+        "You must take at least $9,803.92 from traditional IRAs in 2026. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74, as if that whole balance sat in traditional IRAs.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("This draw covers it.")).toBeInTheDocument();
@@ -640,6 +640,21 @@ describe("USDrawdownPage", () => {
     );
   });
 
+  it("gives a coverage note's caveat once, under the table it marks", async () => {
+    // The API lists the caveat among its own too, word for word.
+    const { result, caveats } = runOf("low_income");
+    const [note] = result.coverage_notes ?? [];
+    expect(caveats).toContain(note.caveat);
+    await openScenario(
+      "low_income",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,019 to spend.",
+    );
+    expect(document.body.textContent?.split(note.caveat)).toHaveLength(2);
+    for (const caveat of caveats.filter((text) => text !== note.caveat)) {
+      expect(screen.getByText(caveat, { selector: "li" })).toBeInTheDocument();
+    }
+  });
+
   it("marks SNAP and money to spend when California's note reaches them", async () => {
     // A4: a wrong Medicare Savings Program answer changes who pays the Part B
     // premium, and so SNAP's medical deduction and money to spend: $912 a year
@@ -713,7 +728,7 @@ describe("USDrawdownPage", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Taking nothing from traditional IRAs falls $9,803.92 short, so you’d owe an excise tax of $2,450.98 (25% of the shortfall). We leave it out of money to spend.",
+        "Taking nothing from traditional IRAs falls $9,803.92 short, so you’d owe an excise tax of $2,450.98 (25% of the shortfall).",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("Draw another $1,000 and you keep all of it.")).toBeInTheDocument();
@@ -734,10 +749,15 @@ describe("USDrawdownPage", () => {
     expect(screen.queryByText(/before you convert/)).not.toBeInTheDocument();
     edit(byLabel("Amount to draw in 2026"), 1_000);
     expect(
-      screen.getAllByText(
+      screen.getByText(
         "Withdraw $8,803.92 more from your traditional IRAs before you convert. The first money out each year counts as your required minimum, and a minimum can’t go into a Roth IRA.",
       ),
-    ).toHaveLength(2);
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Withdrawals of $1,000 leave $8,803.92 of the minimum to take before you convert.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/owe an excise tax/)).not.toBeInTheDocument();
   });
 

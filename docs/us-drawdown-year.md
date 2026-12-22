@@ -431,7 +431,7 @@ and each 401(k) or other employer plan must pay out its own (26 CFR
 1.401(a)(9)-1(a)(2)). One balance can't say what each plan owes, so when a
 person's draw, even one of $0, or their other withdrawals come from a workplace
 plan, the calculator leaves out their minimum, shortfall and excise tax, and a
-caveat says so. The page and caveats name these rules. Someone still working for
+caveat says so. The caveats name these rules. Someone still working for
 the employer whose plan they're in, owning 5% or less of it, can, if the plan
 allows, wait until April 1 after the year they retire to take that plan's
 minimum (26 USC 401(a)(9)(C)); a caveat names this whenever a person with a
