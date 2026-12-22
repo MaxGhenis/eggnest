@@ -82,7 +82,8 @@ class USDrawdownPerson(BaseModel):
     earnings: Money = _dollars("Wages for 2026.")
     traditional_balance: Money = _dollars(
         "Traditional IRA and 401(k) balances on December 31, 2025, which also "
-        "set the 2026 required minimum distribution."
+        "set the 2026 required minimum distribution. We leave the minimum out "
+        "when the draw or other withdrawals come from a workplace plan."
     )
     roth_balance: Money = _dollars("Roth IRA balances at the start of 2026.")
     other_traditional_withdrawals: Money = _dollars(
@@ -107,6 +108,14 @@ class USDrawdownPerson(BaseModel):
     def age(self) -> int:
         """Age at the end of the tax year."""
         return SUPPORTED_TAX_YEAR - self.birth_year
+
+    @property
+    def withdraws_from_workplace_plan(self) -> bool:
+        """Whether there are other withdrawals and they come from one."""
+        return (
+            self.other_traditional_withdrawals > 0
+            and self.other_withdrawals_account == "workplace_plan"
+        )
 
 
 class USDrawdownYearInput(BaseModel):
@@ -252,16 +261,20 @@ class USDrawdownYearInput(BaseModel):
         )
 
     def uses_workplace_plan(self, who: USDrawdownOwner) -> bool:
-        """Whether some of this person's withdrawals come from a workplace plan.
+        """Whether this person's draw, even one of $0, or their other withdrawals
+        come from a workplace plan.
 
         One traditional balance can't say what each plan's minimum is then, so
-        the calculator leaves that person's minimum out.
+        the calculator leaves that person's minimum out. It does so for a draw
+        of $0 too, so a minimum doesn't show at $0 and vanish at $1.
         """
-        person = self.person(who)
+        return self.draws_from_workplace_plan(who) or (
+            self.person(who).withdraws_from_workplace_plan
+        )
+
+    def draws_from_workplace_plan(self, who: USDrawdownOwner) -> bool:
+        """Whether the draw being tested comes from this person's workplace plan."""
         return (
-            person.other_traditional_withdrawals > 0
-            and person.other_withdrawals_account == "workplace_plan"
-        ) or (
             self.draw_source == "traditional"
             and self.draw_owner == who
             and self.draw_account == "workplace_plan"
@@ -459,7 +472,9 @@ class USRequiredMinimum(BaseModel):
     )
     excise_tax_on_shortfall: float = Field(
         description=(
-            "25% of the shortfall (26 USC 4974(a)); 10% if corrected in time. "
+            "25% of the shortfall (26 USC 4974(a)); 10% if the missed amount is "
+            "taken and a return showing the tax is filed within the correction "
+            "window (26 USC 4974(e)). "
             "Zero in the first year, when a 2026 shortfall can still be taken by "
             "April 1, 2027 (26 CFR 54.4974-1(f))."
         )
@@ -562,8 +577,9 @@ class USDrawdownYearResult(BaseModel):
     required_minimums: list[USRequiredMinimum] = Field(
         description=(
             "Each person's 2026 required minimum, figured as if their whole "
-            "traditional balance sat in IRAs. It leaves out anyone whose draw or "
-            "other withdrawals come from a workplace plan."
+            "traditional balance sat in their own traditional IRAs. It leaves out "
+            "anyone whose draw, even one of $0, or other withdrawals come from a "
+            "workplace plan."
         )
     )
     sweep: list[USDrawdownOutcome]

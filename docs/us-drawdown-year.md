@@ -387,16 +387,16 @@ Required minimum distributions come from the IRS Uniform Lifetime Table in
 `api/eggnest/rmd.py`. From age 73, a person owes their traditional balance on
 December 31, 2025 divided by the table's factor for their age at the end of
 2026. The calculator figures that minimum as if the whole balance sat in the
-person's own IRAs and compares it with their other traditional withdrawals plus
-any traditional draw from their own account, in whole cents. IRA minimums can come from any of
-the owner's IRAs (26 CFR 1.408-8(e)), and 403(b) minimums from any of the
-owner's 403(b)s (26 CFR 1.403(b)-6(e)(7)), but not across the two: IRA
-withdrawals don't meet a 403(b)'s minimum, nor 403(b) withdrawals an IRA's
-(26 CFR 1.408-8(e)(3), 1.403(b)-6(e)(7)). Each 401(k) or other employer plan
-must pay out its own (26 CFR 1.401(a)(9)-1(a)(2)). One balance can't say what
-each plan owes, so when a person's draw or other withdrawals come from a
-workplace plan, the calculator leaves out their minimum, shortfall and excise
-tax, and a caveat says so. The page and caveats name these rules. Someone still
+person's own traditional IRAs and compares it with their other traditional withdrawals plus
+any traditional draw from their own account, in whole cents. That minimum can
+come from any traditional IRA the person owns, but not from a Roth IRA, an
+inherited IRA or a workplace plan (26 CFR 1.408-8(e)). A 403(b)'s minimum can
+come from any of the owner's own 403(b)s (26 CFR 1.403(b)-6(e)(7)), and each
+401(k) or other employer plan must pay out its own (26 CFR
+1.401(a)(9)-1(a)(2)). One balance can't say what each plan owes, so when a
+person's draw, even one of $0, or their other withdrawals come from a workplace
+plan, the calculator leaves out their minimum, shortfall and excise tax, and a
+caveat says so. The page and caveats name these rules. Someone still
 working for the employer whose plan they're in, owning 5% or less of it, can,
 if the plan allows, wait until
 April 1 after the year they retire to take that plan's minimum
@@ -416,9 +416,10 @@ of the conversion counts as the minimum (`conversion_as_minimum`) and leaves no
 shortfall; a caveat says to take the minimum before converting.
 
 A person must take an ongoing minimum by December 31, 2026. On a shortfall
-they owe an excise tax of 25%, or 10% if they correct it in time
-(26 USC 4974). The first minimum, for someone
-who turns 73 in 2026, can wait until the required beginning date, April 1, 2027
+they owe an excise tax of 25% (26 USC 4974(a)), or 10% if they take the missed
+amount and file a return showing the tax before the correction window closes,
+at the latest on December 31, 2028 (26 USC 4974(e)). The first minimum, for
+someone who turns 73 in 2026, can wait until the required beginning date, April 1, 2027
 (26 USC 401(a)(9)(C)(i)), and the excise tax on it falls in 2027
 (26 CFR 54.4974-1(f)). For that person `first_year` is true, `due_by` is
 2027-04-01 and the excise tax on a 2026 shortfall is nothing; they then take
@@ -492,8 +493,8 @@ calculator reports the excise tax and leaves it out of taxes and money to spend.
 - `required_minimums`: each person's 2026 minimum, what they withdraw, what they
   convert to a Roth IRA and how much of that counts as the minimum, any
   shortfall, whether 2026 is their first year with one, the day it's due and
-  the excise tax on a shortfall. It leaves out anyone whose draw or other
-  withdrawals come from a workplace plan.
+  the excise tax on a shortfall. It leaves out anyone whose draw, even one of $0,
+  or other withdrawals come from a workplace plan.
 - `next_1000`: where the next $1,000 of draw goes, a smaller step near the end
   of the account, and null once less than $1 is left, where rounding would
   swamp the rate, as it would a band's.

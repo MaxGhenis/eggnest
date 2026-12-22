@@ -16,7 +16,6 @@ from eggnest.models_us_drawdown import (
     USDrawdownYearResult,
     minimum_cents,
 )
-from eggnest.rmd import RMD_START_AGE
 from eggnest.us_year_engine import medicare_published_year, own_savings
 
 from .schemas import (
@@ -434,21 +433,23 @@ def caveats_for(
             caveat += " Where withdrawals fall short of the minimum, we count that much of the conversion as the minimum."
         caveats.append(caveat)
     for who, person in inputs.people:
-        if (
-            person.age >= RMD_START_AGE
-            and person.traditional_balance > 0
-            and inputs.uses_workplace_plan(who)
-        ):
-            whose = "your" if who == "you" else "your spouse’s"
-            caveats.append(
-                f"Some of {whose} withdrawals come from a workplace plan, which may owe "
-                "its own required minimum. One traditional balance can’t tell us what "
-                f"each plan owes, so we leave out {whose} minimum, any shortfall and the "
-                "excise tax."
+        if minimum_cents(person) <= 0 or not inputs.uses_workplace_plan(who):
+            continue
+        whose = "your" if who == "you" else "your spouse’s"
+        chosen = " and ".join(
+            name
+            for name, from_plan in (
+                ("draw", inputs.draws_from_workplace_plan(who)),
+                ("other withdrawals", person.withdraws_from_workplace_plan),
             )
+            if from_plan
+        )
+        caveats.append(
+            f"You chose a workplace plan for {whose} {chosen}. Each workplace plan can owe its own required minimum, and one traditional balance can’t tell us what each owes, so we leave out {whose} minimum, any shortfall and the excise tax, whatever amount you draw."
+        )
     if minimums:
         caveats.append(
-            "We figure required minimum distributions from the IRS Uniform Lifetime Table, as if each person’s whole traditional balance sat in their own IRAs. You can take an IRA’s minimum from any of your IRAs and a 403(b)’s from any of your 403(b)s, but not one from the other, and each 401(k) or other employer plan must pay out its own (26 CFR 1.408-8(e); 1.403(b)-6(e)(7); 1.401(a)(9)-1(a)(2))."
+            "We figure required minimum distributions from the IRS Uniform Lifetime Table, as if each person’s whole traditional balance sat in their own traditional IRAs. You can take that minimum from any traditional IRA you own, but not from a Roth IRA, an inherited IRA or a workplace plan. A 403(b)’s minimum can come from any of your own 403(b)s, and each 401(k) or other employer plan must pay out its own (26 CFR 1.408-8(e); 1.403(b)-6(e)(7); 1.401(a)(9)-1(a)(2))."
         )
         if any(minimum.first_year for minimum in minimums):
             caveats.append(
@@ -483,6 +484,8 @@ def caveats_for(
                 )
     if any(minimum.shortfall > 0 and not minimum.first_year for minimum in minimums):
         caveats.append(
-            "If you take less than your required minimum, you owe an excise tax of 25% of the shortfall, or 10% if you correct it in time (26 USC 4974). We leave it out of your taxes and money to spend."
+            # The correction window ends with the second tax year after the
+            # one the tax is imposed in (26 USC 4974(e)(2)(C)).
+            f"If you take less than your required minimum, you owe an excise tax of 25% of the shortfall (26 USC 4974(a)). The rate drops to 10% if you take the missed amount from your traditional IRAs and file a return showing the tax before the correction window closes: by December 31, {inputs.tax_year + 2}, or sooner if the IRS assesses the tax or mails you a notice of deficiency (26 USC 4974(e)). The IRS can waive the tax if you missed the minimum through reasonable error and are fixing it (26 USC 4974(d)). We leave it out of your taxes and money to spend."
         )
     return caveats

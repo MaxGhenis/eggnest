@@ -182,6 +182,7 @@ from eggnest.models_us_drawdown import (
     USDrawdownPerson,
     USDrawdownYearInput,
     USMedicareSurcharge,
+    USRequiredMinimum,
     source_balance,
 )
 from eggnest.money import cents
@@ -2578,10 +2579,10 @@ def test_the_pension_fields_say_which_government_pensions_go_where():
 
 
 def test_the_minimum_caveat_pools_iras_and_403bs_each_apart():
-    """IRA minimums can come from any of the owner's IRAs (26 CFR
-    1.408-8(e)) and 403(b) minimums from any of their 403(b)s (1.403(b)-6(e)(7)),
-    but neither group's withdrawals meet the other's minimum (1.408-8(e)(3);
-    1.403(b)-6(e)(7)), and each other employer plan pays its own
+    """An IRA minimum can come from any traditional IRA the person owns, but
+    not from a Roth IRA, one they inherited or a workplace plan (26 CFR
+    1.408-8(e); round 2 A9). A 403(b) minimum can come from any of their own
+    403(b)s (1.403(b)-6(e)(7)), and each other employer plan pays its own
     (1.401(a)(9)-1(a)(2)). A 403(b) is a workplace plan here, so the caveat
     can't say every workplace plan pays its own (indep-24 #8). The draw
     comes from an IRA: a workplace-plan draw leaves the minimum out."""
@@ -2596,12 +2597,38 @@ def test_the_minimum_caveat_pools_iras_and_403bs_each_apart():
     assert pooling == (
         "We figure required minimum distributions from the IRS Uniform Lifetime "
         "Table, as if each person’s whole traditional balance sat in their own "
-        "IRAs. You can take an IRA’s "
-        "minimum from any of your IRAs and a 403(b)’s from any of your 403(b)s, "
-        "but not one from the other, and each 401(k) or other employer plan must "
-        "pay out its own (26 CFR 1.408-8(e); 1.403(b)-6(e)(7); 1.401(a)(9)-1(a)(2))."
+        "traditional IRAs. You can take that minimum from any traditional IRA you "
+        "own, but not from a Roth IRA, an inherited IRA or a workplace plan. A "
+        "403(b)’s minimum can come from any of your own 403(b)s, and each 401(k) or "
+        "other employer plan must pay out its own (26 CFR 1.408-8(e); "
+        "1.403(b)-6(e)(7); 1.401(a)(9)-1(a)(2))."
     )
     assert "each workplace plan" not in pooling
+
+
+def test_the_excise_caveat_says_what_the_lower_rate_takes():
+    """round 2 A12: 26 USC 4974(e)(1) cuts the rate to 10% only for someone who
+    takes the missed amount and files a return showing the tax within the
+    correction window, which ends at the latest with the second tax year after
+    the one the tax is imposed in ((e)(2)(C)): 2028 for a 2026 shortfall. The
+    IRS can waive the tax for reasonable error ((d))."""
+    you = {"birth_year": 1952, "traditional_balance": 255_000.0}
+    inputs = _inputs(you=you, draw_amount=0.0)
+    (excise,) = [
+        c for c in caveats_for(inputs, _run(inputs)) if "excise tax of 25%" in c
+    ]
+    for words in (
+        "take the missed amount from your traditional IRAs and file a return",
+        "December 31, 2028",
+        "notice of deficiency (26 USC 4974(e))",
+        "4974(d)",
+        "leave it out of your taxes and money to spend",
+    ):
+        assert words in excise, words
+    field = USRequiredMinimum.model_fields["excise_tax_on_shortfall"].description
+    assert "a return showing the tax is filed" in field
+    for text in (excise, field):
+        assert "in time" not in text
 
 
 def test_medicare_caveat_names_projections_until_policyengine_us_holds_the_year():
@@ -2764,10 +2791,53 @@ def test_workplace_withdrawals_do_not_satisfy_a_pooled_minimum(workplace_draw):
     assert [minimum.person for minimum in result.required_minimums] == ["spouse"]
     assert not any(m.kind == "required_minimum_reached" for m in result.markers)
     (omitted,) = [
-        c for c in caveats_for(inputs, result) if "come from a workplace plan" in c
+        c for c in caveats_for(inputs, result) if "chose a workplace plan" in c
     ]
-    assert omitted.startswith("Some of your withdrawals come from a workplace plan")
+    chosen = "draw" if workplace_draw else "other withdrawals"
+    assert omitted.startswith(f"You chose a workplace plan for your {chosen}. ")
     assert "we leave out your minimum" in omitted
+
+
+@pytest.mark.parametrize("who", ["you", "spouse"])
+def test_a_workplace_plan_leaves_the_minimum_out_even_for_no_draw(who):
+    """round 2 A11: choosing a workplace plan leaves the minimum out at any
+    draw, $0 included, so the caveat names the choice, not withdrawals that
+    may not exist. It names the draw, the other withdrawals or both."""
+    whose = "your" if who == "you" else "your spouse’s"
+
+    def caveats(**person) -> list[str]:
+        saver = {"birth_year": 1952, "traditional_balance": 255_000.0, **person}
+        other = {"birth_year": 1960}
+        inputs = _inputs(
+            filing_status="married_filing_jointly",
+            you=saver if who == "you" else other,
+            spouse=other if who == "you" else saver,
+            draw_owner=who,
+            draw_account="workplace_plan",
+            draw_amount=0.0,
+        )
+        result = _run(inputs)
+        assert result.required_minimums == []
+        found = caveats_for(inputs, result)
+        assert not [c for c in found if "withdrawals come from" in c]
+        return [c for c in found if "chose a workplace plan" in c]
+
+    assert caveats() == [
+        f"You chose a workplace plan for {whose} draw. Each workplace plan can owe "
+        "its own required minimum, and one traditional balance can’t tell us what "
+        f"each owes, so we leave out {whose} minimum, any shortfall and the excise "
+        "tax, whatever amount you draw."
+    ]
+    (both,) = caveats(
+        other_traditional_withdrawals=5_000.0,
+        other_withdrawals_account="workplace_plan",
+    )
+    assert f"for {whose} draw and other withdrawals. " in both
+    # An IRA's withdrawals beside a workplace-plan draw leave only the draw.
+    (draw_only,) = caveats(other_traditional_withdrawals=5_000.0)
+    assert f"for {whose} draw. " in draw_only
+    # Nobody under 73 owes a minimum to leave out.
+    assert caveats(birth_year=1959) == []
 
 
 @pytest.mark.parametrize("who", ["you", "spouse"])
