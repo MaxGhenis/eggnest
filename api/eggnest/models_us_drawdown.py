@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from .citations import Citation
 from .constants import STATE_FIPS
 from .money import Money, cents
+from .rmd import calculate_rmd
 
 USDrawdownSource = Literal["traditional", "roth", "taxable", "cash"]
 USDrawdownFilingStatus = Literal["single", "married_filing_jointly"]
@@ -32,6 +33,10 @@ OLDEST_AGE = 120
 # Medicare's income-related premiums use income from the second calendar year
 # before the premium year (42 USC 1395r(i)(4)(B)).
 MEDICARE_PREMIUM_LAG_YEARS = 2
+# The Joint and Last Survivor Table replaces the Uniform Lifetime Table when
+# the sole beneficiary is a spouse more than 10 years younger
+# (26 CFR 1.401(a)(9)-5(c)(2), -9; IRS Publication 590-B).
+JOINT_TABLE_AGE_GAP = 10
 
 _MAX_DOLLARS = 100_000_000.0
 
@@ -190,6 +195,18 @@ class USDrawdownYearInput(BaseModel):
                     f"conversion (${taken / 100:,.2f}) are more than {whose} "
                     f"traditional balance (${person.traditional_balance:,.2f})"
                 )
+            most = self._most_to_convert(who)
+            if most is not None and cents(person.roth_conversion) > most:
+                whose, their = (
+                    ("Your spouse’s", "their") if who == "spouse" else ("Your", "your")
+                )
+                raise ValueError(
+                    f"{whose} Roth conversion (${person.roth_conversion:,.2f}) leaves "
+                    f"too little for {their} {self.tax_year} required minimum "
+                    f"(${minimum_cents(person) / 100:,.2f}), which can’t go into a "
+                    "Roth IRA (26 CFR 1.408A-4). Enter a conversion of at most "
+                    f"${most / 100:,.2f}."
+                )
         balance = source_balance(self)
         if cents(self.draw_amount) > cents(balance):
             after = (
@@ -209,6 +226,29 @@ class USDrawdownYearInput(BaseModel):
                 raise ValueError("No spouse in this household")
             return self.spouse
         return self.you
+
+    def _most_to_convert(self, who: USDrawdownOwner) -> int | None:
+        """The most this person can convert to a Roth IRA in the year, in whole
+        cents, or None where their minimum can be lower than ours.
+
+        The first dollars out of a traditional account are the year's required
+        minimum until it is met, and a minimum can't be converted (26 CFR
+        1.408A-4 Q&A-6; 1.402(c)-2(f)(1) for workplace plans). Minimums across
+        accounts add up to the whole balance over the same divisor, so the kind
+        of account doesn't matter. Someone still working may owe none from
+        their employer's plan (26 USC 401(a)(9)(C)), and someone whose spouse is
+        more than 10 years younger may use a table with larger divisors.
+        """
+        person = self.person(who)
+        other = self.you if who == "spouse" else self.spouse
+        if person.earnings > 0 or (
+            other is not None
+            and other.birth_year - person.birth_year > JOINT_TABLE_AGE_GAP
+        ):
+            return None
+        return cents(person.traditional_balance) - max(
+            minimum_cents(person), cents(person.other_traditional_withdrawals)
+        )
 
     def uses_workplace_plan(self, who: USDrawdownOwner) -> bool:
         """Whether some of this person's withdrawals come from a workplace plan.
@@ -232,6 +272,12 @@ class USDrawdownYearInput(BaseModel):
         if self.spouse is not None:
             members.append(("spouse", self.spouse))
         return members
+
+
+def minimum_cents(person: USDrawdownPerson) -> int:
+    """This person's required minimum on their whole traditional balance, from
+    the Uniform Lifetime Table, in whole cents. Zero before age 73."""
+    return cents(calculate_rmd(person.traditional_balance, person.age))
 
 
 def source_balance(inputs: USDrawdownYearInput) -> float:
@@ -377,7 +423,21 @@ class USRequiredMinimum(BaseModel):
     withdrawn: float = Field(
         description="Traditional withdrawals at the chosen draw, conversions aside."
     )
-    shortfall: float
+    roth_conversion: float = Field(
+        description="Amount entered as converted to a Roth IRA."
+    )
+    conversion_as_minimum: float = Field(
+        description=(
+            "Part of the conversion that counts as the minimum because "
+            "withdrawals fall short of it: the first dollars out in the year are "
+            "the minimum, and a minimum can't be converted (26 CFR 1.408A-4)."
+        )
+    )
+    shortfall: float = Field(
+        description=(
+            "What the minimum exceeds withdrawals and conversion_as_minimum by."
+        )
+    )
     first_year: bool = Field(
         description=(
             "Whether 2026 is the first year this person owes a minimum (age 73). "

@@ -61,10 +61,11 @@ from .models_us_drawdown import (
     USDrawdownYearResult,
     USMedicareSurcharge,
     USRequiredMinimum,
+    minimum_cents,
     source_balance,
 )
-from .money import cents
-from .rmd import RMD_START_AGE, UNIFORM_LIFETIME_TABLE, calculate_rmd
+from .money import cents, to_the_cent
+from .rmd import RMD_START_AGE, UNIFORM_LIFETIME_TABLE
 from .us_year_engine import (
     CENT,
     FEDERAL_TAX_PARTS,
@@ -567,6 +568,7 @@ class _RequiredMinimum:
     divisor: float
     amount: float
     other_withdrawals: float
+    roth_conversion: float
 
     @property
     def first_year(self) -> bool:
@@ -590,7 +592,7 @@ def required_minimums(inputs: USDrawdownYearInput) -> list[_RequiredMinimum]:
         # The combined balance cannot tell us which plan owes which minimum.
         if inputs.uses_workplace_plan(who):
             continue
-        amount = calculate_rmd(person.traditional_balance, person.age)
+        amount = minimum_cents(person) / 100
         if amount <= 0:
             continue
         found.append(
@@ -603,6 +605,7 @@ def required_minimums(inputs: USDrawdownYearInput) -> list[_RequiredMinimum]:
                 ),
                 amount=amount,
                 other_withdrawals=person.other_traditional_withdrawals,
+                roth_conversion=person.roth_conversion,
             )
         )
     return found
@@ -611,27 +614,37 @@ def required_minimums(inputs: USDrawdownYearInput) -> list[_RequiredMinimum]:
 def _required_minimum(
     inputs: USDrawdownYearInput, minimum: _RequiredMinimum
 ) -> USRequiredMinimum:
+    """What the chosen draw leaves of one person's minimum, in whole cents."""
     draws_here = (
         inputs.draw_source == "traditional" and inputs.draw_owner == minimum.person
     )
-    withdrawn = minimum.other_withdrawals + (inputs.draw_amount if draws_here else 0.0)
-    shortfall = max(minimum.amount - withdrawn, 0.0)
+    withdrawn = cents(minimum.other_withdrawals) + (
+        cents(inputs.draw_amount) if draws_here else 0
+    )
+    outstanding = max(cents(minimum.amount) - withdrawn, 0)
+    # The first dollars out are the minimum until it is met, so that much of a
+    # conversion has been distributed as the minimum and leaves no shortfall
+    # (26 CFR 1.408A-4 Q&A-6(a), (c)).
+    conversion_as_minimum = min(cents(minimum.roth_conversion), outstanding)
+    shortfall = (outstanding - conversion_as_minimum) / 100
     # A first-year shortfall can still be taken by April 1 of the next year;
     # the excise tax on it falls in that year (26 CFR 54.4974-1(f)).
-    excise = 0.0 if minimum.first_year else EXCISE_TAX_RATE * shortfall
+    excise = 0.0 if minimum.first_year else to_the_cent(EXCISE_TAX_RATE * shortfall)
     return USRequiredMinimum(
         person=minimum.person,
         age=minimum.age,
-        balance=_money(minimum.balance),
+        balance=minimum.balance,
         divisor=minimum.divisor,
-        amount=_money(minimum.amount),
-        other_withdrawals=_money(minimum.other_withdrawals),
-        withdrawn=_money(withdrawn),
-        shortfall=_money(shortfall),
+        amount=minimum.amount,
+        other_withdrawals=minimum.other_withdrawals,
+        withdrawn=withdrawn / 100,
+        roth_conversion=minimum.roth_conversion,
+        conversion_as_minimum=conversion_as_minimum / 100,
+        shortfall=shortfall,
         first_year=minimum.first_year,
         due_by=_due_by(minimum, inputs.tax_year),
         excise_tax_rate=EXCISE_TAX_RATE,
-        excise_tax_on_shortfall=_money(excise),
+        excise_tax_on_shortfall=excise,
     )
 
 
@@ -712,13 +725,13 @@ def _markers(
 
     if inputs.draw_source == "traditional":
         for minimum in minimums:
-            reached = minimum.amount - minimum.other_withdrawals
+            reached = (cents(minimum.amount) - cents(minimum.other_withdrawals)) / 100
             if minimum.person == inputs.draw_owner and 0.0 < reached <= draws[-1]:
                 markers.append(
                     USDrawdownMarker(
                         kind="required_minimum_reached",
-                        draw=_money(reached),
-                        amount=_money(minimum.amount),
+                        draw=reached,
+                        amount=minimum.amount,
                     )
                 )
     return sorted(markers, key=lambda marker: (marker.draw, marker.kind))

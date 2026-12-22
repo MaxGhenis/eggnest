@@ -388,7 +388,7 @@ Required minimum distributions come from the IRS Uniform Lifetime Table in
 December 31, 2025 divided by the table's factor for their age at the end of
 2026. The calculator figures that minimum as if the whole balance sat in the
 person's own IRAs and compares it with their other traditional withdrawals plus
-any traditional draw from their own account. IRA minimums can come from any of
+any traditional draw from their own account, in whole cents. IRA minimums can come from any of
 the owner's IRAs (26 CFR 1.408-8(e)), and 403(b) minimums from any of the
 owner's 403(b)s (26 CFR 1.403(b)-6(e)(7)), but not across the two: IRA
 withdrawals don't meet a 403(b)'s minimum, nor 403(b) withdrawals an IRA's
@@ -402,6 +402,18 @@ if the plan allows, wait until
 April 1 after the year they retire to take that plan's minimum
 (26 USC 401(a)(9)(C)); a caveat names this whenever a person with a minimum has
 earnings.
+
+The first dollars out of a traditional account in a year are its minimum, and a
+minimum can't go into a Roth IRA (26 CFR 1.408A-4 Q&A-6; 26 CFR
+1.402(c)-2(f)(1) for a workplace plan). So the calculator refuses a Roth
+conversion that leaves less of the balance than the minimum, unless other
+withdrawals already cover it. It checks this whichever kind of account holds
+the balance, since each plan divides its own by the same factor. It accepts any
+conversion the balance covers from someone with earnings, whose employer's plan
+may let them wait, or with a spouse more than 10 years younger, whose table can
+give a smaller minimum. Where withdrawals fall short of the minimum, that much
+of the conversion counts as the minimum (`conversion_as_minimum`) and leaves no
+shortfall; a caveat says to take the minimum before converting.
 
 A person must take an ongoing minimum by December 31, 2026. On a shortfall
 they owe an excise tax of 25%, or 10% if they correct it in time
@@ -476,7 +488,8 @@ calculator reports the excise tax and leaves it out of taxes and money to spend.
 - `medicare_surcharge`: the lines for this filing status, the latest year of
   CMS's figures PolicyEngine-US holds (`published_year`), the number of people
   on Medicare, and the yearly surcharge at the chosen draw and at none.
-- `required_minimums`: each person's 2026 minimum, what they withdraw, any
+- `required_minimums`: each person's 2026 minimum, what they withdraw, what they
+  convert to a Roth IRA and how much of that counts as the minimum, any
   shortfall, whether 2026 is their first year with one, the day it's due and
   the excise tax on a shortfall. It leaves out anyone whose draw or other
   withdrawals come from a workplace plan.
@@ -557,6 +570,9 @@ rules put them:
   equals what the source holds for the draw, less the draw. For a traditional
   draw, the owner's other traditional withdrawals and Roth conversion come out
   of the same balance first.
+- Every conversion the calculator accepts leaves enough to take the required
+  minimum, for any amounts in cents. Wages or a spouse more than 10 years
+  younger lift the check.
 - Every marker lies inside the sweep.
 - Each Medicare marker sits where Medicare income reaches its line and carries
   that line's step alone, so the steps add up to the surcharge at the top of

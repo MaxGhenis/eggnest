@@ -8,11 +8,13 @@ from typing import Any
 from eggnest import __version__
 from eggnest.drawdown_us import citations, coverage_notes, run_us_drawdown_year
 from eggnest.models_us_drawdown import (
+    JOINT_TABLE_AGE_GAP,
     MEDICARE_AGE,
     MEDICARE_PREMIUM_LAG_YEARS,
     USDrawdownPerson,
     USDrawdownYearInput,
     USDrawdownYearResult,
+    minimum_cents,
 )
 from eggnest.rmd import RMD_START_AGE
 from eggnest.us_year_engine import medicare_published_year, own_savings
@@ -29,10 +31,6 @@ ENGINE_ID = "us_drawdown_year"
 ENGINE_COUNTRY = "USA"
 ENGINE_VERSION = "0.1.0"
 OUTPUT_KEY = "us_drawdown_year_result"
-# The Joint and Last Survivor Table replaces the Uniform Lifetime Table when
-# the sole beneficiary is a spouse more than 10 years younger
-# (26 CFR 1.401(a)(9)-9; IRS Publication 590-B).
-_JOINT_TABLE_AGE_GAP = 10
 # Colorado's Old Age Pension resource limits (9 CCR 2503-5 3.520.72 A.1-A.2).
 # PolicyEngine-US's co_oap_eligible tests each person's own figure against
 # the limit for their claim, the couple's when both spouses are aged, as every
@@ -427,6 +425,14 @@ def caveats_for(
             "We treat the gain on investments you sell as long-term and apply the lower long-term capital gains rates to it."
         )
     minimums = result.required_minimums if result else []
+    if any(
+        person.roth_conversion > 0 and minimum_cents(person) > 0
+        for _, person in inputs.people
+    ):
+        caveat = "The first money out of your traditional accounts each year counts as your required minimum, which can’t go into a Roth IRA (26 CFR 1.408A-4; 1.402(c)-2(f)(1) for a workplace plan). Take it before you convert."
+        if any(minimum.conversion_as_minimum > 0 for minimum in minimums):
+            caveat += " Where withdrawals fall short of the minimum, we count that much of the conversion as the minimum."
+        caveats.append(caveat)
     for who, person in inputs.people:
         if (
             person.age >= RMD_START_AGE
@@ -466,7 +472,7 @@ def caveats_for(
                 "spouse": inputs.you.birth_year - inputs.spouse.birth_year,
             }
             for minimum in minimums:
-                if older_by[minimum.person] <= _JOINT_TABLE_AGE_GAP:
+                if older_by[minimum.person] <= JOINT_TABLE_AGE_GAP:
                     continue
                 if minimum.person == "spouse":
                     who = "your spouse names you, more than 10 years younger, as their sole beneficiary, they use the IRS Joint and Last Survivor Table for their minimum instead"

@@ -48,8 +48,15 @@ Invariants held for every input:
   households and 20 drawn ones; without the rounding, the four pinned and 6
   of the drawn (3 traditional, 2 Roth, 1 taxable, no cash) ask for a draw
   between cents at this writing, and each of these tests fails.
-- A required minimum's excise tax is 25% of its shortfall, except in the
-  first year a minimum is due (age 73 in 2026), when it is nothing.
+- Withdrawals, then a Roth conversion, count toward a required minimum, in
+  whole cents, and the shortfall is what they leave. Its excise tax is 25%
+  of the shortfall, except in the first year a minimum is due (age 73 in
+  2026), when it is nothing.
+- For any balance, withdrawals and conversion in cents, from age 73 to 120, a
+  conversion is accepted exactly when the balance less it still covers the
+  larger of the minimum and the other withdrawals, so whatever we accept
+  leaves enough to take the minimum (round 2 A1). Wages, or a spouse more
+  than 10 years younger, can lower the minimum, so neither is refused.
 - The chosen and no-draw outcomes are points of the sweep, and the account
   left is what the source holds for the draw, less the draw. For a
   traditional draw that is the owner's balance less their other traditional
@@ -174,6 +181,7 @@ from eggnest.models_us_drawdown import (
     USMedicareSurcharge,
     source_balance,
 )
+from eggnest.money import cents
 from eggnest.programs import list_programs
 from eggnest.us_year_engine import (
     USYearArrays,
@@ -379,18 +387,20 @@ def _assert_invariants(inputs: USDrawdownYearInput, result) -> None:
         draws_here = (
             inputs.draw_source == "traditional" and inputs.draw_owner == minimum.person
         )
-        assert minimum.withdrawn == pytest.approx(
-            minimum.other_withdrawals + (inputs.draw_amount if draws_here else 0.0),
-            abs=0.01,
+        taken = Decimal(repr(minimum.other_withdrawals)) + (
+            Decimal(repr(inputs.draw_amount)) if draws_here else 0
         )
-        assert minimum.shortfall == pytest.approx(
-            max(minimum.amount - minimum.withdrawn, 0.0), abs=0.01
-        )
+        assert minimum.withdrawn == float(taken)
+        outstanding = max(Decimal(repr(minimum.amount)) - taken, Decimal(0))
+        converted = Decimal(repr(inputs.person(minimum.person).roth_conversion))
+        assert minimum.roth_conversion == float(converted)
+        assert minimum.conversion_as_minimum == float(min(converted, outstanding))
+        assert minimum.shortfall == float(outstanding - min(converted, outstanding))
         # No excise tax attaches to a shortfall in the first year, when the
         # minimum can wait until April 1 of the next year.
         rate = 0.0 if minimum.first_year else minimum.excise_tax_rate
         assert minimum.excise_tax_on_shortfall == pytest.approx(
-            rate * minimum.shortfall, abs=0.01
+            rate * minimum.shortfall, abs=0.0051
         )
         assert minimum.first_year == (minimum.age == 73)
     if draws[-1] == 0.0:
@@ -445,8 +455,11 @@ def people(draw):
         )
     )
     # Withdrawals and conversions come out of the traditional balance, so it
-    # holds at least what they take.
+    # holds at least what they take, and $3,000 more after a conversion: the
+    # minimum on $23,000 at 96, the oldest age drawn, is $2,738.
     taken = person["other_traditional_withdrawals"] + person["roth_conversion"]
+    if person["roth_conversion"]:
+        taken += 3_000.0
     person["traditional_balance"] = taken + draw(st.floats(0, 2_000_000))
     return person
 
@@ -1511,6 +1524,222 @@ def test_other_withdrawals_count_toward_the_required_minimum():
     assert minimum.withdrawn == pytest.approx(7_000.0)
     marker = next(m for m in result.markers if m.kind == "required_minimum_reached")
     assert marker.draw == pytest.approx(7_000.0)
+
+
+def _converting(conversion: float, **you) -> USDrawdownYearInput:
+    """Born 1952, 74 in 2026: a $255,000 balance over 25.5 is a $10,000
+    minimum."""
+    person = {"birth_year": 1952, "traditional_balance": 255_000.0, **you}
+    return _inputs(you={**person, "roth_conversion": conversion}, draw_amount=0.0)
+
+
+@pytest.mark.parametrize(
+    ("you", "conversion", "most", "minimum"),
+    [
+        ({}, 255_000.0, "245,000.00", "10,000.00"),
+        ({}, 245_000.01, "245,000.00", "10,000.00"),
+        # 73 in 2026: the first year's minimum can't be converted either.
+        (
+            {"birth_year": 1953, "traditional_balance": 265_000.0},
+            265_000.0,
+            "255,000.00",
+            "10,000.00",
+        ),
+        # $255,010.20 / 25.5 is $10,000.40.
+        ({"traditional_balance": 255_010.20}, 255_010.20, "245,009.80", "10,000.40"),
+        # $4,000 withdrawn is less than the minimum, so the minimum still binds.
+        (
+            {"other_traditional_withdrawals": 4_000.0},
+            250_000.0,
+            "245,000.00",
+            "10,000.00",
+        ),
+    ],
+)
+def test_a_conversion_that_leaves_less_than_the_minimum_is_refused(
+    you, conversion, most, minimum
+):
+    """The first dollars out of a traditional IRA in a year are its required
+    minimum, which can't be converted (26 CFR 1.408A-4 Q&A-6(a), (b)), so a
+    household can't convert all but less than its minimum (round 2 A1). The
+    page shows the message as it is."""
+    with pytest.raises(ValidationError) as refused:
+        _converting(conversion, **you)
+    (error,) = refused.value.errors()
+    assert error["msg"] == (
+        f"Value error, Your Roth conversion (${conversion:,.2f}) leaves too little "
+        f"for your 2026 required minimum (${minimum}), which can’t go into a Roth IRA "
+        f"(26 CFR 1.408A-4). Enter a conversion of at most ${most}."
+    )
+    allowed = _converting(float(most.replace(",", "")), **you)
+    assert allowed.you.roth_conversion == float(most.replace(",", ""))
+
+
+def test_a_spouses_conversion_is_refused_in_the_spouses_words():
+    couple = {
+        "filing_status": "married_filing_jointly",
+        "you": {"birth_year": 1952},
+        "draw_amount": 0.0,
+    }
+    spouse = {"birth_year": 1952, "traditional_balance": 255_000.0}
+    with pytest.raises(ValidationError) as refused:
+        _inputs(**couple, spouse={**spouse, "roth_conversion": 255_000.0})
+    message = refused.value.errors()[0]["msg"]
+    assert "Your spouse’s Roth conversion ($255,000.00) leaves too little" in message
+    assert "for their 2026 required minimum ($10,000.00)" in message
+
+
+def test_a_conversion_is_refused_only_where_the_minimum_is_ours():
+    """Other withdrawals that cover the minimum leave the rest to convert.
+    Nobody under 73 owes one. Someone still working can owe less, since their
+    employer's plan can wait (26 USC 401(a)(9)(C)), and so can someone whose
+    spouse is more than 10 years younger (26 CFR 1.401(a)(9)-5(c)(2)); 10 years
+    exactly isn't more."""
+    covered = {"other_traditional_withdrawals": 10_000.0}
+    assert _converting(245_000.0, **covered)
+    with pytest.raises(ValidationError, match="more than your traditional balance"):
+        _converting(245_000.01, **covered)
+    assert _converting(255_000.0, birth_year=1959)
+    assert _converting(255_000.0, earnings=20_000.0)
+
+    def couple(spouse_born: int) -> USDrawdownYearInput:
+        return _inputs(
+            filing_status="married_filing_jointly",
+            you={
+                "birth_year": 1950,
+                "traditional_balance": 255_000.0,
+                "roth_conversion": 255_000.0,
+            },
+            spouse={"birth_year": spouse_born},
+            draw_amount=0.0,
+        )
+
+    assert couple(1961)
+    with pytest.raises(ValidationError, match="leaves too little"):
+        couple(1960)
+
+
+@pytest.mark.parametrize("account", ["ira", "workplace_plan"])
+def test_the_account_kind_does_not_change_the_most_you_can_convert(account):
+    """Each plan's minimum is its balance over the same divisor, and no
+    minimum can be rolled over (26 CFR 1.402(c)-2(f)(1)), so the minimums add
+    up to the whole balance's whatever holds it."""
+    you = {"birth_year": 1952, "traditional_balance": 255_000.0}
+    with pytest.raises(ValidationError, match=r"at most \$245,000.00"):
+        _inputs(
+            you={**you, "roth_conversion": 245_000.01},
+            draw_account=account,
+            draw_amount=0.0,
+        )
+
+
+@pytest.mark.parametrize(
+    ("conversion", "as_minimum", "shortfall", "excise"),
+    [
+        (100_000.0, 10_000.0, 0.0, 0.0),
+        (4_000.0, 4_000.0, 6_000.0, 1_500.0),
+        (0.0, 0.0, 10_000.0, 2_500.0),
+    ],
+)
+def test_a_conversion_before_the_minimum_counts_as_the_minimum(
+    conversion, as_minimum, shortfall, excise
+):
+    """What goes into a Roth IRA before the minimum is met has been
+    distributed as the minimum (26 CFR 1.408A-4 Q&A-6(c)), so it leaves no
+    shortfall and no excise tax, which is 25% of what wasn't distributed (26
+    USC 4974(a)). Withdrawals still leave it out (round 2 A1)."""
+    (minimum,) = _run(_converting(conversion)).required_minimums
+    assert minimum.amount == 10_000.0
+    assert minimum.withdrawn == 0.0
+    assert minimum.roth_conversion == conversion
+    assert minimum.conversion_as_minimum == as_minimum
+    assert minimum.shortfall == shortfall
+    assert minimum.excise_tax_on_shortfall == excise
+
+
+@pytest.mark.parametrize("account", ["ira", "workplace_plan"])
+def test_a_conversion_after_73_says_to_take_the_minimum_first(account):
+    """The rule holds for IRAs (26 CFR 1.408A-4 Q&A-6) and workplace plans
+    (1.402(c)-2(f)(1)). Only withdrawals that fall short of a minimum we figure
+    turn part of the conversion into the minimum; with a workplace plan we
+    figure none."""
+
+    def found(inputs) -> list[str]:
+        return [c for c in caveats_for(inputs, _run(inputs)) if "1.408A-4" in c]
+
+    you = {"birth_year": 1952, "traditional_balance": 255_000.0}
+    converting = {**you, "roth_conversion": 100_000.0}
+    short = _inputs(you=converting, draw_account=account, draw_amount=0.0)
+    (caveat,) = found(short)
+    assert "Take it before you convert" in caveat
+    assert "1.402(c)-2(f)(1)" in caveat
+    assert ("count that much of the conversion" in caveat) is (account == "ira")
+    met = _inputs(you=converting, draw_account=account, draw_amount=10_000.0)
+    (caveat,) = found(met)
+    assert "count that much of the conversion" not in caveat
+    assert not found(_inputs(you=you, draw_account=account, draw_amount=0.0))
+    younger = {**converting, "birth_year": 1959}
+    assert not found(_inputs(you=younger, draw_account=account, draw_amount=0.0))
+
+
+def test_a_shortfall_of_cents_is_a_shortfall():
+    """$255,010.20 / 25.5 is $10,000.40: withdrawing $10,000 leaves 40 cents
+    and a 10-cent excise tax, and 40 cents more leaves nothing (round 2 A8)."""
+
+    def minimum(draw: float):
+        you = {"birth_year": 1952, "traditional_balance": 255_010.20}
+        return _run(_inputs(you=you, draw_amount=draw)).required_minimums[0]
+
+    assert minimum(10_000.0).amount == 10_000.40
+    assert minimum(10_000.0).shortfall == 0.40
+    assert minimum(10_000.0).excise_tax_on_shortfall == 0.10
+    assert minimum(10_000.40).shortfall == 0.0
+    assert minimum(10_000.40).excise_tax_on_shortfall == 0.0
+
+
+# Divisors by age, from the Uniform Lifetime Table (26 CFR 1.401(a)(9)-9(c)),
+# in tenths, so the property below can work in whole numbers.
+_DIVISOR_TENTHS = {73: 265, 74: 255, 75: 246, 80: 202, 90: 122, 100: 64, 120: 20}
+
+
+@given(
+    age=st.sampled_from(sorted(_DIVISOR_TENTHS)),
+    balance=st.integers(0, 10_000_000_000),
+    data=st.data(),
+)
+def test_whatever_conversion_we_accept_leaves_enough_for_the_minimum(
+    age, balance, data
+):
+    """For any amounts in cents: a conversion is accepted exactly when the
+    balance less it covers the larger of the minimum and the other withdrawals,
+    and what is left to draw then covers the rest of the minimum. The minimum
+    is worked here in whole numbers, half a cent up. The boundary, a cent past
+    it and any other conversion are each tried."""
+    tenths = _DIVISOR_TENTHS[age]
+    minimum = (20 * balance + tenths) // (2 * tenths)
+    other = data.draw(st.one_of(st.just(0), st.integers(0, balance)))
+    most = balance - max(minimum, other)
+    conversion = data.draw(
+        st.one_of(st.just(most), st.just(most + 1), st.integers(0, balance))
+    )
+
+    def household():
+        return _inputs(
+            you={
+                "birth_year": 2026 - age,
+                "traditional_balance": _from_cents(balance),
+                "other_traditional_withdrawals": _from_cents(other),
+                "roth_conversion": _from_cents(conversion),
+            },
+            draw_amount=0.0,
+        )
+
+    if conversion > most:
+        with pytest.raises(ValidationError):
+            household()
+        return
+    inputs = household()
+    assert other + cents(source_balance(inputs)) >= minimum
 
 
 def test_no_required_minimum_before_73():
