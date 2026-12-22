@@ -428,9 +428,10 @@ describe("UKDrawdownPage", () => {
   });
 
   it("says how long the weekly working counts earnings", async () => {
-    // A stand-in for the API's working, which shows the first week's earnings:
-    // no recorded run has any. Pension Credit stops counting them when the job
-    // ends (SI 2002/1792 reg 17ZA), so one weekly figure needs its last day.
+    // A stand-in for the API's working: no recorded run has earnings. Its
+    // figure is the first week's. With a last day of work, that week's pay
+    // isn't every week's: £56 to 13 April 2026 counts £44, then £2, then
+    // nothing (SI 2002/1792 reg 17ZA), so the page says which week it shows.
     const run = exampleRun();
     const pension_credit_working = { ...run.result.pension_credit_working, earnings_counted: 87.31 };
     runMock.mockImplementation(async () => ({ ...run, result: { ...run.result, pension_credit_working } }));
@@ -439,13 +440,19 @@ describe("UKDrawdownPage", () => {
     expect(
       screen.getByRole("row", { name: "Earnings after their tax, less £5 a week £87.31" }),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/your last week can count less/)).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Last day of work, if before 6 April 2027"), {
       target: { value: "2026-09-30" },
     });
     expect(
       screen.getByRole("row", {
-        name: "Earnings until 30 September 2026, after their tax, less £5 a week £87.31",
+        name: "Earnings in the first week we count, after their tax, less £5 £87.31",
       }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "We count your pay by the days you work in each week, up to 30 September 2026. So your last week can count less than the first, and the weeks after it count none.",
+      ),
     ).toBeInTheDocument();
   });
 

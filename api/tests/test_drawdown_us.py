@@ -1621,19 +1621,20 @@ def test_withdrawals_that_cover_the_minimum_leave_the_rest_to_convert():
 
 
 WAIT = (
-    " If this money is in the plan at a job {0} still have, the plan may let {1} put "
+    " If this money is in the plan at a job {0} still have, and {0} own 5% or less of "
+    "the business, the plan may let {1} put "
     "off the minimum until {0} retire (26 USC 401(a)(9)(C)). We don’t count that, so "
     "{2} real limit may be higher."
 )
 YOUR_SPOUSE = (
-    " If your spouse, who is more than 10 years younger, is your only beneficiary, "
-    "your minimum is smaller than we estimate (26 CFR 1.401(a)(9)-9(d)), so your "
-    "real limit is higher."
+    " If your spouse, who is more than 10 years younger, is your only beneficiary "
+    "all year, your minimum may be smaller than we estimate (26 CFR "
+    "1.401(a)(9)-5(c)(2)), so your real limit may be higher."
 )
 YOU = (
-    " If you, who are more than 10 years younger, are their only beneficiary, their "
-    "minimum is smaller than we estimate (26 CFR 1.401(a)(9)-9(d)), so their real "
-    "limit is higher."
+    " If you, who are more than 10 years younger, are their only beneficiary all "
+    "year, their minimum may be smaller than we estimate (26 CFR "
+    "1.401(a)(9)-5(c)(2)), so their real limit may be higher."
 )
 YOURS = WAIT.format("you", "you", "your")
 THEIRS = WAIT.format("they", "them", "their")
@@ -2573,10 +2574,10 @@ def test_caveats_follow_the_inputs():
     ("you_born", "spouse_born", "expected"),
     [
         # Your spouse, 76, owes the minimum; you, 65, owe none.
-        (1961, 1950, ["If your spouse names you, more than 10 years younger,"]),
-        (1950, 1961, ["If you name your spouse, more than 10 years younger,"]),
+        (1961, 1950, ["If you, more than 10 years younger, are your spouse’s sole"]),
+        (1950, 1961, ["If your spouse, more than 10 years younger, is your sole"]),
         # Both owe a minimum; only the older one has a spouse 11 years younger.
-        (1952, 1941, ["If your spouse names you, more than 10 years younger,"]),
+        (1952, 1941, ["If you, more than 10 years younger, are your spouse’s sole"]),
         (1951, 1961, []),
     ],
 )
@@ -2585,7 +2586,7 @@ def test_the_joint_table_caveat_names_the_owner_with_a_younger_spouse(
 ):
     """The IRS Joint and Last Survivor Table serves an owner whose sole
     beneficiary is a spouse more than 10 years younger (26 CFR
-    1.401(a)(9)-9), so the caveat names whoever owes that minimum."""
+    1.401(a)(9)-5(c)(2)), so the caveat names whoever owes that minimum."""
     inputs = _inputs(
         filing_status="married_filing_jointly",
         you={"birth_year": you_born, "traditional_balance": 300_000.0},
@@ -2598,6 +2599,9 @@ def test_the_joint_table_caveat_names_the_owner_with_a_younger_spouse(
         c[: len(start)] for c, start in zip(found, expected, strict=False)
     ] == expected
     assert len(found) == len(expected)
+    # The spouse has to be the sole beneficiary throughout the year
+    # (1.401(a)(9)-5(c)(2)(ii)), which the inputs can't say (round 4).
+    assert all("beneficiary all year" in c and "can be smaller" in c for c in found)
 
 
 def test_rmd_caveats_follow_the_first_year_and_earnings():
@@ -2659,7 +2663,8 @@ def test_the_pension_fields_say_which_pensions_each_state_favors():
         "Massachusetts": ("no income tax", "doesn't tax Massachusetts's public"),
         "Minnesota": (
             "only military retired pay (Minn. Stat. 290.0132 subd. 21, which "
-            "exempts it in full, though we apply the public pension limit of "
+            "exempts it in full unless the person claims Minnesota's credit for "
+            "past military service, though we apply the public pension limit of "
             "subd. 34)",
             "didn't pay into Social Security",
             "subd. 34(c)",
@@ -2759,13 +2764,15 @@ def test_minnesota_says_military_retired_pay_is_taxed_too_high():
 
     (military,) = found("MN", government_pension_income=50_000.0)
     assert "subd. 21" in military and "lower than we show" in military
+    # Subd. 21 limits the exemption to those who don't claim the credit.
+    assert "unless you claim its credit for past military service" in military
     assert not found("MN", pension_income=50_000.0)
     assert not found("WI", government_pension_income=50_000.0)
 
 
 def test_new_yorks_caveats_follow_plans_and_annuities():
     """New York's $20,000 exclusion covers only periodic payments from an
-    employer's plan, any payment from a self-employed person's own, and no
+    employer's plan, qualifying ones from a self-employed person's own, and no
     annuity bought outside a retirement plan (N.Y. Tax Law 612(c)(3-a); 20
     NYCRR 112.3(c)(2)(i)(b), (c), (ii)). Payments from the
     federal Thrift Savings Plan or a plan a New York government employer paid
@@ -2782,6 +2789,7 @@ def test_new_yorks_caveats_follow_plans_and_annuities():
     for words in (
         "up to $20,000 a year of regular payments",
         "the plan of someone who works for themselves, such as a Keogh",
+        "unless special lump-sum averaging taxes them or the money went in after",
         "112.3(c)(2)(ii)",
         "Thrift Savings Plan",
         "TSB-A-17(1)I",

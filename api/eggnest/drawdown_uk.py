@@ -22,7 +22,8 @@ Pension Credit counts, each week (SPC Act 2002 ss.15-16; SI 2002/1792):
 - For a pot past the qualifying age, the rate of annuity it could buy, less
   regular withdrawals already counted (reg 18(2)-(3); DMG 85460). Withdrawing
   less than that rate therefore doesn't raise Pension Credit.
-- Earnings less the income tax they bear, then less £5 a week, and never
+- Earnings less the income tax they bear, then less £5 a week (£20 for some
+  people, which isn't an input: Sch VI paras 1-4), and never
   below nothing (reg 17(10); Sch VI para 5(a); DMG 86038-86039, 86110). NI
   would come off too, but no week that Pension Credit covers starts before
   State Pension age, and earnings paid after it bear none (SSCBA 1992
@@ -482,12 +483,17 @@ class _Calculation:
         # So the weeks add up to the pay, and none after the last day counts,
         # nor any week where the job ended before the qualifying date (Sch VI
         # para 6). A job through the year pays a 52nd in each week.
-        last_day = inputs.employment_ends or next_tax_year - timedelta(days=1)
-        self.days_worked = min(
-            (last_day - self.tax_year_start).days + 1, DAYS_IN_52_WEEKS
+        year_ends = next_tax_year - timedelta(days=1)
+        last_day = inputs.employment_ends or year_ends
+        # None through the year, which 364 days, a job to 4 April, is not.
+        self.days_worked = (
+            None if last_day == year_ends else (last_day - self.tax_year_start).days + 1
+        )
+        self.days_paid = (
+            DAYS_IN_52_WEEKS if self.days_worked is None else self.days_worked
         )
         self.days_paid_by_week = np.clip(
-            self.days_worked - 7 * np.arange(WEEKS_IN_YEAR), 0, 7
+            self.days_paid - 7 * np.arange(WEEKS_IN_YEAR), 0, 7
         )
         # Births from 6 December 1953 have one State Pension age for both
         # sexes; anyone born earlier passed both before 2026/27, so the
@@ -659,7 +665,7 @@ class _Calculation:
         # A row for each draw, a column for each week.
         earnings_counted = np.maximum(
             np.outer(
-                (inputs.employment_income - on_earnings) / self.days_worked,
+                (inputs.employment_income - on_earnings) / self.days_paid,
                 self.days_paid_by_week,
             )
             - _EARNINGS_DISREGARD_WEEKLY,

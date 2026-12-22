@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from eggnest import __version__, axiom_uk
 from eggnest.citations import Citation
-from eggnest.drawdown_uk import run_uk_drawdown_year
+from eggnest.drawdown_uk import WEEKS_IN_YEAR, run_uk_drawdown_year
 from eggnest.models_uk_drawdown import (
     LATER_MINIMUM_PENSION_AGE,
     MINIMUM_PENSION_AGE_RISES,
@@ -16,7 +16,11 @@ from eggnest.models_uk_drawdown import (
     minimum_pension_age_date,
     pot_locked_all_year,
 )
-from eggnest.state_pension_age import anniversary, state_pension_age_date
+from eggnest.state_pension_age import (
+    anniversary,
+    pension_credit_qualifying_date,
+    state_pension_age_date,
+)
 from eggnest.tax_uk import AXIOM_UK_TAX_ENGINE
 
 from .schemas import (
@@ -200,6 +204,7 @@ def caveats_for(inputs: UKDrawdownYearInput) -> list[str]:
         "We take the tax payable on counted income off that income (SI 2002/1792 reg 17(10)) and take no tax off income DWP only assumes a pot produces.",
     ]
     caveats += _spread_income_caveats(inputs)
+    caveats += _earnings_disregard_caveats(inputs)
     caveats += _state_pension_caveats(inputs)
     if inputs.draw_source == "sipp":
         caveats += _minimum_pension_age_caveats(inputs)
@@ -240,8 +245,38 @@ def _spread_income_caveats(inputs: UKDrawdownYearInput) -> list[str]:
         spread = f"We count your earnings as paid evenly from {_day(date(inputs.tax_year, 4, 6))} to {_day(inputs.employment_ends)}, and other pensions and regular pot withdrawals as paid evenly through the year. If one starts or stops on another date"
     else:
         spread = "We count your earnings, other pensions and regular pot withdrawals as paid evenly through the year. If one starts or stops during the year"
-    return [
+    caveats = [
         f"{spread}, Pension Credit here, and National Insurance on earnings, can be too low or too high."
+    ]
+    reached = state_pension_age_date(inputs.birth_date, "female")
+    if inputs.employment_income > 0 and (
+        date(inputs.tax_year, 4, 6) < reached < date(inputs.tax_year + 1, 4, 6)
+    ):
+        caveats.append(
+            f"You pay no National Insurance on earnings you’re paid after you reach State Pension age, on {_day(reached)} (SSCBA 1992 s.6(3)). We don’t ask when you’re paid, so we charge it on your pay for the days before then. If some of that pay reaches you after you get there, your National Insurance can be lower than we show. If you’re paid before that day for work after it, it can be higher."
+        )
+    return caveats
+
+
+def _earnings_disregard_caveats(inputs: UKDrawdownYearInput) -> list[str]:
+    """Who gets a larger earnings disregard than the £5 we apply, where some
+    week counts earnings.
+
+    Sch VI paras 1 to 4 take £20 off for lone parents, a few part-time
+    emergency jobs, carers, and people on the disability benefits para 4 lists.
+    None of these is an input.
+    """
+    first_day = date(inputs.tax_year, 4, 6)
+    last_day = inputs.employment_ends or date(inputs.tax_year + 1, 4, 5)
+    qualifies = pension_credit_qualifying_date(inputs.birth_date)
+    counted = any(
+        qualifies <= first_day + timedelta(days=7 * week) <= last_day
+        for week in range(WEEKS_IN_YEAR)
+    )
+    if inputs.employment_income <= 0 or not counted:
+        return []
+    return [
+        "We take £5 a week off your earnings before Pension Credit counts them. DWP takes off £20 for some people, such as carers who qualify for the carer’s addition and people who get Attendance Allowance, Personal Independence Payment or Disability Living Allowance (SI 2002/1792 Sch VI paras 1 to 5), so for them Pension Credit here may be too low."
     ]
 
 

@@ -23,6 +23,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
 from eggnest import axiom_uk
 from eggnest.core.uk_drawdown_year import (
@@ -471,6 +473,17 @@ class TestJobThatEnds:
             (date(1964, 6, 15), 60_000.0, date(2026, 5, 19), 1_470.77),
             # Two days longer, and the last part week is half exempt.
             (date(1960, 4, 20), 60_000.0, date(2026, 5, 21), 1399.26),
+            # State Pension age on 5 April 2027, the year's last day. A job to
+            # 4 April ends before it, so all 52 weeks pay the NI anyone younger
+            # pays: 8% of £725.27 and 2% of £33 on £1,000 a week, £58.68 (round
+            # 4). One to 5 April is a job through the year, whose last 365th is
+            # exempt.
+            (date(1960, 10, 5), 52_000.0, date(2027, 4, 4), 3_051.44),
+            (date(1964, 6, 15), 52_000.0, date(2027, 4, 4), 3_051.44),
+            (date(1960, 10, 5), 52_000.0, date(2027, 4, 5), 3_043.08),
+            (date(1964, 6, 15), 52_000.0, date(2027, 4, 5), 3_051.44),
+            (date(1960, 10, 5), 52_000.0, None, 3_043.08),
+            (date(1960, 10, 5), 52_000.0, date(2027, 4, 3), 3_044.99),
             # Whole weeks, no part week (round 3): two at £900 and 51 at £400.
             (date(1964, 6, 15), 1_800.0, date(2026, 4, 19), 105.32),
             (date(1964, 6, 15), 20_400.0, date(2027, 3, 28), 645.74),
@@ -491,6 +504,30 @@ class TestJobThatEnds:
             )
         )
         assert result.employee_ni.amount == pytest.approx(ni, abs=0.005)
+
+    @settings(max_examples=10)
+    @given(
+        ends=st.dates(date(2026, 4, 6), date(2027, 4, 4)),
+        earnings=st.integers(1, 120_000).map(float),
+    )
+    @example(ends=date(2027, 4, 4), earnings=52_000.0)
+    def test_a_job_that_ends_before_state_pension_age_pays_ni_on_every_week(
+        self, ends, earnings
+    ):
+        """The same NI as someone younger, whatever the last day (round 4)."""
+        older, younger = (
+            run_uk_drawdown_year(
+                UKDrawdownYearInput(
+                    birth_date=born,
+                    state_pension=0.0,
+                    employment_income=earnings,
+                    employment_ends=ends,
+                    draw_source="cash",
+                )
+            ).employee_ni.amount
+            for born in (date(1960, 10, 5), date(1964, 6, 15))
+        )
+        assert older == pytest.approx(younger, abs=0.005)
 
 
 def _jumps(result) -> list[tuple[float, float, float]]:

@@ -1374,7 +1374,8 @@ class TestFrontendFixture:
             # point, which holds here too).
             for field in sorted(set(fresh) | set(old)):
                 assert fresh.get(field) == old.get(field), f"{name}: {field}"
-            assert run["envelope"]["caveats"] == saved["envelope"]["caveats"], name
+            for words in ("caveats", "assumptions"):
+                assert run["envelope"][words] == saved["envelope"][words], name
             # PolicyEngine-US's answers between the sweep's rows, for the
             # page's differential test.
             assert run["probes"] == saved["probes"], f"{name}: probes"

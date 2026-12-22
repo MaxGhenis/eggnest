@@ -54,8 +54,8 @@ savings. PolicyEngine-US counts retirement withdrawals, interest and dividends
 as SSI unearned income, so the calculator runs it with those three sources
 taken out of SSI's unearned income sources. New York's exclusion of up to
 $20,000 of pension income covers only periodic payments from an employer's plan
-(N.Y. Tax Law 612(c)(3-a)), though any payment from a self-employed person's
-own, and PolicyEngine-US gives it to any
+(N.Y. Tax Law 612(c)(3-a)), though one-off payments from a self-employed
+person's own can qualify, and PolicyEngine-US gives it to any
 ``taxable_401k_distributions``, so the calculator takes that source out too and
 taxes every workplace withdrawal as a one-off. Those are the two changes
 Eggnest makes to PolicyEngine-US's rules (``rule_changes``). Everything
@@ -165,8 +165,8 @@ SSI_EXCLUDED_SOURCES = (
     "dividend_income",
 )
 # The income New York's exclusion covers. An IRA withdrawal counts "whether or
-# not the payments are periodic", as does one from a self-employed person's own
-# plan, but one from an employer's plan only if it is periodic (N.Y. Tax Law
+# not the payments are periodic", as a qualifying one from a self-employed
+# person's own plan does, but one from an employer's plan only if it is periodic (N.Y. Tax Law
 # 612(c)(3-a); 20 NYCRR 112.3(c)(2)(i)(b), (ii)). The calculator asks the
 # household neither whose plan it is nor whether payments are periodic.
 NEW_YORK_EXCLUSION_SOURCES = (

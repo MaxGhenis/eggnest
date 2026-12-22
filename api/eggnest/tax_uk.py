@@ -80,8 +80,10 @@ class UKYearInputs:
     # Days from the start of the year that the earnings are paid for, evenly,
     # when a job ends part way through it. NI is charged by the week, so the
     # same pay in fewer weeks bears more, and a last part week bears it on its
-    # own days' pay. Only the Axiom backend takes less than the 52 weeks.
-    days_worked: int = DAYS_IN_52_WEEKS
+    # own days' pay. None for a job through the year, paid over 52 weeks; the
+    # only case policyengine-uk-compiled takes. A job of exactly 52 weeks ends
+    # a day before the year does, so 364 days is not the same as None.
+    days_worked: int | None = None
 
 
 @dataclass
@@ -216,7 +218,7 @@ def calculate_uk_tax(inputs: UKYearInputs) -> UKYearResults:
     Paths with identical incomes (common before retirement, or when no path
     holds a GIA) are sent to the engine once.
     """
-    if inputs.days_worked != DAYS_IN_52_WEEKS:
+    if inputs.days_worked is not None:
         raise ValueError("policyengine-uk-compiled charges NI on a full year's pay")
     rows = np.column_stack(
         [

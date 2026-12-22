@@ -346,7 +346,11 @@ class UKDrawdownPensionCreditWorking(BaseModel):
             "they add on top of the other income, then less £5 (SI "
             "2002/1792 reg 17(10), Sch VI para 5(a); DMG 86038-86039, 86110), "
             "never below nothing, so tax on earnings comes off no other income. "
-            "Weeks that start after employment_ends count none (Sch VI para 6). "
+            "DWP disregards £20 instead for some people (Sch VI paras 1-4), which "
+            "the inputs don't say. "
+            "With employment_ends, each week counts its own days of pay, so the "
+            "last week worked can count less than this, and weeks that start "
+            "after it count none (reg 17ZA; Sch VI para 6). "
             "No NI comes off, since none is due on earnings paid after State "
             "Pension age (SSCBA 1992 s.6(3))."
         )

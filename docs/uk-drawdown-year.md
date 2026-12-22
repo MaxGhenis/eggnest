@@ -60,6 +60,16 @@ the £594.40 due on the same pay spread over the year. A last week with fewer
 than seven days of work pays those days alone, so the weeks add up to the pay.
 `employment_income` is what the job pays up to that day.
 
+No National Insurance falls on earnings paid after State Pension age (SSCBA 1992
+s.6(3)). The law goes by when the pay arrives, and the calculator doesn't ask for
+paydays, so it goes by the days worked: weeks before that age bear National
+Insurance, weeks after it none, and a week that crosses it the share of its days
+that come before. This is an estimate, not a payroll calculation. Someone paid
+in arrears can owe less and someone paid in advance more, and a caveat says so to
+anyone with earnings who reaches State Pension age in the year. A job through the
+year is paid over 52 weeks, so it bears 52 weeks of National Insurance times the
+share of the year's 365 days that come before State Pension age.
+
 A quarter of each pot withdrawal comes tax free unless someone has already
 taken their tax-free cash, up to the Lump Sum Allowance. A one-off withdrawal
 can instead take the tax-free cash first, as a pension commencement lump sum:
@@ -100,7 +110,7 @@ In each week it counts:
 | Regular withdrawals from a pot | In full as income, tax-free part included | DMG 85456, 85476 |
 | One-off withdrawals from a pot | As capital, and DWP values what's left again | DMG 85457-85458 |
 | An undrawn pot | The annuity it could buy at the age of the first eligible week, less regular withdrawals | Reg 18(2)-(3); DMG 85460 |
-| Earnings | Less the income tax they add, then less £5 a week, never below nothing, so their tax comes off no other income; no NI, since none is due on earnings paid after State Pension age (SSCBA 1992 s.6(3)); each week's own days of pay, up to the last day of work | Regs 17(1), 17(10), 17ZA; Sch VI paras 5(a), 6; DMG 86038-86039, 86110, 86150 |
+| Earnings | Less the income tax they add, then less £5 a week (DWP takes off £20 for carers, people on some disability benefits and a few others, which the inputs don't say, so a caveat does), never below nothing, so their tax comes off no other income; no NI, since none is due on earnings paid after State Pension age (SSCBA 1992 s.6(3)); each week's own days of pay, up to the last day of work | Regs 17(1), 17(10), 17ZA; Sch VI paras 1-5, 6; DMG 86038-86039, 86110, 86150 |
 | Tax on other counted income | Taken off that income: income tax on non-savings income with earnings left out, with whatever allowance interest and dividends leave; a one-off draw's tax comes off the capital instead | Reg 17(10); ITA 2007 ss.16, 25(2), 35(2) |
 | Savings over £10,000 | £1 a week per £500 or part, at full value (DWP takes 10% off shares; the calculator doesn't) | Regs 15(6), 19 |
 | Actual interest and dividends | Not counted | Sch IV para 18 |

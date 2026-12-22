@@ -147,14 +147,18 @@ function PensionCreditWorking({ run, inputs }: { run: UKDrawdownRun; inputs: UKD
       </p>
     );
   }
-  const until = inputs.employment_ends ? ` until ${longDate(inputs.employment_ends)},` : "";
   const rows: [string, number][] = [
     [
       inputs.state_pension_deferred ? "State Pension you could claim" : "State Pension",
       working.state_pension,
     ],
     ["Other pensions and annuities", working.other_pension_income],
-    [`Earnings${until} after their tax, less £5 a week`, working.earnings_counted],
+    [
+      inputs.employment_ends
+        ? "Earnings in the first week we count, after their tax, less £5"
+        : "Earnings after their tax, less £5 a week",
+      working.earnings_counted,
+    ],
     ["Regular withdrawals from your pot", working.regular_pot_income],
     ["Income DWP assumes your pot could also pay", working.notional_pot_income],
     ["Less tax on your pensions", -working.tax_deducted],
@@ -212,6 +216,13 @@ function PensionCreditWorking({ run, inputs }: { run: UKDrawdownRun; inputs: UKD
           </tr>
         </tbody>
       </table>
+      {inputs.employment_ends && working.earnings_counted > 0 && (
+        <p className="mt-3">
+          We count your pay by the days you work in each week, up to{" "}
+          {longDate(inputs.employment_ends)}. So your last week can count less than the first, and
+          the weeks after it count none.
+        </p>
+      )}
       {working.annual_annuity_income > 0 && working.annuity_income_per_1000 !== null && (
         <p className="mt-3">
           DWP assumes an untouched pot pays the annuity it could buy. For your pot that comes to{" "}

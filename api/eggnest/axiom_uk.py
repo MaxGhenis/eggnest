@@ -729,12 +729,15 @@ def calculate_uk_tax_axiom(inputs: UKYearInputs) -> UKYearResults:
     # SSCBA 1992 s.8: primary Class 1 contributions on employment earnings,
     # week by week over the days worked: the full weeks' pay in the first row,
     # and in the second what the days of a last part week pay. s.6(3): none on
-    # earnings paid after pensionable age (Pensions Act 1995 Sch 4), so weeks
-    # past it are exempt.
+    # earnings paid after pensionable age (Pensions Act 1995 Sch 4). Payday
+    # isn't an input, so the days worked before that age stand in for the pay
+    # received before it, and a week that crosses it bears its share of days.
     over_spa = share_of_year_over_state_pension_age(inputs)
     if over_spa < 1.0 and bool(np.any(employment > 0)):
-        full_weeks, days_left = divmod(inputs.days_worked, 7)
-        daily = np.asarray(employment, dtype=float) / inputs.days_worked
+        through_year = inputs.days_worked is None
+        days_paid = DAYS_IN_52_WEEKS if through_year else inputs.days_worked
+        full_weeks, days_left = divmod(days_paid, 7)
+        daily = np.asarray(employment, dtype=float) / days_paid
         s8 = _execute(
             "sscba_s8",
             year=year,
@@ -758,10 +761,12 @@ def calculate_uk_tax_axiom(inputs: UKYearInputs) -> UKYearResults:
         )
         full, part = np.reshape(s8["primary_class_1_contribution"], (2, -1))
         # Days from 6 April to pensionable age. A job through the year is paid
-        # over 52 weeks, 364 days, so its days are 364ths of the year.
+        # over 52 weeks, so its 364 days stand for the whole year, and it bears
+        # the share of them that the year has before that age. One that ends on
+        # 4 April is paid for 364 days too, but they are calendar days.
         days_in_year = (
             DAYS_IN_52_WEEKS
-            if inputs.days_worked == DAYS_IN_52_WEEKS
+            if through_year
             else (date(year + 1, 4, 6) - date(year, 4, 6)).days
         )
         days_before = days_in_year * (1.0 - over_spa)

@@ -1170,7 +1170,7 @@ describe("wording", () => {
     expect(
       describeRequiredMinimum(covered, requiredMinimumAt(covered, EXAMPLE_INPUTS), EXAMPLE_INPUTS),
     ).toEqual([
-      "You must take at least $9,803.92 from traditional IRAs in 2026. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74, as if that whole balance sat in traditional IRAs.",
+      "We estimate that you must take at least $9,803.92 from traditional IRAs in 2026. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74, as if that whole balance sat in traditional IRAs.",
       "This draw covers it.",
     ]);
     const roth = { ...EXAMPLE_INPUTS, draw_source: "roth" as const };
@@ -1181,7 +1181,7 @@ describe("wording", () => {
     expect(
       describeRequiredMinimum(spouse, requiredMinimumAt(spouse, EXAMPLE_INPUTS), EXAMPLE_INPUTS),
     ).toEqual([
-      "Your spouse must take at least $10,000 from traditional IRAs in 2026. We divide their $246,000 balance at the end of 2025 by 24.6, the IRS Uniform Lifetime Table’s factor for age 75, as if that whole balance sat in traditional IRAs.",
+      "We estimate that your spouse must take at least $10,000 from traditional IRAs in 2026. We divide their $246,000 balance at the end of 2025 by 24.6, the IRS Uniform Lifetime Table’s factor for age 75, as if that whole balance sat in traditional IRAs.",
       "Their other withdrawals cover it.",
     ]);
     const spouseShort = minimum({ person: "spouse", other_withdrawals: 2_000 });
@@ -1211,7 +1211,7 @@ describe("wording", () => {
     expect(atDraw).toEqual({ withdrawn: 2_000, outstanding: 8_000, shortfall: 8_000, excise: 0 });
     const words = describeRequiredMinimum(first, atDraw, { ...EXAMPLE_INPUTS, draw_amount: 2_000 });
     expect(words[0]).toBe(
-      "You must take at least $10,000 from traditional IRAs for 2026, by April 1, 2027. We divide your $265,000 balance at the end of 2025 by 26.5, the IRS Uniform Lifetime Table’s factor for age 73, as if that whole balance sat in traditional IRAs.",
+      "We estimate that you must take at least $10,000 from traditional IRAs for 2026, by April 1, 2027. We divide your $265,000 balance at the end of 2025 by 26.5, the IRS Uniform Lifetime Table’s factor for age 73, as if that whole balance sat in traditional IRAs.",
     );
     expect(words[1]).toBe(
       "Withdrawals of $2,000 fall $8,000 short. It’s your first required minimum, so you can take the rest by April 1, 2027 and owe no excise tax. We count only what you take in 2026.",
@@ -1509,7 +1509,7 @@ describe("pension hints", () => {
     ],
     [
       "MN",
-      "Only military retired pay, or a pension from government work that didn’t pay into Social Security or from a state that exempts Minnesota’s pensions. Minnesota doesn’t tax military retired pay, but we apply its limit for public pensions, so the tax we show can be too high. Enter FERS and other pensions under Pensions and annuities.",
+      "Only military retired pay, or a pension from government work that didn’t pay into Social Security or from a state that exempts Minnesota’s pensions. Minnesota doesn’t tax military retired pay unless you claim its credit for past military service, but we apply its limit for public pensions, so the tax we show can be too high. Enter FERS and other pensions under Pensions and annuities.",
     ],
   ])("keeps a FERS annuity out of %s's government pensions", (state, hint) => {
     expect(governmentPensionLabel(state)).toBe("Government pensions");

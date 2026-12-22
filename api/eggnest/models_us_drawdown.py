@@ -36,7 +36,7 @@ OLDEST_AGE = 120
 # before the premium year (42 USC 1395r(i)(4)(B)).
 MEDICARE_PREMIUM_LAG_YEARS = 2
 # The Joint and Last Survivor Table replaces the Uniform Lifetime Table when
-# the sole beneficiary is a spouse more than 10 years younger
+# the sole beneficiary all year is a spouse more than 10 years younger
 # (26 CFR 1.401(a)(9)-5(c)(2), -9; IRS Publication 590-B).
 JOINT_TABLE_AGE_GAP = 10
 
@@ -87,8 +87,9 @@ class USDrawdownPerson(BaseModel):
         "qualify). Massachusetts: also a pension from another state that has "
         "no income tax or doesn't tax Massachusetts's public pensions (Mass. "
         "Department of Revenue). Minnesota: only military retired pay (Minn. "
-        "Stat. 290.0132 subd. 21, which exempts it in full, though we apply the "
-        "public pension limit of subd. 34), or a pension from government work that didn't "
+        "Stat. 290.0132 subd. 21, which exempts it in full unless the person "
+        "claims Minnesota's credit for past military service, though we apply "
+        "the public pension limit of subd. 34), or a pension from government work that didn't "
         "pay into Social Security or from another state that exempts Minnesota's "
         "pensions (subd. 34(c)). Missouri: any "
         "state's government pension (Mo. Rev. Stat. 143.124). Nebraska: only a "
@@ -286,8 +287,9 @@ class USDrawdownYearInput(BaseModel):
         why = ""
         if person.earnings > 0:
             why += (
-                f" If this money is in the plan at a job {they} still have, the plan "
-                f"may let {'them' if who == 'spouse' else 'you'} put off the minimum "
+                f" If this money is in the plan at a job {they} still have, and "
+                f"{they} own 5% or less of the business, the plan may let "
+                f"{'them' if who == 'spouse' else 'you'} put off the minimum "
                 f"until {they} retire (26 USC 401(a)(9)(C)). We don’t count that, so "
                 f"{theirs} real limit may be higher."
             )
@@ -301,9 +303,9 @@ class USDrawdownYearInput(BaseModel):
                 else "your spouse, who is more than 10 years younger, is"
             )
             why += (
-                f" If {younger} {theirs} only beneficiary, {theirs} minimum is smaller "
-                "than we estimate (26 CFR 1.401(a)(9)-9(d)), so "
-                f"{theirs} real limit is higher."
+                f" If {younger} {theirs} only beneficiary all year, {theirs} minimum "
+                "may be smaller than we estimate (26 CFR 1.401(a)(9)-5(c)(2)), so "
+                f"{theirs} real limit may be higher."
             )
         return why
 

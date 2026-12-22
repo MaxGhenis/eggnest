@@ -292,7 +292,7 @@ describe("USDrawdownPage", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "You must take at least $9,803.92 from traditional IRAs in 2026. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74, as if that whole balance sat in traditional IRAs.",
+        "We estimate that you must take at least $9,803.92 from traditional IRAs in 2026. We divide your $250,000 balance at the end of 2025 by 25.5, the IRS Uniform Lifetime Table’s factor for age 74, as if that whole balance sat in traditional IRAs.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("This draw covers it.")).toBeInTheDocument();

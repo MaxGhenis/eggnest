@@ -2579,6 +2579,66 @@ class TestCaveats:
         idle = self.text(person(**{**job, "employment_income": 0.0}))
         assert "30 September" not in idle
 
+    @pytest.mark.parametrize(
+        ("born", "earnings", "named"),
+        [
+            # 66 years and 1, 4 and 6 months after birth (Pensions Act 1995 Sch
+            # 4 para 1 Table 3).
+            (date(1960, 4, 6), 1.0, "6 May 2026"),
+            (date(1960, 7, 15), 1.0, "15 November 2026"),
+            (date(1960, 10, 5), 1.0, "5 April 2027"),
+            (date(1960, 7, 15), 0.0, None),
+            # 5 April 2026 and 6 May 2027, either side of the year.
+            (date(1960, 4, 5), 1.0, None),
+            (date(1960, 10, 6), 1.0, None),
+        ],
+    )
+    def test_says_ni_goes_by_days_worked_where_state_pension_age_falls(
+        self, born, earnings, named
+    ):
+        # NI turns on when the pay arrives (SSCBA 1992 s.6(3)), and payday isn't
+        # an input (round 4).
+        text = self.text(person(birth_date=born, employment_income=earnings))
+        says = "no National Insurance on earnings you’re paid after"
+        assert (says in text) is (named is not None)
+        if named:
+            assert f"State Pension age, on {named} (SSCBA 1992 s.6(3))" in text
+            assert "can be lower than we show" in text and "it can be higher" in text
+
+    @pytest.mark.parametrize(
+        ("overrides", "shown"),
+        [
+            ({"employment_income": 1.0}, True),
+            ({"employment_income": 0.0}, False),
+            # Qualifying on 15 November 2026: the first counted week starts the
+            # next day, so a job counts only if it lasts until then.
+            ({"employment_income": 1.0, "birth_date": date(1960, 7, 15)}, True),
+            (
+                {
+                    "employment_income": 1.0,
+                    "birth_date": date(1960, 7, 15),
+                    "employment_ends": date(2026, 11, 16),
+                },
+                True,
+            ),
+            (
+                {
+                    "employment_income": 1.0,
+                    "birth_date": date(1960, 7, 15),
+                    "employment_ends": date(2026, 11, 15),
+                },
+                False,
+            ),
+            ({"employment_income": 1.0, "birth_date": date(1970, 1, 1)}, False),
+        ],
+    )
+    def test_names_who_gets_the_larger_earnings_disregard(self, overrides, shown):
+        # SI 2002/1792 Sch VI para 5 gives £5 only to someone no earlier
+        # paragraph gives £20, such as a carer (para 3) or someone on Attendance
+        # Allowance (para 4). The inputs don't say.
+        text = self.text(person(**overrides))
+        assert ("DWP takes off £20 for some people" in text) is shown
+
     def test_says_weekly_amounts_keep_their_fractions_of_a_penny(self):
         # Round 2 U6: reg 24A treats a fraction of a penny in the claimant's
         # favour as a penny, up to about 52p a year for each amount counted.

@@ -108,9 +108,9 @@ INCOME_TAX_STATES = {
 # Read in part, so still out: AL (its $6,000 exemption), AZ and KS (the federal
 # Thrift Savings Plan), ID (whether military retired pay shares the cap), MA
 # (IRA contributions already taxed), MD (one-off 401(k) withdrawals), MI
-# (401(k) deferrals), MN (military retired pay, exempt in full), MO
-# (government-run workplace plans) and WI (everything but the age 67
-# exclusion).
+# (401(k) deferrals), MN (military retired pay, exempt unless the
+# person claims the credit for past military service), MO (government-run
+# workplace plans) and WI (everything but the age 67 exclusion).
 CHECKED_PENSION_STATES = frozenset({"LA", "NC", "NE", "NY"})
 
 
@@ -258,9 +258,11 @@ def _assumptions(
             "$20,000 pension exclusion covers "
             "(gov.states.ny.tax.income.agi.subtractions.pension_exclusion.sources), "
             "since it covers only periodic payments from an employer's plan (N.Y. "
-            "Tax Law 612(c)(3-a); 20 NYCRR 112.3(c)(2)(i)(b)); it covers any "
-            "payment from a self-employed person's own plan (112.3(c)(2)(ii)), "
-            "which the inputs don't tell apart, so those are taxed too"
+            "Tax Law 612(c)(3-a); 20 NYCRR 112.3(c)(2)(i)(b)); it can also "
+            "cover one-off payments from a self-employed person's own plan, "
+            "unless special lump-sum averaging taxes them or the money went in "
+            "after retirement (112.3(c)(2)(ii); Form IT-201-I), which the inputs "
+            "don't tell apart, so those are taxed too"
         ),
         "household_income_owner": (
             "split evenly between the spouses on a joint return; the filer otherwise"
@@ -429,7 +431,7 @@ def _state_tax_caveats(inputs: USDrawdownYearInput) -> list[str]:
     if inputs.state == "NY":
         if from_plan:
             caveats.append(
-                "We tax every withdrawal from a workplace plan in New York as a one-off. The state leaves out up to $20,000 a year of regular payments from a plan, and of any payment from the plan of someone who works for themselves, such as a Keogh, unless special lump-sum averaging taxes it (N.Y. Tax Law 612(c)(3-a); 20 NYCRR 112.3(c)(2)(ii)), so if either is yours, your tax can be lower than we show. It leaves out every payment, lump sums included, from the federal Thrift Savings Plan or a plan your New York government employer paid into (N.Y. Tax Law 612(c)(3); 20 NYCRR 112.3(c)(1)(i); TSB-A-17(1)I), and we tax those too."
+                "We tax every withdrawal from a workplace plan in New York as a one-off. The state leaves out up to $20,000 a year of regular payments from a plan. From the plan of someone who works for themselves, such as a Keogh, it can leave out one-off payments too, unless special lump-sum averaging taxes them or the money went in after retirement (N.Y. Tax Law 612(c)(3-a); 20 NYCRR 112.3(c)(2)(ii); Form IT-201-I). So if your payments are regular, or your plan comes from working for yourself, your tax can be lower than we show. The state also leaves out payments for your government service, lump sums included, from the federal Thrift Savings Plan or a plan your New York government employer paid into (N.Y. Tax Law 612(c)(3); 20 NYCRR 112.3(c)(1)(i); TSB-A-17(1)I), and we tax those too."
             )
         if converts:
             caveats.append(
@@ -664,11 +666,11 @@ def caveats_for(
                 if older_by[minimum.person] <= JOINT_TABLE_AGE_GAP:
                     continue
                 if minimum.person == "spouse":
-                    who = "your spouse names you, more than 10 years younger, as their sole beneficiary, they use the IRS Joint and Last Survivor Table for their minimum instead"
+                    who = "you, more than 10 years younger, are your spouse’s sole beneficiary all year, they generally use the IRS Joint and Last Survivor Table for their minimum instead"
                 else:
-                    who = "you name your spouse, more than 10 years younger, as your sole beneficiary, you use the IRS Joint and Last Survivor Table for your minimum instead"
+                    who = "your spouse, more than 10 years younger, is your sole beneficiary all year, you generally use the IRS Joint and Last Survivor Table for your minimum instead"
                 caveats.append(
-                    f"If {who}. It gives a smaller required minimum than we show (26 CFR 1.401(a)(9)-9)."
+                    f"If {who}. That minimum can be smaller than the one we show (26 CFR 1.401(a)(9)-5(c)(2))."
                 )
     if any(minimum.shortfall > 0 and not minimum.first_year for minimum in minimums):
         caveats.append(

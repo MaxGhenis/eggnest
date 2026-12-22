@@ -75,18 +75,21 @@ IRA withdrawals: Maryland's pension subtraction (Md. Code Tax-Gen. 10-209) and
 Rhode Island's retirement income subtraction (R.I. Gen. Laws 44-30-12(c)(9))
 cover workplace plans but not IRAs.
 
-New York goes the other way. Its exclusion of up to $20,000 covers any
-withdrawal from an IRA or from a self-employed person's own plan, such as a
-Keogh (unless special lump-sum averaging taxes it), but one from an employer's plan only when it is one of a series of
-periodic payments (N.Y. Tax Law 612(c)(3-a); 20 NYCRR 112.3(c)(2)(i)(b), (ii)).
+New York goes the other way. Its exclusion of up to $20,000 covers a withdrawal
+from an IRA whether or not it is one of a series. It treats a self-employed
+person's own plan, such as a Keogh, the same way, unless special lump-sum
+averaging taxes the payment or the money went in after retirement. It covers a
+payment from an employer's plan only when it is one of a series of periodic
+payments (N.Y. Tax Law 612(c)(3-a); 20 NYCRR 112.3(c)(2)(i)(b), (ii); Form
+IT-201-I).
 PolicyEngine-US gives it to every `taxable_401k_distributions`, so the
 calculator takes that variable out of the list
 (`gov.states.ny.tax.income.agi.subtractions.pension_exclusion.sources`) and
 taxes every workplace withdrawal as a one-off: a $50,000 one takes a single
 filer born in 1959 from $1,023 of New York tax to $2,103. The form doesn't tell
 a self-employed person's plan from an employer's. A caveat says that regular
-payments, and any payment from a self-employed person's plan, can get the
-exclusion, and that New York leaves out everything paid
+payments, and one-off payments from a self-employed person's plan, can get the
+exclusion, and that New York leaves out what is paid for government service
 from the federal Thrift Savings Plan or a plan a New York government employer
 paid into (N.Y. Tax Law 612(c)(3); 20 NYCRR 112.3(c)(1)(i); TSB-A-17(1)I).
 Another says the exclusion doesn't cover an annuity bought outside a retirement
@@ -108,7 +111,7 @@ pension and annuity goes in `pension_income`.
 | Alabama | Any defined benefit pension, public or private (Ala. Admin. Code 810-3-19-.04) |
 | Idaho | A CSRS or older Foreign Service annuity, military retired pay, a pension from Idaho's firefighters' fund or a closed city police fund, or a retired Idaho city police officer's PERSI pension for work outside Social Security (the Tax Commission says PERSI's Base Plan doesn't qualify) (Idaho Code 63-3022A(1)) |
 | Massachusetts | A federal, Massachusetts or local pension, or one from another state that has no income tax or doesn't tax Massachusetts's public pensions (Mass. Department of Revenue) |
-| Minnesota | Military retired pay (Minn. Stat. 290.0132 subd. 21), or a pension from government work that didn't pay into Social Security or from another state that exempts Minnesota's pensions (subd. 34(c)) |
+| Minnesota | Military retired pay (Minn. Stat. 290.0132 subd. 21, which exempts it unless the person claims Minnesota's credit for past military service), or a pension from government work that didn't pay into Social Security or from another state that exempts Minnesota's pensions (subd. 34(c)) |
 | Missouri | Any state's government pension (Mo. Rev. Stat. 143.124) |
 | Nebraska | A federal CSRS annuity or military retired pay (Neb. Rev. Stat. 77-2716(15), (20)) |
 | Elsewhere | A federal pension, or one from the household's own state or its local governments |
@@ -122,13 +125,13 @@ have been checked against their own law: Louisiana, Nebraska, New York and North
 Carolina (`core.us_drawdown_year.CHECKED_PENSION_STATES`, whose comment lists
 the sources). In any other state with an income tax, a caveat tells a household
 with a pension, a traditional withdrawal or a Roth conversion that we haven't
-checked them. Two more caveats name exemptions the calculator doesn't apply:
-North Carolina's for government retirees with five years of service as of August 12, 1989, for
-money withdrawn or converted from the state's own 401(k) and 457 plans joined
-before that date, and for
-military retired pay (N.C. Gen. Stat. 105-153.5(b)(5), (5a)), and, for IRA and
-workplace plan withdrawals and Roth conversions, Louisiana's exemption of
-$12,000 a person from age 65 (La. R.S. 47:44.1(A)).
+checked them. Two more caveats name exemptions the calculator doesn't apply. North Carolina's
+cover government retirees with five years of service as of August 12, 1989, money
+withdrawn or converted from the state's own 401(k) and 457 plans joined before
+that date, and military retired pay after 20 years of service or a medical
+retirement (N.C. Gen. Stat. 105-153.5(b)(5), (5a)).
+Louisiana's $12,000 a person from age 65, rising with prices from 2026 (La. R.S.
+47:44.1(A)), covers IRA and workplace plan withdrawals and Roth conversions.
 
 The calculator counts each draw as spent evenly through the year and holds
 savings at their January 1, 2026 balances for the whole year. So the resource
@@ -452,8 +455,9 @@ conversion that leaves less of the balance than the minimum, unless other
 withdrawals already cover it. It checks this whichever kind of account holds
 the balance, since each plan divides its own by the same factor. Two people can owe less than
 the calculator estimates: someone with earnings, whose employer's plan may let
-them wait, and someone whose only beneficiary is a spouse more than 10 years
-younger, whose table gives a smaller minimum. The inputs can't settle either, so
+them wait, and someone whose only beneficiary all year is a spouse more than 10
+years younger, whose table can give a smaller minimum (26 CFR
+1.401(a)(9)-5(c)(2)). The inputs can't settle either, so
 the calculator holds them to the estimate too, and the refusal says why their
 limit can be higher. Whatever it accepts leaves enough to take the minimum.
 Where withdrawals fall short of the minimum, that much
@@ -558,9 +562,10 @@ dividends, and the Medicare one a draw in the sweep that raises its premiums.
 
 SNAP agencies count a one-off lump sum as a resource rather than income
 (7 CFR 273.9(c)(8)), so a single large withdrawal may count as savings where
-the calculator counts it as income. Someone whose sole beneficiary is a spouse
-more than 10 years younger uses the IRS Joint and Last Survivor Table, which
-gives a smaller minimum than the Uniform Lifetime Table the calculator applies.
+the calculator counts it as income. Someone whose sole beneficiary all year is a
+spouse more than 10 years younger generally uses the IRS Joint and Last Survivor
+Table, which can give a smaller minimum than the Uniform Lifetime Table the
+calculator applies (26 CFR 1.401(a)(9)-5(c)(2)).
 
 Some states pay the Medicare Savings Programs past the federal income limits of
 100% of the federal poverty level for QMB, 120% for SLMB and 135% for QI, which
@@ -584,7 +589,8 @@ Military retired pay has no input of its own: it goes in
 `government_pension_income`. PolicyEngine-US's rules for many states read its
 `military_retirement_pay` apart from other pensions, and the calculator never
 sets it, so those states' exclusions for it don't apply here. Minnesota exempts
-it in full, for example, but the calculator gives it only the subtraction for
+it in full, for example, unless the person claims its credit for past military
+service, but the calculator gives it only the subtraction for
 public pensions, which is capped and shrinks as income rises. The form's hint
 and a caveat say so in Minnesota.
 

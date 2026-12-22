@@ -571,7 +571,7 @@ export function describeRequiredMinimum(
   const spouse = minimum.person === "spouse";
   const when = minimum.first_year ? `for 2026, by ${dateInWords(minimum.due_by)}` : "in 2026";
   const opening =
-    `${spouse ? "Your spouse" : "You"} must take at least ${drawDollars(minimum.amount)} from ` +
+    `We estimate that ${spouse ? "your spouse" : "you"} must take at least ${drawDollars(minimum.amount)} from ` +
     `traditional IRAs ${when}. We divide ${spouse ? "their" : "your"} ` +
     `${drawDollars(minimum.balance)} balance at the end of 2025 by ${minimum.divisor}, ` +
     `the IRS Uniform Lifetime Table’s factor for age ${minimum.age}, as if that whole ` +
@@ -1014,7 +1014,7 @@ const STATE_PENSIONS: Record<string, { label?: string; hint: string }> = {
     hint: `Pensions from the federal government, from Massachusetts and its local governments, or from another state that has no income tax or doesn’t tax Massachusetts’s public pensions. Enter other states’ pensions under ${PENSION_LABEL}.`,
   },
   MN: {
-    hint: `Only military retired pay, or a pension from government work that didn’t pay into Social Security or from a state that exempts Minnesota’s pensions. Minnesota doesn’t tax military retired pay, but we apply its limit for public pensions, so the tax we show can be too high. Enter FERS and other pensions under ${PENSION_LABEL}.`,
+    hint: `Only military retired pay, or a pension from government work that didn’t pay into Social Security or from a state that exempts Minnesota’s pensions. Minnesota doesn’t tax military retired pay unless you claim its credit for past military service, but we apply its limit for public pensions, so the tax we show can be too high. Enter FERS and other pensions under ${PENSION_LABEL}.`,
   },
   MO: {
     hint: "Pensions from the federal government or from any state or local government. Missouri taxes another state’s government pension as it does its own.",
