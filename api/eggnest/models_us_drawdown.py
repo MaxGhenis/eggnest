@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from .citations import Citation
 from .constants import STATE_FIPS
 from .money import Money, cents
-from .rmd import calculate_rmd
+from .rmd import RMD_START_AGE, calculate_rmd
 
 USDrawdownSource = Literal["traditional", "roth", "taxable", "cash"]
 USDrawdownFilingStatus = Literal["single", "married_filing_jointly"]
@@ -234,6 +234,7 @@ class USDrawdownYearInput(BaseModel):
                     f"minimum at ${minimum_cents(person) / 100:,.2f}. Enter a "
                     f"conversion of at most ${most / 100:,.2f}."
                     f"{self._why_the_limit_can_be_higher(who)}"
+                    f"{self._why_the_limit_can_be_lower(who)}"
                 )
         balance = source_balance(self)
         if cents(self.draw_amount) > cents(balance):
@@ -274,6 +275,19 @@ class USDrawdownYearInput(BaseModel):
         person = self.person(who)
         return cents(person.traditional_balance) - max(
             minimum_cents(person), cents(person.other_traditional_withdrawals)
+        )
+
+    def _why_the_limit_can_be_lower(self, who: USDrawdownOwner) -> str:
+        """A sentence for the refusal, where a minimum someone put off from the
+        year they turned 73 has to come out before they convert."""
+        last_year = self.tax_year - 1
+        if self.person(who).age != RMD_START_AGE + 1:
+            return ""
+        they, theirs = ("they", "their") if who == "spouse" else ("you", "your")
+        return (
+            f" {they.capitalize()} turned 73 in {last_year}, so if {they} put off "
+            f"{theirs} {last_year} minimum, that has to come out first too (26 CFR "
+            f"1.402(c)-2(f)(1)), and {theirs} real limit may be lower."
         )
 
     def _why_the_limit_can_be_higher(self, who: USDrawdownOwner) -> str:

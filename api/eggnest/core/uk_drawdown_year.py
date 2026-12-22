@@ -297,7 +297,7 @@ def _other_pension_caveats(inputs: UKDrawdownYearInput) -> list[str]:
     # 6 April 2016 (DWP's technical guide; SI 2002/1792 reg 10).
     if inputs.birth_date <= date(1941, 4, 6):
         caveats.append(
-            "If DWP set you an indefinite assessed income period before 6 April 2016 and it still runs, DWP ignores increases in your private pensions and savings until it ends. A draw may then cost you no Pension Credit where we show a loss. The Pension Service can tell you whether you have one."
+            "If DWP set you an indefinite assessed income period before 6 April 2016 and it still runs, DWP ignores any increase in your savings, and any in your private pensions beyond normal yearly rises, until it ends. A draw may then cost you no Pension Credit where we show a loss. The Pension Service can tell you whether you have one."
         )
     return caveats
 
@@ -412,5 +412,9 @@ def _state_pension_caveats(inputs: UKDrawdownYearInput) -> list[str]:
     elif reached > starts:
         caveats.append(
             f"You reach State Pension age on {_day(reached)}. We count your State Pension from that day: a share of the yearly rate for tax and money to spend, and the weekly rate in each week Pension Credit covers."
+        )
+    else:
+        caveats.append(
+            "If you started your State Pension on or after 6 April 2010, HMRC taxes a full year of it as one week at the rate before April’s rise and 51 weeks at the new rate. We tax all 52 weeks at the rate you enter, so your tax can be a few pounds too high."
         )
     return caveats

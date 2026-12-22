@@ -46,9 +46,10 @@ interest, dividends and the taxable part of a pension draw. The State Pension
 paid is the yearly rate for the share of the tax year from State Pension age,
 and nothing while someone defers it.
 
-HMRC taxes one week of State Pension at the rate before the April rise and 51 at
-the new rate. The calculator uses the new rate for all 52, so tax can be a few
-pounds too high.
+For someone who started their State Pension on or after 6 April 2010, HMRC taxes
+a full year of it as one week at the rate before the April rise and 51 at the new
+rate. The calculator uses the rate entered for all 52, so tax can be a few pounds
+too high, and a caveat says so.
 
 The Personal Allowance comes off income in the order that gives the least tax
 (ITA 2007 s.25(2)). Someone with £9,360 of State Pension, £3,000 of interest and

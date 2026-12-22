@@ -17,6 +17,7 @@ from eggnest.models_us_drawdown import (
     minimum_cents,
     source_balance,
 )
+from eggnest.money import cents
 from eggnest.rmd import RMD_START_AGE
 from eggnest.us_year_engine import medicare_published_year, own_savings
 
@@ -523,12 +524,13 @@ def _colorado_caveats(
             caveat += " PolicyEngine-US also counts the other spouse’s unearned income above $1,032 a month toward that pension (3.534 B), retirement-account withdrawals included, so it can fall as that spouse takes money from a retirement account."
         caveats.append(caveat)
     # PolicyEngine-US finds someone over the limit at full balance, though the
-    # household's savings, which Colorado adds up, are within it at 80%.
+    # household's savings, which Colorado adds up, are within it at 80%. In
+    # fifths of a cent, so a sum at exactly the limit is within it.
     after_tax = sum(
-        own_savings(inputs, who, person) - 0.2 * person.traditional_balance
+        5 * cents(own_savings(inputs, who, person)) - cents(person.traditional_balance)
         for who, person in people
     )
-    if len(within) < len(people) and after_tax <= limit:
+    if len(within) < len(people) and after_tax <= 5 * cents(limit):
         caveats.append(
             "Colorado counts a retirement account at its balance less the tax due, or at 80% of it if you don’t know the tax (9 CCR 2503-5 3.520.73 B.1). We count the full balance, which puts you over the Old Age Pension’s savings limit, so if your income is low enough, you may get a pension that we don’t show."
         )
@@ -566,9 +568,9 @@ def caveats_for(
     medicare = (
         f"Social Security uses your {inputs.tax_year} income to set the extra you pay "
         f"for Medicare in {premium_year} (42 USC 1395r(i)(4)). If your income later falls "
-        "because your spouse dies, you marry or divorce, or you have another major "
-        "life-changing event, you can ask it to use a more recent year "
-        "(1395r(i)(4)(C))."
+        "significantly because your spouse dies, you marry or divorce, or you have "
+        "another major life-changing event its rules list, you can ask it to use a "
+        "more recent year (1395r(i)(4)(C))."
     )
     if published < premium_year:
         # The premium year's lines index CPI-U for the 12 months ending the
@@ -640,6 +642,11 @@ def caveats_for(
         caveats.append(
             "We tax all of a traditional withdrawal or conversion. If you put in money you didn’t deduct, part of each comes out untaxed (26 USC 408(d)(1), (2)), so your tax and your income for Medicare can be lower than we show."
         )
+    # Someone who turns 70 in the year can reach 70½ in it.
+    if any(person.age >= 70 and person.traditional_balance > 0 for person in people):
+        caveats.append(
+            "We don’t handle money an IRA sends straight to a charity. Once the owner is 70½, and up to a yearly limit, it isn’t income (26 USC 408(d)(8)), and it counts toward any required minimum (26 CFR 1.408-8(g)(1)). If you leave it out of your withdrawals, the taxes we show leave it out correctly, but the balance left in your account is too high by that amount. If a minimum is due, the shortfall and the excise tax we show can also be too high, or not owed at all. Count anything over the limit as a withdrawal."
+        )
     caveats.extend(_state_tax_caveats(inputs))
     caveats.extend(_state_interest_caveats(inputs))
     caveats.extend(_ssi_caveats(inputs, result))
@@ -708,9 +715,6 @@ def caveats_for(
     if minimums:
         caveats.append(
             "We figure required minimum distributions from the IRS Uniform Lifetime Table, as if each person’s whole traditional balance sat in their own traditional IRAs. You can take that minimum from any traditional IRA you own, but not from a Roth IRA, an inherited IRA or a workplace plan. A 403(b)’s minimum can come from any of your own 403(b)s, and each 401(k) or other employer plan must pay out its own (26 CFR 1.408-8(e); 1.403(b)-6(e)(7); 1.401(a)(9)-1(a)(2))."
-        )
-        caveats.append(
-            "We don’t handle money an IRA sends straight to a charity. Once the owner is 70½, and up to a yearly limit, it counts toward the minimum but isn’t income (26 USC 408(d)(8); 26 CFR 1.408-8(g)(1)). Leave it out of your withdrawals, and take it off any shortfall we show."
         )
         first_years = [minimum for minimum in minimums if minimum.first_year]
         if first_years:

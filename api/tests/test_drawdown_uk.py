@@ -2649,6 +2649,7 @@ class TestCaveats:
         # Only for people 75 by 6 April 2016 (DWP's technical guide).
         text = self.text(person(birth_date=born))
         assert ("indefinite assessed income period" in text) is shown
+        assert ("beyond normal yearly rises" in text) is shown
 
     @pytest.mark.parametrize(
         ("born", "older", "newer"),
@@ -2671,6 +2672,22 @@ class TestCaveats:
         )
         assert ("For an older State Pension" in text) is older
         assert ("For a new State Pension" in text) is newer
+
+    @pytest.mark.parametrize(
+        ("overrides", "shown"),
+        [
+            ({}, True),
+            ({"state_pension": 0.0}, False),
+            ({"state_pension_deferred": True}, False),
+            # State Pension age in this tax year, so not a full year of it.
+            ({"birth_date": date(1960, 7, 15)}, False),
+        ],
+    )
+    def test_says_hmrc_taxes_one_week_at_last_years_rate(self, overrides, shown):
+        # HMRC's page on taxing the State Pension: one week before April's
+        # change and 51 after it.
+        text = self.text(person(**overrides))
+        assert ("51 weeks at the new rate" in text) is shown
 
     def test_says_uniformed_services_keep_a_minimum_age_of_55(self):
         for born in (date(1971, 8, 1), date(1980, 1, 10)):

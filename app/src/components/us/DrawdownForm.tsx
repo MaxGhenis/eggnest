@@ -337,7 +337,7 @@ export function DrawdownForm({
         <div className="mt-3 space-y-3">
           <NumberField
             label={`${yours}${joint ? "other" : "Other"} traditional withdrawals`}
-            hint="Withdrawals from traditional IRAs and workplace plans in 2026 besides the draw above. Those from IRAs count toward the required minimum. If you were 70½ or older when your IRA sent money straight to a charity, leave that money out."
+            hint="Withdrawals from traditional IRAs and workplace plans in 2026 besides the draw above. Those from IRAs count toward the required minimum. If you were 70½ or older when your IRA sent money straight to a charity, leave that money out, up to the law’s yearly limit. We then show too much left in the account and, if a minimum is due, too large a shortfall and excise tax."
             prefix="$"
             value={form.you.other_traditional_withdrawals}
             onChange={(other_traditional_withdrawals) => you({ other_traditional_withdrawals })}
@@ -359,7 +359,7 @@ export function DrawdownForm({
             <>
               <NumberField
                 label="Your spouse’s other traditional withdrawals"
-                hint="If they were 70½ or older when their IRA sent money straight to a charity, leave that money out."
+                hint="If they were 70½ or older when their IRA sent money straight to a charity, leave that money out, up to the law’s yearly limit. We then show too much left in the account and, if a minimum is due, too large a shortfall and excise tax."
                 prefix="$"
                 value={form.spouse.other_traditional_withdrawals}
                 onChange={(other_traditional_withdrawals) =>

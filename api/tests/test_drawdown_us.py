@@ -1591,6 +1591,7 @@ def test_a_conversion_that_leaves_less_than_the_minimum_is_refused(
         "for your 2026 required minimum, which can’t go into a Roth IRA "
         f"(26 CFR 1.408A-4). We estimate the minimum at ${minimum}. Enter a "
         f"conversion of at most ${most}."
+        + ("" if you.get("birth_year") == 1953 else PUT_OFF)
     )
     allowed = _converting(float(most.replace(",", "")), **you)
     assert allowed.you.roth_conversion == float(most.replace(",", ""))
@@ -1609,6 +1610,7 @@ def test_a_spouses_conversion_is_refused_in_the_spouses_words():
     assert "Your spouse’s Roth conversion ($255,000.00) leaves too little" in message
     assert "for their 2026 required minimum, which can’t go into" in message
     assert "We estimate the minimum at $10,000.00." in message
+    assert message.endswith(THEY_PUT_OFF)
 
 
 def test_withdrawals_that_cover_the_minimum_leave_the_rest_to_convert():
@@ -1638,12 +1640,21 @@ YOU = (
 )
 YOURS = WAIT.format("you", "you", "your")
 THEIRS = WAIT.format("they", "them", "their")
+# Born in 1952: 73 in 2025, so that year's minimum could wait until April 2026.
+PUT_OFF = (
+    " You turned 73 in 2025, so if you put off your 2025 minimum, that has to come "
+    "out first too (26 CFR 1.402(c)-2(f)(1)), and your real limit may be lower."
+)
+THEY_PUT_OFF = (
+    " They turned 73 in 2025, so if they put off their 2025 minimum, that has to "
+    "come out first too (26 CFR 1.402(c)-2(f)(1)), and their real limit may be lower."
+)
 
 
 @pytest.mark.parametrize(
     ("you", "spouse", "why"),
     [
-        ({"birth_year": 1952, "earnings": 1.0}, None, YOURS),
+        ({"birth_year": 1952, "earnings": 1.0}, None, YOURS + PUT_OFF),
         ({"birth_year": 1950}, {"birth_year": 1961}, YOUR_SPOUSE),
         # 10 years exactly isn't more (26 CFR 1.401(a)(9)-5(c)(2)).
         ({"birth_year": 1950}, {"birth_year": 1960}, ""),
@@ -1653,7 +1664,7 @@ THEIRS = WAIT.format("they", "them", "their")
             YOURS + YOUR_SPOUSE,
         ),
         # The converter's own wages and age gap count, not the other spouse's.
-        ({"birth_year": 1952}, {"birth_year": 1952, "earnings": 1.0}, ""),
+        ({"birth_year": 1952}, {"birth_year": 1952, "earnings": 1.0}, PUT_OFF),
         ({"birth_year": 1950}, {"birth_year": 1939}, ""),
     ],
 )
@@ -1672,6 +1683,7 @@ def test_wages_or_a_much_younger_spouse_change_the_message_not_the_limit(
     else:
         people = {"you": spouse or {"birth_year": 1952}, "spouse": converting}
         why = why.replace(YOURS, THEIRS).replace(YOUR_SPOUSE, YOU)
+        why = why.replace(PUT_OFF, THEY_PUT_OFF)
     joint = people["spouse"] is not None
     values = {
         "filing_status": "married_filing_jointly" if joint else "single",
@@ -2828,8 +2840,10 @@ def test_money_that_leaves_a_traditional_account_untaxed_is_named():
     assert not named(deducted, you=saver, **cash)
     assert named(deducted, you={**saver, "roth_conversion": 1.0}, **cash)
     assert named(deducted, you={**saver, "other_traditional_withdrawals": 1.0}, **cash)
-    assert not named(charity, you=saver)
-    assert named(charity, you={**saver, "birth_year": 1950})
+    # Someone born in 1956 can turn 70½ in 2026; someone born in 1957 can't.
+    for born, shown in ((1950, True), (1954, True), (1956, True), (1957, False)):
+        assert named(charity, you={**saver, "birth_year": born}) is shown
+    assert not named(charity, you={"birth_year": 1950}, **cash)
 
 
 def test_state_tax_on_interest_is_named_where_a_state_taxes_income():
@@ -2859,6 +2873,8 @@ def test_state_tax_on_interest_is_named_where_a_state_taxes_income():
         (2_501.0, 0.0, False),
         (2_000.0, 0.0, False),  # within it at full balance
         (0.0, 2_400.0, False),  # cash counts in full
+        (240.05, 1_807.96, True),  # $192.04 and $1,807.96: $2,000 to the cent
+        (240.05, 1_807.97, False),
     ],
 )
 def test_colorado_counts_a_retirement_account_after_tax(traditional, cash, shown):
@@ -3034,9 +3050,9 @@ def test_medicare_caveat_names_projections_until_policyengine_us_holds_the_year(
     )
     assert [c for c in caveats_for(inputs, result) if "1395r(i)(4)" in c] == [
         "Social Security uses your 2026 income to set the extra you pay for Medicare "
-        "in 2028 (42 USC 1395r(i)(4)). If your income later falls because your spouse "
-        "dies, you marry or divorce, or you have another major life-changing event, "
-        "you can ask it to use a more recent year (1395r(i)(4)(C)). We apply PolicyEngine-US’s projections of "
+        "in 2028 (42 USC 1395r(i)(4)). If your income later falls significantly because "
+        "your spouse dies, you marry or divorce, or you have another major "
+        "life-changing event its rules list, you can ask it to use a more recent year (1395r(i)(4)(C)). We apply PolicyEngine-US’s projections of "
         "Medicare’s 2028 income lines and amounts. PolicyEngine-US holds Medicare’s "
         "figures through 2026. The projected lines count only the inflation figures "
         "PolicyEngine-US holds, while the law counts inflation through August 2027 "
@@ -3054,9 +3070,9 @@ def test_medicare_caveat_names_projections_until_policyengine_us_holds_the_year(
     )
     assert [c for c in caveats_for(inputs, published) if "1395r(i)(4)" in c] == [
         "Social Security uses your 2026 income to set the extra you pay for Medicare "
-        "in 2028 (42 USC 1395r(i)(4)). If your income later falls because your spouse "
-        "dies, you marry or divorce, or you have another major life-changing event, "
-        "you can ask it to use a more recent year (1395r(i)(4)(C)). We apply Medicare’s 2028 income lines and "
+        "in 2028 (42 USC 1395r(i)(4)). If your income later falls significantly because "
+        "your spouse dies, you marry or divorce, or you have another major "
+        "life-changing event its rules list, you can ask it to use a more recent year (1395r(i)(4)(C)). We apply Medicare’s 2028 income lines and "
         "amounts. We assume everyone on Medicare has Part D drug coverage and so pays "
         "its income-related amount too."
     ]
