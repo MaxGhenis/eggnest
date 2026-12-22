@@ -20,6 +20,8 @@ USTraditionalAccount = Literal["ira", "workplace_plan"]
 # Health coverage the calculator marks: Medicaid and the Medicare Savings
 # Programs.
 USCoverage = Literal["medicaid", "msp"]
+# Figures a coverage note can also qualify.
+USNotedFigure = Literal["snap", "money_to_spend"]
 USDrawdownMarkerKind = Literal[
     "benefit_ends",
     "coverage_ends",
@@ -523,6 +525,13 @@ class USCoverageNote(BaseModel):
     coverage: list[USCoverage] = Field(
         description="The coverage results the caveat qualifies: medicaid, msp."
     )
+    figures: list[USNotedFigure] = Field(
+        default_factory=list,
+        description=(
+            "The figures a wrong coverage result carries into: snap (in "
+            "benefits_by_program) and money_to_spend."
+        ),
+    )
     caveat: str = Field(
         description="The caveat, word for word as the envelope's caveats give it."
     )
@@ -571,7 +580,8 @@ class USDrawdownYearResult(BaseModel):
             "Caveats that qualify the coverage results for this household, each "
             "naming the results it qualifies, so a page can mark them without "
             "reading the caveats' text: California for anyone with a traditional "
-            "or Roth balance, Massachusetts's Medicare Savings Programs."
+            "or Roth balance, and the Medicare Savings Programs in the District "
+            "of Columbia, Maine, Massachusetts, New York and Washington."
         ),
     )
     money_to_spend: float

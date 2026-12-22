@@ -30,7 +30,11 @@
   one pays.
 - California's Medicare Savings Programs stop at $130,000 of savings for one
   person and $195,000 for a couple; past them the person pays the Part B
-  premium, which SNAP counts as a medical expense, so SNAP rises.
+  premium, which SNAP counts as a medical expense, so SNAP rises, for savings
+  in an IRA the state would leave out too.
+- In each state with higher Medicare Savings Program limits than the federal
+  ones, PolicyEngine-US still finds no program just past 135% of the poverty
+  level, which is what the state's note says.
 - One simulation of many households gives each household the result it gets
   in a simulation of its own.
 - Each kind of draw reaches the programs the way ``us_year_engine`` says, and
@@ -74,7 +78,7 @@ from eggnest.core.us_drawdown_year import (
     build_us_drawdown_year_scenario,
     caveats_for,
 )
-from eggnest.drawdown_us import cash_income, run_us_drawdown_year
+from eggnest.drawdown_us import MSP_LIMITS, cash_income, run_us_drawdown_year
 from eggnest.models_us_drawdown import USDrawdownYearInput
 from eggnest.us_year_engine import (
     CENT,
@@ -1238,6 +1242,53 @@ def test_losing_californias_medicare_savings_program_raises_snap():
         return float(arrays.programs.get("snap", np.zeros(1))[0])
 
     assert snap(200_000.0) > snap(120_000.0)
+
+
+@pytest.mark.parametrize(
+    ("balance", "covered", "snap"),
+    [(120_000.0, True, 1_716.0), (300_000.0, False, 2_628.0)],
+)
+def test_a_californian_ira_over_the_limit_moves_snap(balance, covered, snap):
+    """Why California's note marks SNAP and money to spend (round 2 A4). A
+    single Californian born 1952 withdraws $12,000 from an IRA and has nothing
+    else. California leaves an IRA in payout out of savings (ACWDL 02-51), so
+    the balance shouldn't matter, but PolicyEngine-US takes the Medicare
+    Savings Program away at $300,000 and SNAP then deducts the Part B
+    premium: $912 more. The figures are from the reviewer's and the skeptic's
+    runs on 2.145.6. When the two agree, drop CALIFORNIA_SNAP_SENTENCE and the
+    note's figures (drawdown_us.coverage_notes)."""
+    inputs = USDrawdownYearInput.model_validate(
+        {
+            "state": "CA",
+            "you": {
+                "birth_year": 1952,
+                "traditional_balance": balance,
+                "other_traditional_withdrawals": 12_000.0,
+            },
+            "draw_amount": 0.0,
+        }
+    )
+    arrays = ENGINE.evaluate(inputs, np.zeros(1))
+    assert arrays.coverage["msp"].tolist() == [covered]
+    assert arrays.programs["snap"][0] == pytest.approx(snap, abs=DOLLAR)
+
+
+@pytest.mark.parametrize("state", sorted(MSP_LIMITS))
+def test_policyengine_us_stops_msp_at_the_federal_limit(state):
+    """$22,000 of Social Security less the $240 disregard is $21,760, 136% of
+    the 2026 poverty level for one person ($15,960): past the federal 135%,
+    inside each of these states' own limits. PolicyEngine-US 2.145.6 finds no
+    Medicare Savings Program in any of them (the round 2 skeptic's run). When
+    this fails for a state, PolicyEngine-US has its limits: drop it from
+    drawdown_us.MSP_LIMITS."""
+    inputs = USDrawdownYearInput.model_validate(
+        {
+            "state": state,
+            "you": {"birth_year": 1952, "social_security": 22_000.0},
+            "draw_amount": 0.0,
+        }
+    )
+    assert ENGINE.evaluate(inputs, np.zeros(1)).coverage["msp"].tolist() == [False]
 
 
 def test_small_snap_steps_and_its_end_are_placed_to_a_few_dollars():

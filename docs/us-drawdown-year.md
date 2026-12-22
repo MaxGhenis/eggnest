@@ -150,7 +150,8 @@ owner takes regular payments of principal and interest, systematic
 withdrawals or required minimum distributions, California leaves the balance
 out of savings, and from age 70½ any withdrawal does the same; a Roth IRA
 needs regular payments of principal and interest at any age (ACWDL 02-51,
-questions 8 to 11). California counts the payments as income (question 4).
+questions 8 to 11). California counts regular payments as income and a cash
+lump sum as savings (question 4).
 The calculator counts the whole balance and leaves withdrawals out of
 SSI-method income, the reverse on both counts, and no PolicyEngine-US input
 says whether an account pays out, so its Medi-Cal and Medicare Savings Program
@@ -162,6 +163,11 @@ such a household the result's `coverage_notes` names both results with the
 caveat that says so, and the page marks the Medi-Cal and Medicare Savings
 Program rows, keeping both rows even where they read No, and their markers on
 the chart. The page calls Medicaid Medi-Cal in California.
+
+A wrong Medicare Savings Program answer also moves SNAP, which deducts the Part
+B premium as a medical expense only when no program pays it (7 CFR
+273.9(d)(3)(v)), and so money to spend. When SNAP pays at the chosen draw or
+with no draw, the note's `figures` names both and its caveat says why.
 
 A plan at a current employer that pays nothing until the owner leaves the job
 is not a resource (POMS SI 01120.210 C.1). The calculator's traditional
@@ -464,12 +470,12 @@ calculator reports the excise tax and leaves it out of taxes and money to spend.
 - `coverage_at_chosen_draw` and `coverage_with_no_draw`: whether PolicyEngine-US
   finds the household eligible for Medicaid and a Medicare Savings Program.
 - `coverage_notes`: caveats that qualify those results for this household,
-  each naming the results it qualifies (`medicaid`, `msp`) and giving the
-  caveat word for word as the envelope's `caveats` do, so a page can mark the
-  results without reading the caveats: California's rules for retirement
-  accounts in payout, for a California household with a traditional or Roth
-  balance, and Massachusetts's Medicare Savings Program limits, for every
-  Massachusetts household.
+  each naming the results it qualifies (`medicaid`, `msp`), the `figures` those
+  results carry into (`snap`, `money_to_spend`) and the caveat word for word as
+  the envelope's `caveats` give it, so a page can mark them without reading the
+  caveats: California's rules for retirement accounts in payout, for a
+  California household with a traditional or Roth balance, and the higher
+  Medicare Savings Program limits of five places, for every household there.
 - `sweep`: the same at every draw the calculator evaluates, from nothing to the
   larger of $250,000 and 125% of the draw, within what the account holds for
   the draw. A traditional draw can take the owner's balance less their other
@@ -546,14 +552,23 @@ the calculator counts it as income. Someone whose sole beneficiary is a spouse
 more than 10 years younger uses the IRS Joint and Last Survivor Table, which
 gives a smaller minimum than the Uniform Lifetime Table the calculator applies.
 
-Massachusetts leaves out income equal to 90% of the federal poverty level for
-the Medicare Savings Programs (Mass. Gen. Laws c. 118E, § 25A), so it pays QMB
-up to 190% of the poverty level, SLMB up to 210% and QI up to 225% (130 CMR
-519.010, 519.011). PolicyEngine-US applies the federal limits of 100%, 120% and
-135%, so for a Massachusetts household whose countable income falls between
-135% and 225% of the poverty level the page shows no Medicare Savings Program
-where Massachusetts would pay one; a caveat and a mark on the Medicare Savings
-Program row say so.
+Some states pay the Medicare Savings Programs past the federal income limits of
+100% of the federal poverty level for QMB, 120% for SLMB and 135% for QI, which
+PolicyEngine-US applies everywhere:
+
+| State | QMB | SLMB | QI | Source |
+| --- | --- | --- | --- | --- |
+| District of Columbia | 300% | | | Department of Health Care Finance |
+| Maine | 185% | | 250% | 22 M.R.S. § 3174-LLL |
+| Massachusetts | 190% | 210% | 225% | Mass. Gen. Laws c. 118E, § 25A; 130 CMR 519.010, 519.011 |
+| New York | 138% | | below 186% | New York State Department of Health |
+| Washington | 110% | 120% | 138% | WAC 182-517-0100(2)(c) |
+
+So for a household in one of these whose countable income falls between 135% and
+the state's highest limit, the page shows no Medicare Savings Program where the
+state would pay one; a caveat and a mark on the Medicare Savings Program row say
+so. Connecticut, Indiana, Rhode Island and Vermont may also go past the federal
+limits; their rules haven't been read, and no caveat names them.
 
 Military retired pay has no input of its own: it goes in
 `government_pension_income`. PolicyEngine-US's rules for many states read its

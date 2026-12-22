@@ -523,7 +523,8 @@ def caveats_for(
     ]
     caveats.extend(_state_tax_caveats(inputs))
     caveats.extend(_ssi_caveats(inputs, result))
-    caveats.extend(note.caveat for note in coverage_notes(inputs))
+    notes = result.coverage_notes if result else coverage_notes(inputs)
+    caveats.extend(note.caveat for note in notes)
     if inputs.draw_source == "roth" or any(
         person.roth_balance > 0 for _, person in inputs.people
     ):

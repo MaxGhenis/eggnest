@@ -175,33 +175,73 @@ REQUIRED_MINIMUM_CITATIONS = (
 CALIFORNIA_RETIREMENT_CAVEAT = (
     "California’s Medi-Cal and Medicare Savings Programs leave your retirement "
     "accounts out of your savings once you take regular payments of principal and "
-    "interest from them, systematic withdrawals or required minimum "
-    "distributions, and from age 70½ any withdrawal does the same; a Roth IRA "
-    "needs regular payments of principal and interest at any age. California then "
-    "counts those payments as income (ACWDL 02-51, questions 4 and 8 to 11; "
-    "Medi-Cal Eligibility Division Information Letter 26-03). We count your whole "
-    "traditional and Roth balance in the savings PolicyEngine-US tests against any "
-    "limit it applies to these programs, and leave withdrawals out of their "
-    "income, so the Medi-Cal and Medicare Savings Program results here can be "
-    "wrong either way: no coverage where California would leave your balance out, "
-    "or coverage where it would count your withdrawals as income."
+    "interest, systematic withdrawals or required minimum distributions from "
+    "them, and from age 70½ any withdrawal does the same; a Roth IRA needs regular "
+    "payments of principal and interest at any age. California then counts "
+    "regular payments as income and a lump sum as savings (ACWDL 02-51, questions "
+    "4 and 8 to 11; Medi-Cal Eligibility Division Information Letter 26-03). We "
+    "count your whole traditional and Roth balance as savings and leave "
+    "withdrawals out of income, so the Medi-Cal and Medicare Savings Program "
+    "results here can be wrong either way: no coverage where California would "
+    "leave your balance out, or coverage where it would count your withdrawals as "
+    "income."
 )
-# Massachusetts leaves out income equal to 90% of the poverty level for people
-# 65 or older (MGL c.118E s.25A(a)(1)); PolicyEngine-US's QMB, SLMB and QI
-# limits have no state breakdown.
-MASSACHUSETTS_MSP_CAVEAT = (
-    "Massachusetts leaves out income equal to 90% of the federal poverty level "
-    "for the Medicare Savings Programs, so it pays them up to 225% of the poverty "
-    "level: QMB to 190%, SLMB to 210% and QI to 225% (Mass. Gen. Laws c. 118E, "
-    "§ 25A; 130 CMR 519.010, 519.011). PolicyEngine-US applies the federal limits "
-    "of 100%, 120% and 135%, so the page can show no Medicare Savings Program "
-    "where Massachusetts would pay one."
+# PolicyEngine-US gives SNAP's medical deduction the Part B premium of anyone
+# it finds no Medicare Savings Program for (7 CFR 273.9(d)(3)(v)), so a wrong
+# answer above moves SNAP too.
+CALIFORNIA_SNAP_SENTENCE = (
+    " SNAP and money to spend can be wrong too: SNAP deducts your Part B premium "
+    "only when no program pays it."
 )
+# States that pay a Medicare Savings Program past the federal income limits,
+# which PolicyEngine-US applies everywhere: how a caveat names the state, its
+# limits as shares of the poverty level, and their source. Connecticut,
+# Indiana, Rhode Island and Vermont may too; nobody has read their rules.
+MSP_LIMITS = {
+    "DC": (
+        "The District of Columbia",
+        "QMB up to 300%",
+        "Department of Health Care Finance",
+    ),
+    "MA": (
+        "Massachusetts",
+        "QMB up to 190%, SLMB up to 210% and QI up to 225%",
+        "Mass. Gen. Laws c. 118E, § 25A; 130 CMR 519.010, 519.011",
+    ),
+    "ME": (
+        "Maine",
+        "QMB up to 185% and QI up to 250%",
+        "22 M.R.S. § 3174-LLL",
+    ),
+    "NY": (
+        "New York",
+        "QMB up to 138% and QI below 186%",
+        "New York State Department of Health",
+    ),
+    "WA": (
+        "Washington",
+        "QMB up to 110%, SLMB up to 120% and QI up to 138%",
+        "WAC 182-517-0100(2)(c)",
+    ),
+}
 
 
-def coverage_notes(inputs: USDrawdownYearInput) -> list[USCoverageNote]:
+def msp_limits_caveat(state: str) -> str:
+    name, limits, source = MSP_LIMITS[state]
+    return (
+        f"{name} pays the Medicare Savings Programs at higher incomes than the "
+        f"federal limits: {limits} of the federal poverty level ({source}). "
+        "PolicyEngine-US applies the federal limits of 100%, 120% and 135%, so we "
+        "can show no Medicare Savings Program where you would get one."
+    )
+
+
+def coverage_notes(
+    inputs: USDrawdownYearInput, snap_pays: bool = True
+) -> list[USCoverageNote]:
     """Caveats on the household's coverage results, with the results each
-    qualifies. caveats_for lists the same caveats."""
+    qualifies. caveats_for lists the same caveats. ``snap_pays`` says whether
+    SNAP pays at the chosen draw or with no draw; before a run, it may."""
     notes = []
     if inputs.state == "CA" and any(
         person.traditional_balance > 0 or person.roth_balance > 0
@@ -209,11 +249,16 @@ def coverage_notes(inputs: USDrawdownYearInput) -> list[USCoverageNote]:
     ):
         notes.append(
             USCoverageNote(
-                coverage=["medicaid", "msp"], caveat=CALIFORNIA_RETIREMENT_CAVEAT
+                coverage=["medicaid", "msp"],
+                figures=["snap", "money_to_spend"] if snap_pays else [],
+                caveat=CALIFORNIA_RETIREMENT_CAVEAT
+                + (CALIFORNIA_SNAP_SENTENCE if snap_pays else ""),
             )
         )
-    if inputs.state == "MA":
-        notes.append(USCoverageNote(coverage=["msp"], caveat=MASSACHUSETTS_MSP_CAVEAT))
+    if inputs.state in MSP_LIMITS:
+        notes.append(
+            USCoverageNote(coverage=["msp"], caveat=msp_limits_caveat(inputs.state))
+        )
     return notes
 
 
@@ -860,7 +905,7 @@ def run_us_drawdown_year(
         ),
         coverage_at_chosen_draw=merged.coverage_at(chosen),
         coverage_with_no_draw=merged.coverage_at(no_draw),
-        coverage_notes=coverage_notes(inputs),
+        coverage_notes=coverage_notes(inputs, snap_pays="snap" in program_keys),
         money_to_spend=_money(merged.money_to_spend[chosen]),
         at_chosen_draw=merged.outcome(chosen),
         with_no_draw=merged.outcome(no_draw),
