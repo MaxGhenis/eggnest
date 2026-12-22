@@ -14,6 +14,7 @@ from eggnest.returns import (
     TREASURY_RETURNS,
     TREASURY_YIELDS,
     VT_TOTAL_RETURNS,
+    circular_block_indices,
     generate_blended_returns,
     generate_fund_returns,
     generate_returns,
@@ -211,6 +212,26 @@ def test_block_bootstrap_weights_each_year_equally(generate, kwargs, history):
     # Every year sits in five blocks, so years weigh the same only if blocks
     # are drawn equally often. A 10% gap is 4.6 standard deviations here.
     np.testing.assert_allclose(draws, 2_000, rtol=0.1)
+
+
+def test_every_block_in_a_path_starts_uniformly_and_independently():
+    n, size, n_blocks = 17, 5, 4
+    indices = circular_block_indices(
+        n_simulations=2_000 * n,
+        n_years=size * n_blocks,
+        n_historical=n,
+        block_size=size,
+        rng=np.random.default_rng(42),
+    )
+    starts = indices[:, ::size]
+    for block in range(n_blocks):
+        draws = np.bincount(starts[:, block], minlength=n)
+        np.testing.assert_allclose(draws, 2_000, rtol=0.1)
+    for block in range(1, n_blocks):
+        # Each pair of starts should come up about 118 times. A gap of 60%
+        # is 6.5 standard deviations.
+        pairs = np.bincount(starts[:, block - 1] * n + starts[:, block], minlength=n**2)
+        np.testing.assert_allclose(pairs, 2_000 / n, rtol=0.6)
 
 
 _BLOCK_SEED = 208  # Starts at 15 and 16 in the 17-year history, so both blocks wrap.
