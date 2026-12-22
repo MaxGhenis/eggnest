@@ -106,8 +106,10 @@ export interface UKDrawdownYearResult {
   pot_left: number;
   /** State Pension paid in the tax year: the rate from State Pension age. */
   state_pension_paid: number;
-  state_pension_age_date: string;
-  minimum_pension_age_date: string;
+  /** Null for anyone born before 6 December 1953, whose State Pension age turned on their sex, which we don't ask. */
+  state_pension_age_date: string | null;
+  /** Null for anyone born before 6 April 1955, who turned 55 before it was the minimum age. */
+  minimum_pension_age_date: string | null;
   income_tax: DrawdownFigure;
   employee_ni: DrawdownFigure;
   pension_credit: DrawdownFigure;

@@ -436,7 +436,11 @@ describe("UKDrawdownPage", () => {
       screen.getByText(/your pension pot can’t pay you a pension or lump sum in 2026\/27/),
     ).toBeInTheDocument();
     await waitFor(() => expect(lastInputs().birth_date).toBe("1980-01-10"));
-    expect(await screen.findByText(/You turn 55 on 10 January 2035/)).toBeInTheDocument();
+    // The API's caveats say when the pot opens: at 57 for someone born in 1980
+    // (Finance Act 2004 s.279; U3).
+    for (const caveat of exampleRun("locked_pot").caveats) {
+      expect(await screen.findByText(caveat)).toBeInTheDocument();
+    }
     expect(
       screen.getByText(/You reach Pension Credit age on 10 January 2048, after this tax year, so you get no Pension Credit in 2026\/27/),
     ).toBeInTheDocument();
