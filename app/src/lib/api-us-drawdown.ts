@@ -140,8 +140,9 @@ export type USNotedFigure = "snap" | "money_to_spend";
 
 /**
  * A caveat on some of the household's coverage results: its state decides them
- * by rules PolicyEngine-US doesn't follow (California's for retirement savings
- * in payout, Massachusetts's Medicare Savings Program limits).
+ * by rules PolicyEngine-US doesn't follow: California's for retirement savings
+ * in payout, and the higher Medicare Savings Program limits of DC, Maine,
+ * Massachusetts, New York and Washington.
  */
 export interface USCoverageNote {
   /** The coverage results the caveat qualifies. */
