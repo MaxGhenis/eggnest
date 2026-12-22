@@ -288,7 +288,7 @@ export function DrawdownForm({
       <Group title="What you hold at the start of 2026">
         <NumberField
           label={`${yours}${joint ? "traditional" : "Traditional"} IRAs and 401(k)s`}
-          hint="The balance on December 31, 2025. We figure the 2026 required minimum from it."
+          hint="The balance on December 31, 2025. We figure the 2026 required minimum from it, unless you choose a workplace plan for a withdrawal."
           prefix="$"
           value={form.you.traditional_balance}
           onChange={(traditional_balance) => you({ traditional_balance })}
@@ -337,7 +337,7 @@ export function DrawdownForm({
         <div className="mt-3 space-y-3">
           <NumberField
             label={`${yours}${joint ? "other" : "Other"} traditional withdrawals`}
-            hint="Withdrawals from traditional IRAs and workplace plans in 2026 besides the draw above. They count toward the required minimum, which we figure on the whole balance. An IRA’s minimum can come from any of your IRAs and a 403(b)’s from any of your 403(b)s, but not one from the other, and each 401(k) or other employer plan must pay out its own."
+            hint="Withdrawals from traditional IRAs and workplace plans in 2026 besides the draw above. They count toward the required minimum, which we figure only when your withdrawals come from IRAs."
             prefix="$"
             value={form.you.other_traditional_withdrawals}
             onChange={(other_traditional_withdrawals) => you({ other_traditional_withdrawals })}
