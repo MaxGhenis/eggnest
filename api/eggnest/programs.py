@@ -152,7 +152,8 @@ PROGRAMS: list[ProgramSpec] = [
         scope=(
             "What drawing a chosen amount from a pension pot, ISA, GIA or cash "
             "costs one person in income tax, National Insurance and Pension "
-            "Credit over the 2026/27 tax year, across every draw that pot allows."
+            "Credit over the 2026/27 tax year, across draws up to at least £180,000 "
+            "or 1.25 times the chosen draw, within the balance."
         ),
         engine="uk_drawdown_year",
         cli=(
@@ -173,11 +174,12 @@ PROGRAMS: list[ProgramSpec] = [
             ProgramOutput(
                 name="pension_credit",
                 label="Pension Credit",
-                kind="scalar",
+                kind="object",
                 unit="GBP/year",
                 description=(
-                    "Guarantee credit for one person, with an undrawn pot counted "
-                    "at the annuity income it could buy."
+                    "`amount` holds the year's Guarantee Credit for one person, with "
+                    "an undrawn pot counted at the annuity income it could buy; "
+                    "`engine` and `citations` say what computed it."
                 ),
             ),
             ProgramOutput(
@@ -187,7 +189,8 @@ PROGRAMS: list[ProgramSpec] = [
                 unit="share",
                 description=(
                     "Shares of the next £1,000 of draw kept, paid in tax and lost "
-                    "in Pension Credit; they add to 1."
+                    "in Pension Credit; they add to 1. A smaller step near the end "
+                    "of the account, and null once it is empty."
                 ),
             ),
         ],
@@ -207,7 +210,9 @@ PROGRAMS: list[ProgramSpec] = [
             "Roth IRA, taxable investments or cash costs a single person or a "
             "married couple, everyone 65 or older, in 2026 federal and state "
             "income tax and in benefits, and how it moves their Medicare "
-            "premiums in 2028, across every draw that account allows."
+            "premiums in 2028. It also shows how that changes with the draw, up to "
+            "the larger of $250,000 and 1.25 times the chosen draw, within what the "
+            "account holds."
         ),
         engine="us_drawdown_year",
         cli=(
@@ -228,9 +233,10 @@ PROGRAMS: list[ProgramSpec] = [
             ProgramOutput(
                 name="benefits",
                 label="Benefits",
-                kind="scalar",
+                kind="object",
                 unit="USD/year",
-                description=USDrawdownYearResult.model_fields["at_chosen_draw"]
+                description="`amount` holds the year's total: "
+                + USDrawdownYearResult.model_fields["at_chosen_draw"]
                 .annotation.model_fields["benefits"]
                 .description,
             ),
@@ -253,7 +259,9 @@ PROGRAMS: list[ProgramSpec] = [
                 unit="share",
                 description=(
                     "Shares of the next $1,000 of draw the household keeps, pays "
-                    "in tax and loses in benefits; they add to 1."
+                    "in tax and loses in benefits; they add to 1. A smaller step "
+                    "near the end of the account, and null once less than $1 is "
+                    "left."
                 ),
             ),
         ],

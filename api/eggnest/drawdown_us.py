@@ -281,7 +281,8 @@ def default_engine() -> USYearEngine:
 
 
 def sweep_draws(inputs: USDrawdownYearInput) -> np.ndarray:
-    """A grid of round draw amounts from nothing up to the useful top."""
+    """A grid of round draw amounts from nothing to the larger of $250,000 and
+    1.25 times the draw, within what the account holds."""
     top = min(source_balance(inputs), max(_SWEEP_MIN_TOP, inputs.draw_amount * 1.25))
     step = next(
         (s for s in _SWEEP_STEPS if top / s <= _SWEEP_MAX_INTERVALS),
