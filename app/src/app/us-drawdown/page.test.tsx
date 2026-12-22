@@ -257,6 +257,26 @@ describe("USDrawdownPage", () => {
     expect(screen.queryByRole("table", { name: "Health coverage" })).not.toBeInTheDocument();
   });
 
+  it("keeps a benefit or tax under 50 cents in the ledger, and drops one of nothing", async () => {
+    // The example's run with 40 cents of SNAP and 30 of other taxes at no
+    // draw, and neither at the draw. Each figure prints "$0.40", so its row
+    // can't be left out as nothing.
+    const { sweep, with_no_draw: none, at_chosen_draw: chosen } = runOf("example").result;
+    const bare = (row: USDrawdownOutcome, snap: number, other_taxes: number) => ({
+      ...row,
+      benefits_by_program: { snap, ssi: 0 },
+      other_taxes,
+    });
+    mockChanged("example", {
+      with_no_draw: bare(none, 0.4, 0.3),
+      sweep: sweep.map((row) => (row.draw === chosen.draw ? bare(row, 0, 0) : row)),
+    });
+    await openPage();
+    expect(rowText(ledger(), "SNAP")).toBe("$0.40$0");
+    expect(rowText(ledger(), "Other taxes")).toBe("−$0.30$0");
+    expect(within(ledger()).queryByRole("rowheader", { name: "SSI" })).not.toBeInTheDocument();
+  });
+
   it("explains Medicare premiums and the required minimum", async () => {
     await openPage();
     expect(screen.getByRole("heading", { name: "Medicare premiums in 2028" })).toBeInTheDocument();
@@ -510,7 +530,7 @@ describe("USDrawdownPage", () => {
     await openPage();
     fireEvent.click(screen.getByRole("radio", { name: "Roth IRA" }));
     expect(
-      await screen.findByText("Enter how much you have in your Roth IRA to see what you’d keep."),
+      await screen.findByText("Enter how much you have in your Roth IRAs to see what you’d keep."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("slider")).not.toBeInTheDocument();
   });

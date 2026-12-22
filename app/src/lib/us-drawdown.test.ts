@@ -963,6 +963,8 @@ describe("wording", () => {
         outcome(11_942, { commodity_supplemental_food_program: 0 }),
       ),
     ).toBe("CSFP food boxes end, taking $651 all at once.");
+    // 40 cents left is not the end of a benefit (U4's rule).
+    expect(describeStep(before, outcome(7_300, { snap: 0.4 }))).toBe("SNAP falls by $291 all at once.");
     expect(describeStep(outcome(0, {}), outcome(10, {}, 500))).toBe(
       "Your tax rises by $500 all at once.",
     );
@@ -1211,7 +1213,13 @@ describe("wording", () => {
       draw_amount: 0,
     };
     expect(emptySourceMessage(joint)).toBe(
-      "Enter how much your spouse has in their Roth IRA to see what you’d keep.",
+      "Enter how much your spouse has in their Roth IRAs to see what you’d keep.",
+    );
+    expect(emptySourceMessage({ ...joint, draw_source: "traditional", draw_owner: "you" })).toBe(
+      "Enter how much you have in your traditional IRAs and 401(k)s to see what you’d keep.",
+    );
+    expect(emptySourceMessage({ ...joint, draw_source: "cash", draw_owner: "you" })).toBe(
+      "Enter how much you have in your cash savings to see what you’d keep.",
     );
   });
 

@@ -20,7 +20,7 @@ import {
   type USDrawdownRun,
   type USDrawdownYearInput,
 } from "../../lib/api-us-drawdown";
-import { joined, resultIsStale, turningPoints, wideEnough } from "../../lib/drawdown";
+import { joined, pennies, resultIsStale, turningPoints, wideEnough } from "../../lib/drawdown";
 import {
   EXAMPLE_FORM,
   cashIncome,
@@ -83,7 +83,7 @@ function YearLedger({
 }) {
   const columns = chosen.draw > 0 ? [none, chosen] : [none];
   const programs = Object.keys(none.benefits_by_program).filter((program) =>
-    columns.some((column) => Math.round(column.benefits_by_program[program] ?? 0) !== 0),
+    columns.some((column) => pennies(column.benefits_by_program[program] ?? 0) !== 0),
   );
   const rows: LedgerRow[] = [
     ["Income before you draw", () => dollars(income)],
@@ -94,7 +94,7 @@ function YearLedger({
     ]),
     ["Federal income tax", (column) => minus(column.federal_income_tax)],
     ["State income tax", (column) => minus(column.state_income_tax)],
-    ...(columns.some((column) => Math.round(column.other_taxes) !== 0)
+    ...(columns.some((column) => pennies(column.other_taxes) !== 0)
       ? [["Other taxes", (column: USDrawdownOutcome) => minus(column.other_taxes)] as LedgerRow]
       : []),
   ];

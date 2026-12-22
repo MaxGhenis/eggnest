@@ -613,6 +613,9 @@ describe("wording", () => {
 
   it("asks for a balance when the source holds nothing", () => {
     expect(emptySourceMessage("isa")).toBe("Enter how much you have in your ISAs to see what you’d keep.");
+    expect(emptySourceMessage("sipp")).toBe(
+      "Enter how much you have in your pension pots to see what you’d keep.",
+    );
   });
 });
 

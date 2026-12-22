@@ -339,7 +339,7 @@ export function describeNextStep(
 export function describeStep(from: USDrawdownOutcome, to: USDrawdownOutcome): string {
   const parts = programChanges(from, to, (change) => Math.round(change) !== 0).map(({ program, lost }) => {
     const name = programName(program);
-    if (lost > 0 && Math.round(to.benefits_by_program[program] ?? 0) === 0) {
+    if (lost > 0 && pennies(to.benefits_by_program[program] ?? 0) === 0) {
       return `${name.label} ${name.plural ? "end" : "ends"}, taking ${dollars(lost)}`;
     }
     return lost > 0
@@ -752,8 +752,8 @@ function sharesTraditionalAccount(inputs: USDrawdownYearInput): boolean {
  * all of a person's traditional IRAs and workplace plans, and one for their Roth
  * IRAs, so no sentence about a balance may name one account.
  */
-function balanceName(inputs: USDrawdownYearInput): string {
-  const whose = inputs.draw_owner === "spouse" ? "your spouse’s" : "your";
+function balanceName(inputs: USDrawdownYearInput, spouses = "your spouse’s"): string {
+  const whose = inputs.draw_owner === "spouse" ? spouses : "your";
   if (inputs.draw_source === "traditional") return `${whose} traditional IRAs and 401(k)s`;
   if (inputs.draw_source === "roth") return `${whose} Roth IRAs`;
   return sourceName(inputs.draw_source, inputs.draw_owner);
@@ -897,16 +897,14 @@ export function inputProblem(inputs: USDrawdownYearInput): string | null {
 
 /** What to do when the chosen source holds nothing to draw. */
 export function emptySourceMessage(inputs: USDrawdownYearInput): string {
-  const { draw_source: source, draw_owner: owner } = inputs;
-  const account = owner === "spouse" ? inputs.spouse : inputs.you;
+  const spouses = inputs.draw_owner === "spouse";
+  const account = spouses ? inputs.spouse : inputs.you;
   if (sharesTraditionalAccount(inputs) && account && account.traditional_balance > 0) {
-    const whose = owner === "spouse" ? "your spouse’s" : "your";
+    const whose = spouses ? "your spouse’s" : "your";
     return `The other withdrawals and Roth conversions you entered take all of ${whose} traditional balance, so nothing is left to draw.`;
   }
-  const spouses = owner === "spouse" && (source === "traditional" || source === "roth");
-  return spouses
-    ? `Enter how much your spouse has in ${SOURCE_NAMES[source]("their", inputs.draw_account)} to see what you’d keep.`
-    : `Enter how much you have in ${sourceName(source, owner, inputs.draw_account)} to see what you’d keep.`;
+  const holds = spouses ? "your spouse has" : "you have";
+  return `Enter how much ${holds} in ${balanceName(inputs, "their")} to see what you’d keep.`;
 }
 
 /**

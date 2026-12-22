@@ -6,7 +6,7 @@ import { DrawdownChart } from "../drawdown/DrawdownChart";
 
 const MARKER_LABELS: Record<DrawdownMarker["kind"], string> = {
   pot_income_covered: "Pension Credit starts to fall",
-  guarantee_credit_ends: "Pension Credit ends",
+  guarantee_credit_ends: "Guarantee Credit ends",
 };
 
 const LABELS = {

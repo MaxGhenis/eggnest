@@ -56,6 +56,7 @@ describe("DrawdownCurve", () => {
   });
 
   it("names the series in the legend and the turning points on the plot", () => {
+    // The API marks where Guarantee Credit ends, the part it works out (U4).
     renderCurve();
     for (const label of [
       "Money to spend",
@@ -63,7 +64,7 @@ describe("DrawdownCurve", () => {
       "Extra income tax",
       "Pension Credit lost",
       "Pension Credit starts to fall",
-      "Pension Credit ends",
+      "Guarantee Credit ends",
     ]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
@@ -73,13 +74,13 @@ describe("DrawdownCurve", () => {
     renderCurve({ sweep: [row(0, 0), row(5_000, 0)], top: 5_000, markers: [], draw: 0 });
     expect(screen.queryByText("Pension Credit lost")).not.toBeInTheDocument();
     expect(screen.queryByText("Extra income tax")).not.toBeInTheDocument();
-    expect(screen.queryByText("Pension Credit ends")).not.toBeInTheDocument();
+    expect(screen.queryByText("Guarantee Credit ends")).not.toBeInTheDocument();
   });
 
   it("hides turning points beyond the view", () => {
     renderCurve({ top: 1_500, draw: 100 });
     expect(screen.getByText("Pension Credit starts to fall")).toBeInTheDocument();
-    expect(screen.queryByText("Pension Credit ends")).not.toBeInTheDocument();
+    expect(screen.queryByText("Guarantee Credit ends")).not.toBeInTheDocument();
   });
 
   it("describes the curve for screen readers", () => {

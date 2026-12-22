@@ -198,7 +198,7 @@ export function describeBalanceLeft(inputs: UKDrawdownYearInput): string {
 
 /** What to do when the chosen source holds nothing to draw. */
 export function emptySourceMessage(source: DrawSource): string {
-  return `Enter how much you have in ${SOURCE_NAMES[source]} to see what you’d keep.`;
+  return `Enter how much you have in ${balanceName(source)} to see what you’d keep.`;
 }
 
 /** A band's draw amounts, in words. */
