@@ -1505,11 +1505,11 @@ describe("pension hints", () => {
     ],
     [
       "ID",
-      "Only a CSRS or older Foreign Service annuity, military retired pay, or a pension from Idaho’s firefighters’ fund or a closed city police fund. Enter FERS, PERSI and other pensions under Pensions and annuities.",
+      "Only a CSRS or older Foreign Service annuity, military retired pay, a pension from Idaho’s firefighters’ fund or a closed city police fund, or a retired Idaho city police officer’s PERSI pension for work outside Social Security. Idaho says PERSI’s Base Plan doesn’t qualify. Enter FERS, other PERSI and all other pensions under Pensions and annuities.",
     ],
     [
       "MN",
-      "Only military retired pay, or a pension from government work that didn’t pay into Social Security or from a state that exempts Minnesota’s pensions. Enter FERS and other pensions under Pensions and annuities.",
+      "Only military retired pay, or a pension from government work that didn’t pay into Social Security or from a state that exempts Minnesota’s pensions. Minnesota doesn’t tax military retired pay, but we apply its limit for public pensions, so the tax we show can be too high. Enter FERS and other pensions under Pensions and annuities.",
     ],
   ])("keeps a FERS annuity out of %s's government pensions", (state, hint) => {
     expect(governmentPensionLabel(state)).toBe("Government pensions");

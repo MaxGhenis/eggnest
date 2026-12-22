@@ -684,6 +684,9 @@ describe("wideEnough", () => {
     expect(wideEnough({ draw_from: 9_999.99, draw_to: 10_000 })).toBe(false);
     expect(wideEnough({ draw_from: 9_999.01, draw_to: 10_000 })).toBe(false);
     expect(wideEnough({ draw_from: 9_999, draw_to: 10_000 })).toBe(true);
+    // A dollar in cents, though the two floats differ by a hair less.
+    expect(1_024.07 - 1_023.07).toBeLessThan(1);
+    expect(wideEnough({ draw_from: 1_023.07, draw_to: 1_024.07 })).toBe(true);
   });
 });
 

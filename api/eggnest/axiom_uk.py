@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
@@ -36,6 +37,7 @@ import yaml
 
 from .citations import Citation
 from .tax_uk import (
+    DAYS_IN_52_WEEKS,
     UKYearInputs,
     UKYearResults,
     share_of_year_over_state_pension_age,
@@ -725,16 +727,20 @@ def calculate_uk_tax_axiom(inputs: UKYearInputs) -> UKYearResults:
     ]
 
     # SSCBA 1992 s.8: primary Class 1 contributions on employment earnings,
-    # weekly basis, over the weeks worked. s.6(3): none on earnings paid after
-    # pensionable age (Pensions Act 1995 Sch 4), so weeks past it are exempt.
+    # week by week over the days worked: the full weeks' pay in the first row,
+    # and in the second what the days of a last part week pay. s.6(3): none on
+    # earnings paid after pensionable age (Pensions Act 1995 Sch 4), so weeks
+    # past it are exempt.
     over_spa = share_of_year_over_state_pension_age(inputs)
     if over_spa < 1.0 and bool(np.any(employment > 0)):
+        full_weeks, days_left = divmod(inputs.days_worked, 7)
+        daily = np.asarray(employment, dtype=float) / inputs.days_worked
         s8 = _execute(
             "sscba_s8",
             year=year,
             per_entity_inputs={
                 "earnings_paid_in_tax_week_in_respect_of_employment": (
-                    employment / inputs.weeks_worked
+                    np.concatenate([daily * 7, daily * days_left])
                 )
             },
             shared_inputs={
@@ -750,9 +756,20 @@ def calculate_uk_tax_axiom(inputs: UKYearInputs) -> UKYearResults:
             },
             outputs=["primary_class_1_contribution"],
         )
-        national_insurance = s8["primary_class_1_contribution"] * min(
-            inputs.weeks_worked, 52.0 * (1.0 - over_spa)
+        full, part = np.reshape(s8["primary_class_1_contribution"], (2, -1))
+        # Days from 6 April to pensionable age. A job through the year is paid
+        # over 52 weeks, 364 days, so its days are 364ths of the year.
+        days_in_year = (
+            DAYS_IN_52_WEEKS
+            if inputs.days_worked == DAYS_IN_52_WEEKS
+            else (date(year + 1, 4, 6) - date(year, 4, 6)).days
         )
+        days_before = days_in_year * (1.0 - over_spa)
+        national_insurance = full * min(full_weeks, days_before / 7)
+        if days_left:
+            national_insurance = national_insurance + part * np.clip(
+                (days_before - 7 * full_weeks) / days_left, 0.0, 1.0
+            )
     else:
         national_insurance = np.zeros_like(employment)
 

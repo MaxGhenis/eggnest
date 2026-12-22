@@ -184,7 +184,7 @@ export function DrawdownForm({
         {form.draw_source === "traditional" && (
           <Choice<USTraditionalAccount>
             legend="Kind of account"
-            hint="A workplace plan is a 401(k), 403(b) or similar plan from an employer. Some states tax withdrawals from the two differently."
+            hint="A workplace plan is a 401(k), 403(b) or similar plan from an employer, or a Keogh or solo 401(k) if you work for yourself. A SEP or SIMPLE IRA is an IRA. Some states tax withdrawals from the two differently."
             name="draw_account"
             value={form.draw_account}
             options={ACCOUNTS}

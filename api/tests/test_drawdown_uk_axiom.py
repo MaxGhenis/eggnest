@@ -430,7 +430,7 @@ class TestJobThatEnds:
             # The job ended before the 20 eligible weeks, so it counts in none
             # (SI 2002/1792 Sch VI para 6): 20 x (£238 - £180).
             (REACHES_SPA_IN_YEAR, 4_800.0, 1_160.0),
-            # 67 all year: £789 a week in the 26 weeks that start by 30
+            # 67 all year: £337 or more in each of the 26 weeks that start by 30
             # September, nothing in the 26 after: 26 x £58.
             (BORN, 20_000.0, 1_508.0),
         ],
@@ -450,20 +450,31 @@ class TestJobThatEnds:
     @pytest.mark.parametrize(
         ("born", "earnings", "ends", "ni"),
         [
-            # 178 days to 30 September are 25.3589 weeks at £788.68: 8% of the
-            # £546.95 past £241.73, £43.76 a week (SSCBA 1992 s.8). Spread over
-            # the year, £384.62 a week paid £594.40.
-            (date(1964, 6, 15), 20_000.0, date(2026, 9, 30), 1_109.60),
+            # 178 days to 30 September are 25 weeks at £786.52, 8% of the
+            # £544.79 past £241.73, £43.58 a week (SSCBA 1992 s.8), and three
+            # days at £337.08, £7.63. Spread over the year, £384.62 a week paid
+            # £594.40.
+            (date(1964, 6, 15), 20_000.0, date(2026, 9, 30), 1_097.20),
             # The job ends before State Pension age, so every week pays NI.
-            (REACHES_SPA_IN_YEAR, 20_000.0, date(2026, 9, 30), 1_109.60),
-            # 73 days are 10.4 weeks at £1,000: 8% of £725.27 up to £967 and 2%
-            # of £33, £58.68 a week.
-            (date(1964, 6, 15), 10_400.0, date(2026, 6, 17), 610.29),
+            (REACHES_SPA_IN_YEAR, 20_000.0, date(2026, 9, 30), 1_097.20),
+            # 73 days are ten weeks at £997.26, 8% of £725.27 up to £967 and 2%
+            # of £30.26, £58.63 a week, and three days at £427.40, £14.85.
+            (date(1964, 6, 15), 10_400.0, date(2026, 6, 17), 601.12),
             # A job past State Pension age: NI only on the 223 days before it,
-            # 31.7699 weeks. 270 days to 31 December are 38.4658 weeks at
-            # £519.94: 8% of £278.21, £22.26 a week.
-            (REACHES_SPA_IN_YEAR, 20_000.0, date(2026, 12, 31), 707.10),
-            # A job of one day is one week's pay, never a share of a week at a
+            # 31.857 weeks. Over 270 days to 31 December a week pays £518.52:
+            # 8% of £276.79, £22.14.
+            (REACHES_SPA_IN_YEAR, 20_000.0, date(2026, 12, 31), 705.42),
+            # State Pension age on 20 May 2026: a job that ends the day before
+            # pays the NI anyone younger pays, its last two days' included.
+            # £60,000 over 44 days is £9,545.45 a week and £2,727.27.
+            (date(1960, 4, 20), 60_000.0, date(2026, 5, 19), 1_470.77),
+            (date(1964, 6, 15), 60_000.0, date(2026, 5, 19), 1_470.77),
+            # Two days longer, and the last part week is half exempt.
+            (date(1960, 4, 20), 60_000.0, date(2026, 5, 21), 1399.26),
+            # Whole weeks, no part week (round 3): two at £900 and 51 at £400.
+            (date(1964, 6, 15), 1_800.0, date(2026, 4, 19), 105.32),
+            (date(1964, 6, 15), 20_400.0, date(2027, 3, 28), 645.74),
+            # A job of one day is its week's pay, never a share of a week at a
             # higher rate: £240 is under £241.73, and £900 is 8% of £658.27.
             (date(1964, 1, 15), 240.0, date(2026, 4, 6), 0.0),
             (date(1964, 1, 15), 900.0, date(2026, 4, 8), 52.66),

@@ -75,15 +75,18 @@ IRA withdrawals: Maryland's pension subtraction (Md. Code Tax-Gen. 10-209) and
 Rhode Island's retirement income subtraction (R.I. Gen. Laws 44-30-12(c)(9))
 cover workplace plans but not IRAs.
 
-New York goes the other way. Its exclusion of up to $20,000 covers any IRA
-withdrawal, but one from a workplace plan only when it is one of a series of
+New York goes the other way. Its exclusion of up to $20,000 covers any
+withdrawal from an IRA or from a self-employed person's own plan, such as a
+Keogh (unless special lump-sum averaging taxes it), but one from an employer's plan only when it is one of a series of
 periodic payments (N.Y. Tax Law 612(c)(3-a); 20 NYCRR 112.3(c)(2)(i)(b), (ii)).
 PolicyEngine-US gives it to every `taxable_401k_distributions`, so the
 calculator takes that variable out of the list
 (`gov.states.ny.tax.income.agi.subtractions.pension_exclusion.sources`) and
 taxes every workplace withdrawal as a one-off: a $50,000 one takes a single
-filer born in 1959 from $1,023 of New York tax to $2,103. A caveat says regular
-payments can get the exclusion, and that New York leaves out everything paid
+filer born in 1959 from $1,023 of New York tax to $2,103. The form doesn't tell
+a self-employed person's plan from an employer's. A caveat says that regular
+payments, and any payment from a self-employed person's plan, can get the
+exclusion, and that New York leaves out everything paid
 from the federal Thrift Savings Plan or a plan a New York government employer
 paid into (N.Y. Tax Law 612(c)(3); 20 NYCRR 112.3(c)(1)(i); TSB-A-17(1)I).
 Another says the exclusion doesn't cover an annuity bought outside a retirement
@@ -91,7 +94,7 @@ plan (20 NYCRR 112.3(c)(2)(i)(c)), though the calculator applies it to all of
 `pension_income`. A Roth conversion keeps the exclusion, which covers money
 converted from a traditional IRA (TSB-M-98(7)I). The form doesn't ask which
 account a conversion comes from, so a caveat says New York taxes a one-off
-conversion from a workplace plan in full.
+conversion from an employer's plan in full.
 
 Each person's `pension_income` goes to PolicyEngine-US's
 `taxable_private_pension_income` and `government_pension_income` to
@@ -103,7 +106,7 @@ pension and annuity goes in `pension_income`.
 | State | What goes in `government_pension_income` |
 | --- | --- |
 | Alabama | Any defined benefit pension, public or private (Ala. Admin. Code 810-3-19-.04) |
-| Idaho | A CSRS or older Foreign Service annuity, military retired pay, or a pension from Idaho's firefighters' fund or a closed city police fund (Idaho Code 63-3022A(1)) |
+| Idaho | A CSRS or older Foreign Service annuity, military retired pay, a pension from Idaho's firefighters' fund or a closed city police fund, or a retired Idaho city police officer's PERSI pension for work outside Social Security (the Tax Commission says PERSI's Base Plan doesn't qualify) (Idaho Code 63-3022A(1)) |
 | Massachusetts | A federal, Massachusetts or local pension, or one from another state that has no income tax or doesn't tax Massachusetts's public pensions (Mass. Department of Revenue) |
 | Minnesota | Military retired pay (Minn. Stat. 290.0132 subd. 21), or a pension from government work that didn't pay into Social Security or from another state that exempts Minnesota's pensions (subd. 34(c)) |
 | Missouri | Any state's government pension (Mo. Rev. Stat. 143.124) |
@@ -119,12 +122,13 @@ have been checked against their own law: Louisiana, Nebraska, New York and North
 Carolina (`core.us_drawdown_year.CHECKED_PENSION_STATES`, whose comment lists
 the sources). In any other state with an income tax, a caveat tells a household
 with a pension, a traditional withdrawal or a Roth conversion that we haven't
-checked them. Two
-more caveats name what PolicyEngine-US leaves out: North Carolina's exemptions
-for government retirees with five years of service by August 12, 1989 and for
+checked them. Two more caveats name exemptions the calculator doesn't apply:
+North Carolina's for government retirees with five years of service as of August 12, 1989, for
+money withdrawn or converted from the state's own 401(k) and 457 plans joined
+before that date, and for
 military retired pay (N.C. Gen. Stat. 105-153.5(b)(5), (5a)), and, for IRA and
-workplace plan withdrawals and Roth conversions, Louisiana's exemption of $12,000 a person from age
-65 (La. R.S. 47:44.1(A)).
+workplace plan withdrawals and Roth conversions, Louisiana's exemption of
+$12,000 a person from age 65 (La. R.S. 47:44.1(A)).
 
 The calculator counts each draw as spent evenly through the year and holds
 savings at their January 1, 2026 balances for the whole year. So the resource
@@ -438,18 +442,21 @@ plan, the calculator leaves out their minimum, shortfall and excise tax, and a
 caveat says so. The caveats name these rules. Someone still working for
 the employer whose plan they're in, owning 5% or less of it, can, if the plan
 allows, wait until April 1 after the year they retire to take that plan's
-minimum (26 USC 401(a)(9)(C)); a caveat names this whenever a person with a
-minimum has earnings.
+minimum (26 USC 401(a)(9)(C)); a caveat names this for anyone old enough to owe
+a minimum who has earnings, whichever kind of account they draw from.
 
 The first dollars out of a traditional account in a year are its minimum, and a
 minimum can't go into a Roth IRA (26 CFR 1.408A-4 Q&A-6; 26 CFR
 1.402(c)-2(f)(1) for a workplace plan). So the calculator refuses a Roth
 conversion that leaves less of the balance than the minimum, unless other
 withdrawals already cover it. It checks this whichever kind of account holds
-the balance, since each plan divides its own by the same factor. It accepts any
-conversion the balance covers from someone with earnings, whose employer's plan
-may let them wait, or with a spouse more than 10 years younger, whose table can
-give a smaller minimum. Where withdrawals fall short of the minimum, that much
+the balance, since each plan divides its own by the same factor. Two people can owe less than
+the calculator estimates: someone with earnings, whose employer's plan may let
+them wait, and someone whose only beneficiary is a spouse more than 10 years
+younger, whose table gives a smaller minimum. The inputs can't settle either, so
+the calculator holds them to the estimate too, and the refusal says why their
+limit can be higher. Whatever it accepts leaves enough to take the minimum.
+Where withdrawals fall short of the minimum, that much
 of the conversion counts as the minimum (`conversion_as_minimum`) and leaves no
 shortfall; a caveat says to take the minimum before converting.
 
@@ -578,7 +585,8 @@ Military retired pay has no input of its own: it goes in
 `military_retirement_pay` apart from other pensions, and the calculator never
 sets it, so those states' exclusions for it don't apply here. Minnesota exempts
 it in full, for example, but the calculator gives it only the subtraction for
-public pensions, which is capped and shrinks as income rises.
+public pensions, which is capped and shrinks as income rises. The form's hint
+and a caveat say so in Minnesota.
 
 ## Deployment
 
@@ -624,8 +632,7 @@ rules put them:
   what is left in both accounts, the draw and the other withdrawals add up to
   the two starting balances, to the cent.
 - Every conversion the calculator accepts leaves enough to take the required
-  minimum, for any amounts in cents. Wages or a spouse more than 10 years
-  younger lift the check.
+  minimum, for any amounts in cents, wages or a much younger spouse included.
 - Every marker lies inside the sweep.
 - Each Medicare marker sits where Medicare income reaches its line and carries
   that line's step alone, so the steps add up to the surcharge at the top of

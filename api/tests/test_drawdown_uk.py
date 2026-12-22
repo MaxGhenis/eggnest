@@ -19,8 +19,9 @@ Invariants, for every input:
   Pension paid in the year plus other income, the draw and Pension Credit,
   less income tax and NI.
 - Earnings count for Pension Credit in the eligible weeks that start on or
-  before the last day of work (employment_ends), at the year's earnings over
-  the weeks worked. So a job that ended before the qualifying date leaves
+  before the last day of work (employment_ends), each at its own days' share of
+  the earnings. The weeks add up to no more than the pay, so a job never costs
+  more credit than it pays. A job that ended before the qualifying date leaves
   Pension Credit as with no earnings (Sch VI para 6), except beside a one-off
   pot draw, whose tax the earnings raise; a job that ends on 5 April 2027
   gives the same result as one with no end date; and with no earnings the end
@@ -44,10 +45,10 @@ Invariants, for every input:
   (ITA 2007 ss.10(3A), (5A), 35(2)), tax-free cash taken first included.
 - 0 <= Pension Credit <= eligible weeks x minimum guarantee; tax >= 0;
   taxable part of the draw <= draw.
-- Pension Credit takes the engine's tax on non-savings income plus NI off
+- Pension Credit takes the engine's tax on non-savings income off
   counted income (reg 17(10)), never more than the year's tax. Earnings
-  carry the tax they add (that tax less the same with no earnings) and their
-  NI, and count only what is left past £5 a week, never less than nothing
+  carry the tax they add (that tax less the same with no earnings), and no
+  NI, since none falls on the weeks it covers, and count only what is left past £5 a week, never less than nothing
   (DMG 86038-86039, 86110; Sch VI para 5(a)); other income carries the tax
   with no earnings. Interest and dividends sit on top (ITA 2007 s.16) but
   taper the allowance (s.35(2)), so on the real rules they can raise it
@@ -870,11 +871,13 @@ class TestPensionCreditCounting:
         working = result.pension_credit_working
         assert (working.earnings_counted, working.tax_deducted) == (0.0, 0.0)
 
-    def test_ni_comes_off_earnings_with_their_tax(self):
+    def test_no_ni_comes_off_the_weeks_after_state_pension_age(self):
         # State Pension age on 15 November 2026 (Pensions Act 2014 s.26), so
-        # NI falls on the earnings paid before it (SSCBA 1992 s.6(3)). With
-        # no other income, the earnings carry all the tax, 20% of the £7,430
-        # past the allowance, £1,486, and all the NI.
+        # NI falls on the earnings paid before it (SSCBA 1992 s.6(3)), and
+        # Pension Credit covers only weeks after it. With no other income, the
+        # earnings carry all the tax, 20% of the £7,430 past the allowance,
+        # £1,486. Sharing the year's NI over every week overpaid credit by up
+        # to £10.73 beside a part week (round 3 check).
         result = run(
             person(
                 birth_date=date(1960, 7, 15),
@@ -882,11 +885,10 @@ class TestPensionCreditCounting:
                 employment_income=20_000.0,
             )
         )
-        ni = result.employee_ni.amount
-        assert ni > 0.0
+        assert result.employee_ni.amount > 0.0
         working = result.pension_credit_working
         assert working.earnings_counted == pytest.approx(
-            (20_000.0 - 1_486.0 - ni - 260.0) / 52, abs=0.005
+            (20_000.0 - 1_486.0 - 260.0) / 52, abs=0.005
         )
         assert working.tax_deducted == 0.0
 
@@ -980,22 +982,71 @@ class TestJobThatEnds:
         assert result.pension_credit.amount == 1_508.0
 
     def test_a_small_job_that_ends_lowers_credit_until_it_does(self):
-        # The 73 days to 17 June are a fifth of the year, 10.4 of its 52 weeks,
-        # so £312 is £30 a week and £25 past the £5 disregard. Credit is
-        # £238 - £180 - £25 = £33 in the 11 weeks that start by 17 June and
-        # £58 in the other 41: £363 + £2,378.
+        # The 73 days to 17 June are ten weeks and three days, so £312 is
+        # £29.92 a week and £12.82 in the last. Each of the 11 weeks loses £5
+        # to the disregard, so £257 of the £312 counts against 52 weeks of
+        # £238 - £180 = £58: £3,016 - £257.
         result = run(person(employment_income=312.0, employment_ends=date(2026, 6, 17)))
-        assert result.pension_credit.amount == 2_741.0
-        assert result.pension_credit_working.earnings_counted == 25.0
+        assert result.pension_credit.amount == 2_759.0
+        assert result.pension_credit_working.earnings_counted == 24.92
+
+    @pytest.mark.parametrize(
+        ("pay", "ends", "amount"),
+        [
+            # £56 for a week, and for eight days: £49 and then £7. The last
+            # week's £7 is a smaller final payment, which counts as it is (SI
+            # 2002/1792 reg 17ZA(2)(a)). Each week loses £5 to the disregard:
+            # £12,376 - £51, and £12,376 - £44 - £2. Two full weeks at £49
+            # would take £88 off the credit for £56 of pay.
+            (56.0, date(2026, 4, 12), 12_325.0),
+            (56.0, date(2026, 4, 13), 12_330.0),
+            # An exact fortnight at £28 a week, less two disregards.
+            (56.0, date(2026, 4, 19), 12_330.0),
+            # £10,000 over exactly 51 weeks, less 51 disregards (round 3).
+            (10_000.0, date(2027, 3, 28), 2_631.0),
+            # The last full week ends on 4 April 2027: 52 weeks, 52 disregards.
+            (10_000.0, date(2027, 4, 4), 2_636.0),
+        ],
+    )
+    def test_the_weeks_add_up_to_the_pay(self, pay, ends, amount):
+        result = run(
+            person(state_pension=0.0, employment_income=pay, employment_ends=ends)
+        )
+        assert result.pension_credit.amount == pytest.approx(amount, abs=0.005)
+
+    @given(
+        born=st.dates(date(1950, 1, 1), date(1961, 3, 31)),
+        state_pension=st.sampled_from([0.0, 5_000.0, 9_360.0, 12_300.0]),
+        pay=st.integers(1, 1_000_000).map(lambda pence: pence / 100),
+        ends=st.dates(date(2026, 4, 6), date(2027, 4, 5)),
+    )
+    @example(
+        born=PAST_QUALIFYING_AGE, state_pension=0.0, pay=56.0, ends=date(2026, 4, 13)
+    )
+    def test_a_job_never_costs_more_credit_than_it_pays(
+        self, born, state_pension, pay, ends
+    ):
+        """Low incomes, so there is credit to lose. A full week's pay counted
+        for a day's work took £88 of credit for £56 of pay (round 3)."""
+        job = person(
+            birth_date=born,
+            state_pension=state_pension,
+            employment_income=pay,
+            employment_ends=ends,
+        )
+        idle = run(job.model_copy(update={"employment_income": 0.0}))
+        lost = idle.pension_credit.amount - run(job).pension_credit.amount
+        assert lost <= pay + 0.01
 
     @pytest.mark.parametrize(
         ("ends", "amount"),
-        [(date(2026, 11, 15), 1_160.0), (date(2026, 11, 16), 1_102.0)],
+        [(date(2026, 11, 15), 1_160.0), (date(2026, 11, 16), 1_143.67)],
     )
     def test_earnings_count_in_the_week_that_starts_on_the_last_day(self, ends, amount):
         # The first of the 20 counted weeks starts on 16 November 2026. A job
-        # that ends that day costs that week's £58; one that ends the day
-        # before costs nothing.
+        # that ends that day pays £4,800 over 225 days, £21.33 of it in that
+        # week, and £16.33 past the disregard comes off its £58. One that ends
+        # the day before costs nothing.
         result = run(
             person(
                 birth_date=date(1960, 7, 15),

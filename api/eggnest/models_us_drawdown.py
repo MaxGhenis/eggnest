@@ -80,12 +80,15 @@ class USDrawdownPerson(BaseModel):
         "state's government goes in pension_income. Six states differ. Alabama: "
         "any defined benefit pension, from a government or a private employer "
         "(Ala. Admin. Code 810-3-19-.04). Idaho: only a CSRS or older Foreign "
-        "Service annuity, military retired pay, or a pension from Idaho's "
-        "firefighters' fund or a closed city police fund (Idaho Code "
-        "63-3022A(1)). Massachusetts: also a pension from another state that has "
+        "Service annuity, military retired pay, a pension from Idaho's "
+        "firefighters' fund or a closed city police fund, or a retired Idaho city "
+        "police officer's PERSI pension for work outside Social Security (Idaho "
+        "Code 63-3022A(1); the Tax Commission says PERSI's Base Plan doesn't "
+        "qualify). Massachusetts: also a pension from another state that has "
         "no income tax or doesn't tax Massachusetts's public pensions (Mass. "
         "Department of Revenue). Minnesota: only military retired pay (Minn. "
-        "Stat. 290.0132 subd. 21), or a pension from government work that didn't "
+        "Stat. 290.0132 subd. 21, which exempts it in full, though we apply the "
+        "public pension limit of subd. 34), or a pension from government work that didn't "
         "pay into Social Security or from another state that exempts Minnesota's "
         "pensions (subd. 34(c)). Missouri: any "
         "state's government pension (Mo. Rev. Stat. 143.124). Nebraska: only a "
@@ -218,16 +221,17 @@ class USDrawdownYearInput(BaseModel):
                     f"traditional balance (${person.traditional_balance:,.2f})"
                 )
             most = self._most_to_convert(who)
-            if most is not None and cents(person.roth_conversion) > most:
+            if cents(person.roth_conversion) > most:
                 whose, their = (
                     ("Your spouse’s", "their") if who == "spouse" else ("Your", "your")
                 )
                 raise ValueError(
                     f"{whose} Roth conversion (${person.roth_conversion:,.2f}) leaves "
-                    f"too little for {their} {self.tax_year} required minimum "
-                    f"(${minimum_cents(person) / 100:,.2f}), which can’t go into a "
-                    "Roth IRA (26 CFR 1.408A-4). Enter a conversion of at most "
-                    f"${most / 100:,.2f}."
+                    f"too little for {their} {self.tax_year} required minimum, which "
+                    "can’t go into a Roth IRA (26 CFR 1.408A-4). We estimate the "
+                    f"minimum at ${minimum_cents(person) / 100:,.2f}. Enter a "
+                    f"conversion of at most ${most / 100:,.2f}."
+                    f"{self._why_the_limit_can_be_higher(who)}"
                 )
         balance = source_balance(self)
         if cents(self.draw_amount) > cents(balance):
@@ -250,28 +254,58 @@ class USDrawdownYearInput(BaseModel):
             return self.spouse
         return self.you
 
-    def _most_to_convert(self, who: USDrawdownOwner) -> int | None:
-        """The most this person can convert to a Roth IRA in the year, in whole
-        cents, or None where their minimum can be lower than ours.
+    def _most_to_convert(self, who: USDrawdownOwner) -> int:
+        """The most we let this person convert to a Roth IRA in the year, in
+        whole cents: what the balance holds past our estimate of their minimum.
 
         The first dollars out of a traditional account are the year's required
         minimum until it is met, and a minimum can't be converted (26 CFR
         1.408A-4 Q&A-6; 1.402(c)-2(f)(1) for workplace plans). Minimums across
         accounts add up to the whole balance over the same divisor, so the kind
-        of account doesn't matter. Someone still working may owe none from
-        their employer's plan (26 USC 401(a)(9)(C)), and someone whose spouse is
-        more than 10 years younger may use a table with larger divisors.
+        of account doesn't matter. Two people can owe less than we estimate
+        (_why_the_limit_can_be_higher). We hold them to the estimate too: the
+        inputs can't say what they owe, and past it the page could tell them to
+        withdraw money the conversion has already taken. So too for a workplace
+        plan, where the results list no minimum: a conversion still can't
+        include one.
         """
         person = self.person(who)
-        other = self.you if who == "spouse" else self.spouse
-        if person.earnings > 0 or (
-            other is not None
-            and other.birth_year - person.birth_year > JOINT_TABLE_AGE_GAP
-        ):
-            return None
         return cents(person.traditional_balance) - max(
             minimum_cents(person), cents(person.other_traditional_withdrawals)
         )
+
+    def _why_the_limit_can_be_higher(self, who: USDrawdownOwner) -> str:
+        """Sentences for the refusal, where the law may ask this person for a
+        smaller minimum than we estimate: an employer's plan can let someone
+        still working wait (26 USC 401(a)(9)(C)), and a spouse more than 10
+        years younger can mean larger divisors (26 CFR 1.401(a)(9)-5(c)(2)).
+        """
+        person = self.person(who)
+        other = self.you if who == "spouse" else self.spouse
+        they, theirs = ("they", "their") if who == "spouse" else ("you", "your")
+        why = ""
+        if person.earnings > 0:
+            why += (
+                f" If this money is in the plan at a job {they} still have, the plan "
+                f"may let {'them' if who == 'spouse' else 'you'} put off the minimum "
+                f"until {they} retire (26 USC 401(a)(9)(C)). We don’t count that, so "
+                f"{theirs} real limit may be higher."
+            )
+        if (
+            other is not None
+            and other.birth_year - person.birth_year > JOINT_TABLE_AGE_GAP
+        ):
+            younger = (
+                "you, who are more than 10 years younger, are"
+                if who == "spouse"
+                else "your spouse, who is more than 10 years younger, is"
+            )
+            why += (
+                f" If {younger} {theirs} only beneficiary, {theirs} minimum is smaller "
+                "than we estimate (26 CFR 1.401(a)(9)-9(d)), so "
+                f"{theirs} real limit is higher."
+            )
+        return why
 
     def uses_workplace_plan(self, who: USDrawdownOwner) -> bool:
         """Whether this person's draw, even one of $0, or their other withdrawals

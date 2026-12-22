@@ -53,6 +53,10 @@ _NO_IMPUTED_STATE_PENSION = Parameters(
 _INCOME_TOLERANCE = 0.01
 
 
+# A tax year's pay by the week is a 52nd of it, whatever day or two are left.
+DAYS_IN_52_WEEKS = 52 * 7
+
+
 @dataclass
 class UKYearInputs:
     """Per-path inputs for a single UK simulation year."""
@@ -73,10 +77,11 @@ class UKYearInputs:
     # age, for a caller whose year is not birthday to birthday (a single tax
     # year, say). Takes precedence over the birthday-based calculation.
     share_of_year_over_spa: float | None = None
-    # Weeks from the start of the year that the earnings cover, for a job that
-    # ends part way through it. NI is charged by the week, so the same pay in
-    # fewer weeks bears more. Only the Axiom backend takes less than 52.
-    weeks_worked: float = 52.0
+    # Days from the start of the year that the earnings are paid for, evenly,
+    # when a job ends part way through it. NI is charged by the week, so the
+    # same pay in fewer weeks bears more, and a last part week bears it on its
+    # own days' pay. Only the Axiom backend takes less than the 52 weeks.
+    days_worked: int = DAYS_IN_52_WEEKS
 
 
 @dataclass
@@ -211,7 +216,7 @@ def calculate_uk_tax(inputs: UKYearInputs) -> UKYearResults:
     Paths with identical incomes (common before retirement, or when no path
     holds a GIA) are sent to the engine once.
     """
-    if inputs.weeks_worked != 52.0:
+    if inputs.days_worked != DAYS_IN_52_WEEKS:
         raise ValueError("policyengine-uk-compiled charges NI on a full year's pay")
     rows = np.column_stack(
         [

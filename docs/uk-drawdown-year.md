@@ -53,12 +53,12 @@ The Personal Allowance comes off income in the order that gives the least tax
 orders give the same tax, we take the allowance off non-savings income first, as
 s.25(3A) will require from 2027/28.
 
-Earnings run evenly from 6 April to `employment_ends`, the last day of work, or
-through the year without one. National Insurance falls on each week's pay, so
-£20,000 earned by 30 September bears £1,109.60, not the £594.40 due on the same
-pay spread over the year. A job that ends in the first week counts as one
-week's pay. `employment_income` is what the job pays up to that
-day.
+Earnings run evenly by the day from 6 April to `employment_ends`, the last day
+of work, or through the year without one, at a 52nd a week. National Insurance
+falls on each week's pay, so £20,000 earned by 30 September bears £1,097.20, not
+the £594.40 due on the same pay spread over the year. A last week with fewer
+than seven days of work pays those days alone, so the weeks add up to the pay.
+`employment_income` is what the job pays up to that day.
 
 A quarter of each pot withdrawal comes tax free unless someone has already
 taken their tax-free cash, up to the Lump Sum Allowance. A one-off withdrawal
@@ -100,7 +100,7 @@ In each week it counts:
 | Regular withdrawals from a pot | In full as income, tax-free part included | DMG 85456, 85476 |
 | One-off withdrawals from a pot | As capital, and DWP values what's left again | DMG 85457-85458 |
 | An undrawn pot | The annuity it could buy at the age of the first eligible week, less regular withdrawals | Reg 18(2)-(3); DMG 85460 |
-| Earnings | Less the income tax they add and their NI, then less £5 a week, never below nothing, so their tax comes off no other income; in the weeks that start by the last day of work | Regs 17(10), 17ZA; Sch VI paras 5(a), 6; DMG 86038-86039, 86110, 86150 |
+| Earnings | Less the income tax they add, then less £5 a week, never below nothing, so their tax comes off no other income; no NI, since none is due on earnings paid after State Pension age (SSCBA 1992 s.6(3)); each week's own days of pay, up to the last day of work | Regs 17(1), 17(10), 17ZA; Sch VI paras 5(a), 6; DMG 86038-86039, 86110, 86150 |
 | Tax on other counted income | Taken off that income: income tax on non-savings income with earnings left out, with whatever allowance interest and dividends leave; a one-off draw's tax comes off the capital instead | Reg 17(10); ITA 2007 ss.16, 25(2), 35(2) |
 | Savings over £10,000 | £1 a week per £500 or part, at full value (DWP takes 10% off shares; the calculator doesn't) | Regs 15(6), 19 |
 | Actual interest and dividends | Not counted | Sch IV para 18 |

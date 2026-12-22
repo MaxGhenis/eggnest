@@ -118,9 +118,10 @@ class UKDrawdownYearInput(BaseModel):
         description=(
             "The last day of work, for a job that ends between 6 April 2026 and "
             "5 April 2027. Leave it out for a job that carries on. The earnings "
-            "are then spread from 6 April to that day, which sets National "
-            "Insurance, and Pension Credit counts none in a week that starts "
-            "after it (SI 2002/1792 Sch VI para 6). It changes nothing when "
+            "are then spread by the day from 6 April to that day, which sets "
+            "each week's National Insurance. Pension Credit counts each week's "
+            "own days of pay, and none in a week that starts after that day (SI "
+            "2002/1792 regs 17(1), 17ZA; Sch VI para 6). It changes nothing when "
             "employment_income is 0."
         ),
     )
@@ -342,10 +343,12 @@ class UKDrawdownPensionCreditWorking(BaseModel):
     earnings_counted: float = Field(
         description=(
             "Earnings counted in the first eligible week: less the income tax "
-            "they add on top of the other income and their NI, then less £5 (SI "
+            "they add on top of the other income, then less £5 (SI "
             "2002/1792 reg 17(10), Sch VI para 5(a); DMG 86038-86039, 86110), "
             "never below nothing, so tax on earnings comes off no other income. "
-            "Weeks that start after employment_ends count none (Sch VI para 6)."
+            "Weeks that start after employment_ends count none (Sch VI para 6). "
+            "No NI comes off, since none is due on earnings paid after State "
+            "Pension age (SSCBA 1992 s.6(3))."
         )
     )
     regular_pot_income: float = Field(description="Regular withdrawals from the pot.")
@@ -356,7 +359,7 @@ class UKDrawdownPensionCreditWorking(BaseModel):
         description=(
             "Income tax payable on the other income counted: the tax on "
             "non-savings income with earnings left out (reg 17(10)). Earnings' "
-            "own tax and NI come off earnings_counted instead."
+            "own tax comes off earnings_counted instead."
         )
     )
     deemed_income_first_week: float = Field(

@@ -22,9 +22,11 @@ Pension Credit counts, each week (SPC Act 2002 ss.15-16; SI 2002/1792):
 - For a pot past the qualifying age, the rate of annuity it could buy, less
   regular withdrawals already counted (reg 18(2)-(3); DMG 85460). Withdrawing
   less than that rate therefore doesn't raise Pension Credit.
-- Earnings less the income tax and NI they bear, then less £5 a week, and
-  never below nothing (reg 17(10); Sch VI para 5(a); DMG 86038-86039,
-  86110). They count until the last day of work. A job that ended before the
+- Earnings less the income tax they bear, then less £5 a week, and never
+  below nothing (reg 17(10); Sch VI para 5(a); DMG 86038-86039, 86110). NI
+  would come off too, but no week that Pension Credit covers starts before
+  State Pension age, and earnings paid after it bear none (SSCBA 1992
+  s.6(3)). They count until the last day of work. A job that ended before the
   first day someone qualifies counts for nothing (Sch VI para 6; DMG 86150),
   and one that ends later stops counting then (reg 17ZA).
 - Less the income tax payable on the rest of that income (reg 17(10)).
@@ -89,7 +91,12 @@ from .state_pension_age import (
     share_of_period_from,
     state_pension_age_date,
 )
-from .tax_uk import AXIOM_UK_TAX_ENGINE, UKYearInputs, UKYearResults
+from .tax_uk import (
+    AXIOM_UK_TAX_ENGINE,
+    DAYS_IN_52_WEEKS,
+    UKYearInputs,
+    UKYearResults,
+)
 
 WEEKS_IN_YEAR = 52
 # Births from here have the same State Pension age whatever their sex (Pensions
@@ -442,7 +449,7 @@ class _TaxSplit:
     the income Pension Credit counts, each a year."""
 
     tax: UKYearResults
-    # Income tax earnings add on top of the other income, and their NI.
+    # Income tax earnings add on top of the other income.
     on_earnings: np.ndarray
     # Income tax on the other non-savings income: the State Pension, other
     # pensions and the taxable part of a pot draw.
@@ -468,19 +475,20 @@ class _Calculation:
                 for week in range(WEEKS_IN_YEAR)
             ]
         )
-        # Earnings run from 6 April to the last day of work, a share of the 52
-        # weeks by days as the State Pension is, and count in the weeks that
-        # start by then. No eligible week does where the job ended before the
-        # qualifying date, so none counts (SI 2002/1792 Sch VI para 6). A job
-        # that ends in the first week still pays a week's wage, not a share of
-        # one at a higher weekly rate.
+        # Earnings run evenly by the day from 6 April to the last day of work,
+        # and each week's pay is its own days' (SI 2002/1792 reg 17(1)). The
+        # last week can hold fewer than seven: the smaller final payment counts
+        # whole, for a period as long as the ones before it (reg 17ZA(2)(a)).
+        # So the weeks add up to the pay, and none after the last day counts,
+        # nor any week where the job ended before the qualifying date (Sch VI
+        # para 6). A job through the year pays a 52nd in each week.
         last_day = inputs.employment_ends or next_tax_year - timedelta(days=1)
-        days_worked = (last_day - self.tax_year_start).days + 1
-        self.weeks_worked = max(
-            1.0,
-            WEEKS_IN_YEAR * days_worked / (next_tax_year - self.tax_year_start).days,
+        self.days_worked = min(
+            (last_day - self.tax_year_start).days + 1, DAYS_IN_52_WEEKS
         )
-        self.working = 7 * np.arange(WEEKS_IN_YEAR) < days_worked
+        self.days_paid_by_week = np.clip(
+            self.days_worked - 7 * np.arange(WEEKS_IN_YEAR), 0, 7
+        )
         # Births from 6 December 1953 have one State Pension age for both
         # sexes; anyone born earlier passed both before 2026/27, so the
         # female schedule gives everyone's share of the year.
@@ -538,7 +546,7 @@ class _Calculation:
                 ),
                 birth_date=inputs.birth_date,
                 share_of_year_over_spa=self.share_over_spa,
-                weeks_worked=self.weeks_worked,
+                days_worked=self.days_worked,
             )
         )
         # To a millionth of a pound, so amounts the law makes equal compare
@@ -549,7 +557,9 @@ class _Calculation:
         """The year's tax at each taxable draw, split as reg 17(10) needs.
 
         Earnings carry the income tax they add, the engine's tax on
-        non-savings income less the same with no earnings, and their NI.
+        non-savings income less the same with no earnings. Their NI falls on
+        the weeks before State Pension age, none of which Pension Credit
+        covers (SSCBA 1992 s.6(3)), so it comes off no counted week.
         The other income carries the engine's tax on non-savings income with
         no earnings. Those rows ride in the same engine run as the year's
         own, so earnings add no run.
@@ -558,7 +568,7 @@ class _Calculation:
         earnings = self.inputs.employment_income
         if earnings <= 0:
             tax = self._tax(taxable_draw)
-            return _TaxSplit(tax, np.asarray(tax.employee_ni), _non_savings_tax(tax))
+            return _TaxSplit(tax, np.zeros(n), _non_savings_tax(tax))
         both = self._tax(
             np.concatenate([taxable_draw, taxable_draw]),
             np.concatenate([np.full(n, earnings), np.zeros(n)]),
@@ -567,7 +577,7 @@ class _Calculation:
         without_earnings = _non_savings_tax(both)[n:]
         return _TaxSplit(
             tax,
-            _non_savings_tax(tax) - without_earnings + tax.employee_ni,
+            _non_savings_tax(tax) - without_earnings,
             without_earnings,
         )
 
@@ -596,7 +606,7 @@ class _Calculation:
         regular = _is_regular_pot_draw(inputs)
         one_off = _is_one_off_pot_draw(inputs)
 
-        # Reg 17(10) disregards the tax and NI payable on income Pension
+        # Reg 17(10) disregards the tax payable on income Pension
         # Credit counts: the State Pension, other pensions, regular
         # withdrawals and earnings, all of it non-savings income. Interest and
         # dividends aren't counted and sit on top of it (ITA 2007 s.16), but
@@ -606,7 +616,7 @@ class _Calculation:
         # 2027/28. So the tax is what the engine charges on non-savings income
         # in the full calculation.
         #
-        # Earnings count net of the tax and NI deducted from them, and then
+        # Earnings count net of the tax deducted from them, and then
         # less £5 a week (DMG 86038-86039, 86110; Sch VI para 5(a)), never
         # below nothing, so tax on earnings the disregard covers comes off no
         # other income. The law doesn't say which income a pound of
@@ -647,13 +657,13 @@ class _Calculation:
         regular_pot_income = draws if regular else np.zeros(n)
         notional = np.maximum(annuity - regular_pot_income, 0.0)
         # A row for each draw, a column for each week.
-        earnings_counted = np.outer(
-            np.maximum(
-                (inputs.employment_income - on_earnings) / self.weeks_worked
-                - _EARNINGS_DISREGARD_WEEKLY,
-                0.0,
-            ),
-            self.working,
+        earnings_counted = np.maximum(
+            np.outer(
+                (inputs.employment_income - on_earnings) / self.days_worked,
+                self.days_paid_by_week,
+            )
+            - _EARNINGS_DISREGARD_WEEKLY,
+            0.0,
         )
         other_counted = (
             inputs.state_pension

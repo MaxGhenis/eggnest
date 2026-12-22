@@ -56,7 +56,8 @@ Invariants held for every input:
   conversion is accepted exactly when the balance less it still covers the
   larger of the minimum and the other withdrawals, so whatever we accept
   leaves enough to take the minimum (round 2 A1). Wages, or a spouse more
-  than 10 years younger, can lower the minimum, so neither is refused.
+  than 10 years younger, can lower what the law asks, but not this limit
+  (round 3): the refusal says so instead.
 - The chosen and no-draw outcomes are points of the sweep, and the account
   left is what the source holds for the draw, less the draw. For a
   traditional draw that is the owner's balance less their other traditional
@@ -1587,8 +1588,9 @@ def test_a_conversion_that_leaves_less_than_the_minimum_is_refused(
     (error,) = refused.value.errors()
     assert error["msg"] == (
         f"Value error, Your Roth conversion (${conversion:,.2f}) leaves too little "
-        f"for your 2026 required minimum (${minimum}), which can’t go into a Roth IRA "
-        f"(26 CFR 1.408A-4). Enter a conversion of at most ${most}."
+        "for your 2026 required minimum, which can’t go into a Roth IRA "
+        f"(26 CFR 1.408A-4). We estimate the minimum at ${minimum}. Enter a "
+        f"conversion of at most ${most}."
     )
     allowed = _converting(float(most.replace(",", "")), **you)
     assert allowed.you.roth_conversion == float(most.replace(",", ""))
@@ -1605,37 +1607,88 @@ def test_a_spouses_conversion_is_refused_in_the_spouses_words():
         _inputs(**couple, spouse={**spouse, "roth_conversion": 255_000.0})
     message = refused.value.errors()[0]["msg"]
     assert "Your spouse’s Roth conversion ($255,000.00) leaves too little" in message
-    assert "for their 2026 required minimum ($10,000.00)" in message
+    assert "for their 2026 required minimum, which can’t go into" in message
+    assert "We estimate the minimum at $10,000.00." in message
 
 
-def test_a_conversion_is_refused_only_where_the_minimum_is_ours():
-    """Other withdrawals that cover the minimum leave the rest to convert.
-    Nobody under 73 owes one. Someone still working can owe less, since their
-    employer's plan can wait (26 USC 401(a)(9)(C)), and so can someone whose
-    spouse is more than 10 years younger (26 CFR 1.401(a)(9)-5(c)(2)); 10 years
-    exactly isn't more."""
+def test_withdrawals_that_cover_the_minimum_leave_the_rest_to_convert():
+    """And nobody under 73 owes a minimum."""
     covered = {"other_traditional_withdrawals": 10_000.0}
     assert _converting(245_000.0, **covered)
     with pytest.raises(ValidationError, match="more than your traditional balance"):
         _converting(245_000.01, **covered)
     assert _converting(255_000.0, birth_year=1959)
-    assert _converting(255_000.0, earnings=20_000.0)
 
-    def couple(spouse_born: int) -> USDrawdownYearInput:
-        return _inputs(
-            filing_status="married_filing_jointly",
-            you={
-                "birth_year": 1950,
-                "traditional_balance": 255_000.0,
-                "roth_conversion": 255_000.0,
-            },
-            spouse={"birth_year": spouse_born},
-            draw_amount=0.0,
-        )
 
-    assert couple(1961)
-    with pytest.raises(ValidationError, match="leaves too little"):
-        couple(1960)
+WAIT = (
+    " If this money is in the plan at a job {0} still have, the plan may let {1} put "
+    "off the minimum until {0} retire (26 USC 401(a)(9)(C)). We don’t count that, so "
+    "{2} real limit may be higher."
+)
+YOUR_SPOUSE = (
+    " If your spouse, who is more than 10 years younger, is your only beneficiary, "
+    "your minimum is smaller than we estimate (26 CFR 1.401(a)(9)-9(d)), so your "
+    "real limit is higher."
+)
+YOU = (
+    " If you, who are more than 10 years younger, are their only beneficiary, their "
+    "minimum is smaller than we estimate (26 CFR 1.401(a)(9)-9(d)), so their real "
+    "limit is higher."
+)
+YOURS = WAIT.format("you", "you", "your")
+THEIRS = WAIT.format("they", "them", "their")
+
+
+@pytest.mark.parametrize(
+    ("you", "spouse", "why"),
+    [
+        ({"birth_year": 1952, "earnings": 1.0}, None, YOURS),
+        ({"birth_year": 1950}, {"birth_year": 1961}, YOUR_SPOUSE),
+        # 10 years exactly isn't more (26 CFR 1.401(a)(9)-5(c)(2)).
+        ({"birth_year": 1950}, {"birth_year": 1960}, ""),
+        (
+            {"birth_year": 1950, "earnings": 1.0},
+            {"birth_year": 1961},
+            YOURS + YOUR_SPOUSE,
+        ),
+        # The converter's own wages and age gap count, not the other spouse's.
+        ({"birth_year": 1952}, {"birth_year": 1952, "earnings": 1.0}, ""),
+        ({"birth_year": 1950}, {"birth_year": 1939}, ""),
+    ],
+)
+@pytest.mark.parametrize("converter", ["you", "spouse"])
+def test_wages_or_a_much_younger_spouse_change_the_message_not_the_limit(
+    you, spouse, why, converter
+):
+    """Someone still working may be able to wait (26 USC 401(a)(9)(C)), and a
+    spouse more than 10 years younger can mean larger divisors, but the inputs
+    can't say what either owes. With $1 of wages we once let a whole $255,000 IRA
+    convert, then said to withdraw the minimum from what was left of it
+    (round 3)."""
+    converting = {**you, "traditional_balance": 255_000.0, "roth_conversion": 255_000.0}
+    if converter == "you":
+        people = {"you": converting, "spouse": spouse}
+    else:
+        people = {"you": spouse or {"birth_year": 1952}, "spouse": converting}
+        why = why.replace(YOURS, THEIRS).replace(YOUR_SPOUSE, YOU)
+    joint = people["spouse"] is not None
+    values = {
+        "filing_status": "married_filing_jointly" if joint else "single",
+        "draw_source": "roth",
+        "draw_owner": converter,
+        "draw_amount": 0.0,
+    }
+    with pytest.raises(ValidationError) as refused:
+        _inputs(**people, **values)
+    message = refused.value.errors()[0]["msg"]
+    limit = message.split("Enter a conversion of at most $")[1]
+    most, sentence_end, rest = limit.partition(".")
+    assert rest[2:] == "." + why
+    most = float(f"{most}.{rest[:2]}".replace(",", ""))
+    people[converter] = {**converting, "roth_conversion": most}
+    result = _run(_inputs(**people, **values))
+    (minimum,) = [m for m in result.required_minimums if m.person == converter]
+    assert 255_000.0 - most == pytest.approx(minimum.amount, abs=0.001)
 
 
 @pytest.mark.parametrize("account", ["ira", "workplace_plan"])
@@ -1737,6 +1790,12 @@ def test_whatever_conversion_we_accept_leaves_enough_for_the_minimum(
     tenths = _DIVISOR_TENTHS[age]
     minimum = (20 * balance + tenths) // (2 * tenths)
     other = data.draw(st.one_of(st.just(0), st.integers(0, balance)))
+    # Neither wages nor a much younger spouse lifts the limit (round 3).
+    earnings = data.draw(st.sampled_from([0.0, 0.01, 20_000.0]))
+    spouse = data.draw(
+        st.none()
+        | st.builds(lambda born: {"birth_year": born}, st.integers(1906, 1961))
+    )
     most = balance - max(minimum, other)
     conversion = data.draw(
         st.one_of(st.just(most), st.just(most + 1), st.integers(0, balance))
@@ -1749,7 +1808,10 @@ def test_whatever_conversion_we_accept_leaves_enough_for_the_minimum(
                 "traditional_balance": _from_cents(balance),
                 "other_traditional_withdrawals": _from_cents(other),
                 "roth_conversion": _from_cents(conversion),
+                "earnings": earnings,
             },
+            spouse=spouse,
+            filing_status="married_filing_jointly" if spouse else "single",
             draw_amount=0.0,
         )
 
@@ -2588,10 +2650,17 @@ def test_the_pension_fields_say_which_pensions_each_state_favors():
     )
     rules = {
         "Alabama": ("any defined benefit pension", "private employer", "810-3-19-.04"),
-        "Idaho": ("only a CSRS", "military retired pay", "63-3022A(1)"),
+        "Idaho": (
+            "only a CSRS",
+            "military retired pay",
+            "retired Idaho city police officer's PERSI pension for work outside Social",
+            "63-3022A(1)",
+        ),
         "Massachusetts": ("no income tax", "doesn't tax Massachusetts's public"),
         "Minnesota": (
-            "only military retired pay (Minn. Stat. 290.0132 subd. 21)",
+            "only military retired pay (Minn. Stat. 290.0132 subd. 21, which "
+            "exempts it in full, though we apply the public pension limit of "
+            "subd. 34)",
             "didn't pay into Social Security",
             "subd. 34(c)",
         ),
@@ -2662,10 +2731,15 @@ def test_north_carolina_and_louisiana_carry_their_own_caveats():
     you = {"birth_year": 1955, "traditional_balance": 100_000.0}
     for pension in ("pension_income", "government_pension_income"):
         (bailey,) = found("105-153.5(b)(5)", state="NC", you={**you, pension: 1.0})
-        assert "five years of service by August 12, 1989" in bailey
+        # Service counts as of the day; signing up had to come before it.
+        assert "five years of service as of August 12, 1989" in bailey
+        assert "457 plans if they signed up before that date" in bailey
         assert "105-153.5(b)(5a)" in bailey
     assert found("105-153.5", state="NC", you=you, draw_account="workplace_plan")
     assert not found("105-153.5", state="NC", you=you)
+    # A conversion from an exempt plan is exempt too (NCDOR's Bailey page).
+    (moved,) = found("105-153.5", state="NC", you={**you, "roth_conversion": 1.0})
+    assert "withdrawals and Roth conversions from the state’s own" in moved
     (exemption,) = found("47:44.1(A)", state="LA", you=you)
     assert "$12,000" in exemption and "Roth conversions" in exemption
     converting = {**you, "roth_conversion": 12_000.0}
@@ -2675,10 +2749,25 @@ def test_north_carolina_and_louisiana_carry_their_own_caveats():
     assert not found("47:44.1", state="LA", you=pension_only, draw_amount=0.0)
 
 
+def test_minnesota_says_military_retired_pay_is_taxed_too_high():
+    """Minnesota exempts it (Minn. Stat. 290.0132 subd. 21), and the field it
+    goes in gets only the capped subtraction of subd. 34 (round 3)."""
+
+    def found(state: str, **you) -> list[str]:
+        inputs = _inputs(state=state, you={"birth_year": 1955, **you}, draw_amount=0.0)
+        return [c for c in caveats_for(inputs) if "military" in c]
+
+    (military,) = found("MN", government_pension_income=50_000.0)
+    assert "subd. 21" in military and "lower than we show" in military
+    assert not found("MN", pension_income=50_000.0)
+    assert not found("WI", government_pension_income=50_000.0)
+
+
 def test_new_yorks_caveats_follow_plans_and_annuities():
-    """New York's $20,000 exclusion covers only periodic payments from a
-    workplace plan, and no annuity bought outside a retirement plan (N.Y. Tax
-    Law 612(c)(3-a); 20 NYCRR 112.3(c)(2)(i)(b), (c)). Payments from the
+    """New York's $20,000 exclusion covers only periodic payments from an
+    employer's plan, any payment from a self-employed person's own, and no
+    annuity bought outside a retirement plan (N.Y. Tax Law 612(c)(3-a); 20
+    NYCRR 112.3(c)(2)(i)(b), (c), (ii)). Payments from the
     federal Thrift Savings Plan or a plan a New York government employer paid
     into are exempt, lump sums included (612(c)(3); 112.3(c)(1)(i);
     TSB-A-17(1)I). We tax every workplace withdrawal and give the exclusion to
@@ -2692,6 +2781,8 @@ def test_new_yorks_caveats_follow_plans_and_annuities():
     (periodic,) = found(plan)
     for words in (
         "up to $20,000 a year of regular payments",
+        "the plan of someone who works for themselves, such as a Keogh",
+        "112.3(c)(2)(ii)",
         "Thrift Savings Plan",
         "TSB-A-17(1)I",
     ):
@@ -3003,6 +3094,96 @@ def test_a_workplace_plan_leaves_the_minimum_out_even_for_no_draw(who):
     assert f"for {whose} draw. " in draw_only
     # Nobody under 73 owes a minimum to leave out.
     assert caveats(birth_year=1959) == []
+
+
+@pytest.mark.parametrize(
+    "unused",
+    [
+        # The form keeps the kind of account after the draw moves elsewhere,
+        # and after the other withdrawals are cleared.
+        {"draw_source": "roth", "draw_account": "workplace_plan"},
+        {"draw_source": "cash", "draw_account": "workplace_plan"},
+        {"other_withdrawals_account": "workplace_plan"},
+    ],
+)
+def test_a_workplace_plan_nobody_draws_from_leaves_the_minimum_in(unused):
+    unused = dict(unused)
+    other = {key: unused.pop(key) for key in list(unused) if key.startswith("other_")}
+    you = {"birth_year": 1952, "traditional_balance": 255_000.0, **other}
+    inputs = _inputs(you=you, draw_amount=0.0, **unused)
+    result = _run(inputs)
+    (minimum,) = result.required_minimums
+    assert (minimum.amount, minimum.shortfall) == (10_000.0, 10_000.0)
+    assert not [c for c in caveats_for(inputs, result) if "workplace plan for" in c]
+
+
+@pytest.mark.parametrize("who", ["you", "spouse"])
+@pytest.mark.parametrize("account", ["ira", "workplace_plan"])
+def test_someone_still_working_is_told_their_plan_may_let_them_wait(who, account):
+    """26 USC 401(a)(9)(C); 26 CFR 1.401(a)(9)-2(b). Someone drawing from the
+    plan itself, whom the wait fits best, heard nothing of it (round 3)."""
+
+    def waits(**person) -> list[str]:
+        saver = {
+            "birth_year": 1950,
+            "traditional_balance": 255_000.0,
+            "earnings": 40_000.0,
+            **person,
+        }
+        other = {"birth_year": 1960, "earnings": 40_000.0}
+        inputs = _inputs(
+            filing_status="married_filing_jointly",
+            you=saver if who == "you" else other,
+            spouse=other if who == "you" else saver,
+            draw_owner=who,
+            draw_account=account,
+            draw_amount=0.0,
+        )
+        return [c for c in caveats_for(inputs, _run(inputs)) if "allows a delay" in c]
+
+    works = (
+        "you still work for the employer whose plan holds part of your balance, and own"
+        if who == "you"
+        else "your spouse still works for the employer whose plan holds part of their "
+        "balance, and owns"
+    )
+    whole = ", and we figure the minimum on the whole balance"
+    assert waits() == [
+        f"If {works} 5% or less of the business, and the plan allows a delay, that "
+        "plan’s minimum can wait until April 1 of the year after retirement (26 USC "
+        "401(a)(9)(C)). IRAs get no such delay"
+        f"{whole if account == 'ira' else ''}."
+    ]
+    assert waits(earnings=0.0) == []
+    assert waits(birth_year=1959) == []
+
+
+@pytest.mark.parametrize("state", ["NY", "NC"])
+def test_one_spouses_plan_beside_the_others_withdrawals_names_no_plan(state):
+    """Your plan is empty and your spouse's withdrawals come from an IRA, so
+    nobody withdraws from a plan (round 3)."""
+
+    def named(balance: float) -> list[str]:
+        inputs = _inputs(
+            state=state,
+            filing_status="married_filing_jointly",
+            you={"birth_year": 1960, "traditional_balance": balance},
+            spouse={
+                "birth_year": 1960,
+                "traditional_balance": 50_000.0,
+                "other_traditional_withdrawals": 5_000.0,
+            },
+            draw_account="workplace_plan",
+            draw_amount=0.0,
+        )
+        return [
+            c
+            for c in caveats_for(inputs)
+            if "from a workplace plan in New York" in c or "401(k) and 457" in c
+        ]
+
+    assert named(0.0) == []
+    assert len(named(50_000.0)) == 1
 
 
 @pytest.mark.parametrize("who", ["you", "spouse"])

@@ -994,7 +994,8 @@ export const PENSION_LABEL = "Pensions and annuities";
  * the pensions the state's law exempts:
  * - Alabama: defined benefit plans, private ones too (Ala. Admin. Code
  *   810-3-19-.04(1)).
- * - Idaho: Idaho Code 63-3022A(1). The PERSI Base Plan and FERS don't qualify.
+ * - Idaho: Idaho Code 63-3022A(1). FERS doesn't qualify, nor a
+ *   PERSI pension except a police officer's (subsection (1)(a)(iii)(2), (3)).
  * - Massachusetts: M.G.L. c. 62 s. 2(a)(2)(E), and DOR's page on out-of-state
  *   government pensions.
  * - Minnesota: Minn. Stat. 290.0132 subds. 21 and 34(c).
@@ -1007,13 +1008,13 @@ const STATE_PENSIONS: Record<string, { label?: string; hint: string }> = {
     hint: "Any defined benefit pension, from a government or a private employer. Alabama doesn’t tax them.",
   },
   ID: {
-    hint: `Only a CSRS or older Foreign Service annuity, military retired pay, or a pension from Idaho’s firefighters’ fund or a closed city police fund. Enter FERS, PERSI and other pensions under ${PENSION_LABEL}.`,
+    hint: `Only a CSRS or older Foreign Service annuity, military retired pay, a pension from Idaho’s firefighters’ fund or a closed city police fund, or a retired Idaho city police officer’s PERSI pension for work outside Social Security. Idaho says PERSI’s Base Plan doesn’t qualify. Enter FERS, other PERSI and all other pensions under ${PENSION_LABEL}.`,
   },
   MA: {
     hint: `Pensions from the federal government, from Massachusetts and its local governments, or from another state that has no income tax or doesn’t tax Massachusetts’s public pensions. Enter other states’ pensions under ${PENSION_LABEL}.`,
   },
   MN: {
-    hint: `Only military retired pay, or a pension from government work that didn’t pay into Social Security or from a state that exempts Minnesota’s pensions. Enter FERS and other pensions under ${PENSION_LABEL}.`,
+    hint: `Only military retired pay, or a pension from government work that didn’t pay into Social Security or from a state that exempts Minnesota’s pensions. Minnesota doesn’t tax military retired pay, but we apply its limit for public pensions, so the tax we show can be too high. Enter FERS and other pensions under ${PENSION_LABEL}.`,
   },
   MO: {
     hint: "Pensions from the federal government or from any state or local government. Missouri taxes another state’s government pension as it does its own.",

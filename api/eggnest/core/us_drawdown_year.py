@@ -257,8 +257,10 @@ def _assumptions(
             "and taxable_401k_distributions taken out of the income New York's "
             "$20,000 pension exclusion covers "
             "(gov.states.ny.tax.income.agi.subtractions.pension_exclusion.sources), "
-            "since it covers only periodic payments from a workplace plan (N.Y. "
-            "Tax Law 612(c)(3-a); 20 NYCRR 112.3(c)(2)(i)(b))"
+            "since it covers only periodic payments from an employer's plan (N.Y. "
+            "Tax Law 612(c)(3-a); 20 NYCRR 112.3(c)(2)(i)(b)); it covers any "
+            "payment from a self-employed person's own plan (112.3(c)(2)(ii)), "
+            "which the inputs don't tell apart, so those are taxed too"
         ),
         "household_income_owner": (
             "split evenly between the spouses on a joint return; the filer otherwise"
@@ -396,7 +398,10 @@ def _state_tax_caveats(inputs: USDrawdownYearInput) -> list[str]:
     withdraws = (
         inputs.draw_source == "traditional" and source_balance(inputs) > 0
     ) or any(person.other_traditional_withdrawals > 0 for _, person in people)
-    from_plan = withdraws and any(inputs.uses_workplace_plan(who) for who, _ in people)
+    from_plan = (
+        inputs.draws_from_workplace_plan(inputs.draw_owner)
+        and source_balance(inputs) > 0
+    ) or any(person.withdraws_from_workplace_plan for _, person in people)
     # A conversion is taxed as a withdrawal from a traditional account.
     converts = any(person.roth_conversion > 0 for _, person in people)
     if (
@@ -411,18 +416,24 @@ def _state_tax_caveats(inputs: USDrawdownYearInput) -> list[str]:
         caveats.append(
             "Louisiana leaves out $12,000 of each person’s retirement income from age 65, rising with prices from 2026 (La. R.S. 47:44.1(A)), and its tax form counts IRA and workplace plan withdrawals and Roth conversions. PolicyEngine-US leaves it out of pensions only, so your state tax can be lower than we show."
         )
-    if inputs.state == "NC" and (has_pension or from_plan):
+    if inputs.state == "NC" and (has_pension or from_plan or converts):
         caveats.append(
-            "North Carolina doesn’t tax a pension from the federal government, the state or its local governments if the retiree had five years of service by August 12, 1989, or withdrawals from the state’s own 401(k) and 457 plans if they had signed up by then (N.C. Gen. Stat. 105-153.5(b)(5)). Nor does it tax military retired pay after 20 years of service or a medical retirement (105-153.5(b)(5a)). We tax all of these, so your state tax can be lower than we show."
+            "North Carolina doesn’t tax a pension from the federal government, the state or its local governments if the retiree had five years of service as of August 12, 1989, or withdrawals and Roth conversions from the state’s own 401(k) and 457 plans if they signed up before that date (N.C. Gen. Stat. 105-153.5(b)(5)). Nor does it tax military retired pay after 20 years of service or a medical retirement (105-153.5(b)(5a)). We tax all of these, so your state tax can be lower than we show."
+        )
+    if inputs.state == "MN" and any(
+        person.government_pension_income > 0 for _, person in people
+    ):
+        caveats.append(
+            "Minnesota doesn’t tax military retired pay, unless you claim its credit for past military service (Minn. Stat. 290.0132 subd. 21). We give it only the state’s limited subtraction for public pensions (subd. 34), so if any of your government pensions are military, your state tax can be lower than we show."
         )
     if inputs.state == "NY":
         if from_plan:
             caveats.append(
-                "We tax every withdrawal from a workplace plan in New York as a one-off. The state leaves out up to $20,000 a year of regular payments from a plan (N.Y. Tax Law 612(c)(3-a)), so if yours are regular, your tax can be lower than we show. It leaves out every payment, lump sums included, from the federal Thrift Savings Plan or a plan your New York government employer paid into (N.Y. Tax Law 612(c)(3); 20 NYCRR 112.3(c)(1)(i); TSB-A-17(1)I), and we tax those too."
+                "We tax every withdrawal from a workplace plan in New York as a one-off. The state leaves out up to $20,000 a year of regular payments from a plan, and of any payment from the plan of someone who works for themselves, such as a Keogh, unless special lump-sum averaging taxes it (N.Y. Tax Law 612(c)(3-a); 20 NYCRR 112.3(c)(2)(ii)), so if either is yours, your tax can be lower than we show. It leaves out every payment, lump sums included, from the federal Thrift Savings Plan or a plan your New York government employer paid into (N.Y. Tax Law 612(c)(3); 20 NYCRR 112.3(c)(1)(i); TSB-A-17(1)I), and we tax those too."
             )
         if converts:
             caveats.append(
-                "New York leaves out up to $20,000 a year of money converted from a traditional IRA (N.Y. Tax Law 612(c)(3-a); TSB-M-98(7)I), and we treat every Roth conversion as one. It taxes a one-off conversion from a workplace plan in full (20 NYCRR 112.3(c)(2)(i)(b)), unless it leaves out everything that plan pays, so if yours comes from a workplace plan, your tax can be higher than we show."
+                "New York leaves out up to $20,000 a year of money converted from a traditional IRA (N.Y. Tax Law 612(c)(3-a); TSB-M-98(7)I), and we treat every Roth conversion as one. It taxes a one-off conversion from an employer’s plan in full (20 NYCRR 112.3(c)(2)(i)(b)), unless it leaves out everything that plan pays, so if yours comes from an employer’s plan, your tax can be higher than we show."
             )
         if any(person.pension_income > 0 for _, person in people):
             caveats.append(
@@ -618,6 +629,20 @@ def caveats_for(
         caveats.append(
             f"You chose a workplace plan for {whose} {chosen}. Each workplace plan can owe its own required minimum, and one traditional balance can’t tell us what each owes, so we leave out {whose} minimum, any shortfall and the excise tax, whatever amount you draw."
         )
+    estimated = {minimum.person for minimum in minimums}
+    for who, person in inputs.people:
+        if minimum_cents(person) <= 0 or person.earnings <= 0:
+            continue
+        if who not in estimated and not inputs.uses_workplace_plan(who):
+            continue
+        if who == "spouse":
+            works = "your spouse still works for the employer whose plan holds part of their balance, and owns"
+        else:
+            works = "you still work for the employer whose plan holds part of your balance, and own"
+        caveat = f"If {works} 5% or less of the business, and the plan allows a delay, that plan’s minimum can wait until April 1 of the year after retirement (26 USC 401(a)(9)(C)). IRAs get no such delay"
+        if who in estimated:
+            caveat += ", and we figure the minimum on the whole balance"
+        caveats.append(f"{caveat}.")
     if minimums:
         caveats.append(
             "We figure required minimum distributions from the IRS Uniform Lifetime Table, as if each person’s whole traditional balance sat in their own traditional IRAs. You can take that minimum from any traditional IRA you own, but not from a Roth IRA, an inherited IRA or a workplace plan. A 403(b)’s minimum can come from any of your own 403(b)s, and each 401(k) or other employer plan must pay out its own (26 CFR 1.408-8(e); 1.403(b)-6(e)(7); 1.401(a)(9)-1(a)(2))."
@@ -628,16 +653,6 @@ def caveats_for(
             if any(minimum.roth_conversion > 0 for minimum in first_years):
                 caveat += f" To convert to a Roth IRA in {inputs.tax_year}, you need to take the minimum first, with no wait (26 CFR 1.408A-4 Q&A-6)."
             caveats.append(caveat)
-        for minimum in minimums:
-            if inputs.person(minimum.person).earnings <= 0:
-                continue
-            if minimum.person == "spouse":
-                who = "your spouse still works for the employer whose plan holds part of their balance, and owns"
-            else:
-                who = "you still work for the employer whose plan holds part of your balance, and own"
-            caveats.append(
-                f"If {who} 5% or less of the business, and the plan allows a delay, that plan’s minimum can wait until April 1 of the year after retirement (26 USC 401(a)(9)(C)). IRAs get no such delay, and we figure the minimum on the whole balance."
-            )
         if inputs.spouse is not None:
             # How much older each owner is than the other, in years at the end
             # of the tax year.

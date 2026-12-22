@@ -437,14 +437,14 @@ describe("UKDrawdownPage", () => {
     await openPage();
     edit("Earnings", "4800");
     expect(
-      screen.getByRole("row", { name: "Earnings after their tax and NI, less £5 a week £87.31" }),
+      screen.getByRole("row", { name: "Earnings after their tax, less £5 a week £87.31" }),
     ).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Last day of work, if before 6 April 2027"), {
       target: { value: "2026-09-30" },
     });
     expect(
       screen.getByRole("row", {
-        name: "Earnings until 30 September 2026, after their tax and NI, less £5 a week £87.31",
+        name: "Earnings until 30 September 2026, after their tax, less £5 a week £87.31",
       }),
     ).toBeInTheDocument();
   });

@@ -154,7 +154,7 @@ function PensionCreditWorking({ run, inputs }: { run: UKDrawdownRun; inputs: UKD
       working.state_pension,
     ],
     ["Other pensions and annuities", working.other_pension_income],
-    [`Earnings${until} after their tax and NI, less £5 a week`, working.earnings_counted],
+    [`Earnings${until} after their tax, less £5 a week`, working.earnings_counted],
     ["Regular withdrawals from your pot", working.regular_pot_income],
     ["Income DWP assumes your pot could also pay", working.notional_pot_income],
     ["Less tax on your pensions", -working.tax_deducted],
