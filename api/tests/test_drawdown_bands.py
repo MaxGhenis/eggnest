@@ -35,6 +35,11 @@ with three more evaluations at most:
   edge lands within £1 of either end of a jump. (A gap between two jumps,
   and a sweep under £1 in all, would be exempt; these series have one jump
   and run to £20,000 or more.)
+- Float noise of a billionth in the fitted lines, which once parted a Mac's
+  rows from Linux's, moves no edge, jump or evaluated draw, on changes of rate
+  at thirds and halves of a cent, where a series strays from its line by exactly
+  the tolerance or two lines cross on a half cent (issue #38). The noise is
+  added here to np.polyfit's result: no test compares two platforms.
 - A change of rate a whole pound below the sweep's top keeps its edge,
   though as floats the two draws can sit a hair under £1 apart (1,024.07 -
   1,023.07 = 0.99999999999989): pin_changes measures each edge's distance
@@ -54,6 +59,9 @@ Before pin_changes, the UK calculator looks again around crowded jumps:
 """
 
 from __future__ import annotations
+
+import itertools
+from contextlib import contextmanager
 
 import numpy as np
 import pytest
@@ -200,6 +208,67 @@ def _pin(series, draws: np.ndarray):
 
 _FINE = _cents(np.linspace(0.0, 20_000.0, 481))  # a 24th of £1,000
 _PER_POUND = st.sampled_from([0.0, 0.15, 0.2, 0.3, 0.4, 0.45, 0.6])
+
+
+@contextmanager
+def noisy_fits(noise: float):
+    """np.polyfit with its lines moved up and down by ``noise`` in turn."""
+    fit, signs = np.polyfit, itertools.cycle([1.0, -1.0])
+
+    def noisy(x, y, degree):
+        rate, value = fit(x, y, degree)
+        return rate, value + noise * next(signs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(np, "polyfit", noisy)
+        yield
+
+
+def _kinked_at(at: float, before: float, after: float):
+    """A series, not rounded, that changes rate once."""
+    return lambda points: (
+        before * np.asarray(points, dtype=float)
+        + (after - before) * np.maximum(np.asarray(points, dtype=float) - at, 0.0)
+    )
+
+
+def _placed(series, noise: float):
+    """The edges, the jumps and the draws they rest on, with noisy fits."""
+    values = series(_FINE)
+    with noisy_fits(noise):
+        edges, jumps, rests_on = pin_changes(
+            _FINE,
+            values,
+            edges_between_jumps(_FINE, [(values, 1.0)], [], 1.0),
+            [],
+            series,
+            tolerance=0.05,
+            step_min=1.0,
+            min_width=1.0,
+        )
+    return edges, jumps, rests_on.tolist()
+
+
+@pytest.mark.parametrize("noise", [0.0, 1e-9, -1e-9])
+def test_a_gap_of_exactly_the_tolerance_counts_as_off_the_line(noise):
+    """Issue #38: 15p a pound turns to 30p a third of a cent short of
+    10,000.67, so at 10,001.00 the series lies 15p x 1/3 = 5p from the 15p
+    line, the tolerance itself. That cent is the first off the line and
+    10,000.99 its last, whichever way the fit's noise falls."""
+    edges, jumps, rests_on = _placed(_kinked_at(10_000 + 2 / 3, 0.15, 0.3), noise)
+    assert (edges, jumps) == ([0.0, 10_000.67, 20_000.0], [])
+    assert {10_000.99, 10_001.0} <= set(rests_on)
+    assert 10_001.01 not in rests_on
+
+
+@given(st.integers(3_000 * 600, 17_000 * 600), _PER_POUND, _PER_POUND)
+def test_float_noise_in_the_fits_moves_nothing(sixths, before, after):
+    """Changes of rate at a whole sixth of a cent, halves and thirds included."""
+    assume(abs(after - before) >= 0.05)
+    series = _kinked_at(sixths / 600, before, after)
+    still = _placed(series, 0.0)
+    assert _placed(series, 1e-9) == still
+    assert _placed(series, -1e-9) == still
 
 
 @given(

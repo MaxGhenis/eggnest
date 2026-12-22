@@ -614,6 +614,14 @@ class Line:
     def __call__(self, draws: np.ndarray | float) -> np.ndarray:
         return self.value + self.rate * (np.asarray(draws, dtype=float) - self.at)
 
+    def gap(self, draws: np.ndarray, values: np.ndarray) -> np.ndarray:
+        """How far ``values`` lie from the line, to a millionth. A fitted line
+        carries float noise that differs between math libraries, and a series
+        can stray from it by exactly the tolerance, so an unrounded gap would
+        place a cent by that noise (issue #38). A gap of exactly the tolerance
+        counts as off the line."""
+        return np.round(np.abs(values - self(draws)), 6)
+
 
 def side_line(
     draws: np.ndarray, values: np.ndarray, inside: np.ndarray, tolerance: float
@@ -635,7 +643,7 @@ def side_line(
     middle = float(at.mean())
     rate, value = np.polyfit(at - middle, values[points], 1)
     line = Line(middle, float(value), float(rate))
-    if np.all(np.abs(values[points] - line(at)) <= tolerance):
+    if np.all(line.gap(at, values[points]) < tolerance):
         return line, "straight"
     return None, "uneven"
 
@@ -879,7 +887,7 @@ def pin_changes(
         )
 
     def on(line: Line, at: np.ndarray, value: np.ndarray) -> np.ndarray:
-        return np.abs(value - line(at)) <= tolerance
+        return line.gap(at, value) < tolerance
 
     searches: list[_Search] = []
     for change in changes:
@@ -938,7 +946,9 @@ def pin_changes(
                 and change.from_right is not None
                 and change.from_left.low <= at <= change.from_right.high
             ):
-                change.crossing = round(float(at), 2)
+                # To a millionth first: lines that cross on a half cent would
+                # otherwise round either way with the fit's float noise.
+                change.crossing = round(round(float(at), 6), 2)
                 crossings.append(change.crossing)
     first = np.concatenate(
         [np.zeros(0) if also is None else np.asarray(also, dtype=float), crossings]
@@ -961,8 +971,8 @@ def pin_changes(
         value_all = np.array([every[cent] for cent in cents])
 
         def comes_back(line: Line, points: np.ndarray, at: np.ndarray) -> bool:
-            gap = np.abs(at - line(points))
-            off = gap > tolerance
+            gap = line.gap(points, at)
+            off = gap >= tolerance
             if not off.any():
                 return False
             return bool(np.any(gap[int(np.argmax(off)) :] <= tolerance / 2))

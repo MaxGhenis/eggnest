@@ -410,16 +410,15 @@ def _non_savings_tax(tax: UKYearResults) -> np.ndarray:
     return np.asarray(tax.non_savings_income_tax)
 
 
-def _rows(tax: UKYearResults, rows: slice) -> UKYearResults:
-    """The results for some of a run's rows."""
+def _each_figure(
+    tax: UKYearResults, change: Callable[[np.ndarray], np.ndarray]
+) -> UKYearResults:
+    """The results with ``change`` applied to each figure the engine gave."""
+    given = {item.name: getattr(tax, item.name) for item in fields(tax)}
     return UKYearResults(
         **{
-            item.name: (
-                None
-                if getattr(tax, item.name) is None
-                else np.asarray(getattr(tax, item.name))[rows]
-            )
-            for item in fields(tax)
+            name: None if figure is None else change(np.asarray(figure))
+            for name, figure in given.items()
         }
     )
 
@@ -497,7 +496,7 @@ class _Calculation:
     ) -> UKYearResults:
         n = len(taxable_draw)
         inputs = self.inputs
-        return self.engines.tax(
+        tax = self.engines.tax(
             UKYearInputs(
                 age=self.age,
                 year=inputs.tax_year,
@@ -514,6 +513,9 @@ class _Calculation:
                 share_of_year_over_spa=self.share_over_spa,
             )
         )
+        # To a millionth of a pound, so amounts the law makes equal compare
+        # equal whatever float noise the engine's figures carry.
+        return _each_figure(tax, lambda figure: np.round(figure, 6))
 
     def _tax_split(self, taxable_draw: np.ndarray) -> _TaxSplit:
         """The year's tax at each taxable draw, split as reg 17(10) needs.
@@ -533,7 +535,7 @@ class _Calculation:
             np.concatenate([taxable_draw, taxable_draw]),
             np.concatenate([np.full(n, earnings), np.zeros(n)]),
         )
-        tax = _rows(both, slice(0, n))
+        tax = _each_figure(both, lambda figure: figure[:n])
         without_earnings = _non_savings_tax(both)[n:]
         return _TaxSplit(
             tax,

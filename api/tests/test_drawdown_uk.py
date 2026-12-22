@@ -57,9 +57,12 @@ Invariants, for every input:
 - One-off draws taking tax-free cash first: the taxable part is the draw less
   the smaller of a quarter of the pot and the Lump Sum Allowance left.
 - The same input gives the same output; the chosen draw equals its sweep row.
-- A pot that turns 55 after the tax year can pay nothing in it (Finance Act
-  2004 s.165 pension rule 1, Sch 29 paras 1(1)(d) and 4A(1)(c), s.279), so its
-  sweep holds only the zero draw, with no bands, markers or next_1000.
+- Float noise of a billionth in the engine's figures and in the fitted lines
+  changes nothing in a result (issue #38): the noise is added here, so this
+  shows no two platforms' answers, only that such noise can't part them.
+- A pot whose owner turns 55 after the tax year can pay nothing in it (Finance
+  Act 2004 s.165 pension rule 1, Sch 29 paras 1(1)(d) and 4A(1)(c), s.279), so
+  its sweep holds only the zero draw, with no bands, markers or next_1000.
   Otherwise next_1000 is missing only when the source is empty after the draw.
 - On a coarse grid, band_edges places each kink of a piecewise-linear series
   within £1. A whole run places each turning point within 2p on these
@@ -99,6 +102,7 @@ Invariants, for every input:
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import date
 
 import numpy as np
@@ -139,6 +143,8 @@ from eggnest.models_uk_drawdown import (
 from eggnest.programs import list_programs
 from eggnest.tax_uk import AXIOM_UK_TAX_ENGINE, UKYearInputs, UKYearResults
 from main import app
+
+from .test_drawdown_bands import noisy_fits
 
 client = TestClient(app)
 
@@ -1911,6 +1917,50 @@ class TestPotLockedAllYear:
         assert result.next_1000 is None
         assert result.bands == []
         assert result.markers == []
+
+
+def noisy_tax(calculator, noise: float):
+    """A tax engine whose figures are off by ``noise``, up and down in turn."""
+
+    def noisy(inputs: UKYearInputs) -> UKYearResults:
+        tax = calculator(inputs)
+        off = noise * np.where(np.arange(len(tax.income_tax)) % 2, 1.0, -1.0)
+        return UKYearResults(
+            net_income=tax.net_income - off,
+            total_tax=tax.total_tax + off,
+            income_tax=tax.income_tax + off,
+            employee_ni=tax.employee_ni,
+            non_savings_income_tax=tax.non_savings_income_tax + off,
+        )
+
+    return noisy
+
+
+@pytest.mark.parametrize("noise", [1e-9, -1e-9])
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        # The recorded large_pot: tax turns from 15p to 30p a pound at a draw of
+        # £54,546.67, so at £54,547.00 it lies exactly 5p off the 15p line.
+        {"sipp_balance": 400_000.0, "draw_amount": 30_000.0},
+        # A quarter of the pot ends on a half penny, £25,000.005, and so does the
+        # draw where tax starts, £25,022.405.
+        {
+            "state_pension": 12_547.60,
+            "sipp_balance": 100_000.02,
+            "draw_amount": 1_000.0,
+            "sipp_draw_pattern": "one_off",
+            "sipp_tax_free_cash_first": True,
+        },
+    ],
+)
+def test_float_noise_changes_nothing(inputs, noise):
+    """Issue #38: the recording made on Linux and a run on a Mac put a row a
+    penny apart, where their math libraries differ in the last bits."""
+    still = run(person(**inputs))
+    engines = replace(STAND_INS, tax=noisy_tax(stand_in_tax, noise))
+    with noisy_fits(noise):
+        assert run_uk_drawdown_year(person(**inputs), engines) == still
 
 
 class TestGadTable:

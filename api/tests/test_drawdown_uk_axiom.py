@@ -17,6 +17,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -29,9 +30,12 @@ from eggnest.core.uk_drawdown_year import (
     extract_uk_drawdown_year_result,
     run_uk_drawdown_year_scenario,
 )
-from eggnest.drawdown_uk import run_uk_drawdown_year
+from eggnest.drawdown_uk import default_engines, run_uk_drawdown_year
 from eggnest.models_uk_drawdown import UKDrawdownYearInput
 from eggnest.tax_uk import UKYearInputs, calculate_uk_tax
+
+from .test_drawdown_bands import noisy_fits
+from .test_drawdown_uk import noisy_tax
 
 REQUIRED = os.environ.get("EGGNEST_REQUIRE_AXIOM") == "1"
 
@@ -573,6 +577,44 @@ class TestStepsInIncomeTax:
         inside = [b for b in result.bands if 100_000.0 < b.draw_from < 1_073_100.0]
         assert all(b.draw_to - b.draw_from >= 1_000.0 for b in inside)
         assert not any(band.jump for band in result.bands)
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        # The recorded large_pot, which had a row at £54,547.01 from Linux and at
+        # £54,546.99 on a Mac: the change of rate at £54,546.67 leaves £54,547.00
+        # exactly the 5p tolerance off the line below it.
+        {"state_pension": 9_360.0, "sipp_balance": 400_000.0, "draw_amount": 30_000.0},
+        # The recorded savings_allowance_steps: two jumps beside changes of rate.
+        {
+            "other_pension_income": 48_000.0,
+            "savings_interest": 1_500.0,
+            "sipp_balance": 100_000.0,
+            "sipp_tax_free_fraction": 0.0,
+            "draw_amount": 30_000.0,
+        },
+        # The cash runs out on a half penny, £25,000.005, and so tax starts on
+        # one, £25,022.405.
+        {
+            "state_pension": 12_547.60,
+            "sipp_balance": 100_000.02,
+            "sipp_draw_pattern": "one_off",
+            "sipp_tax_free_cash_first": True,
+            "draw_amount": 1_000.0,
+        },
+    ],
+)
+def test_float_noise_changes_nothing(inputs):
+    """Issue #38, with noise of a billionth added to the engine's figures and to
+    the fitted lines here: no test compares two platforms."""
+    inputs = UKDrawdownYearInput(birth_date=BORN, **inputs)
+    still = run_uk_drawdown_year(inputs)
+    engines = default_engines()
+    for noise in (1e-9, -1e-9):
+        noisy = replace(engines, tax=noisy_tax(engines.tax, noise))
+        with noisy_fits(noise):
+            assert run_uk_drawdown_year(inputs, noisy) == still
 
 
 class TestEnvelope:
