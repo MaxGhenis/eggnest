@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from eggnest.core.us_retirement import OUTPUT_KEY, build_us_retirement_scenario
-from eggnest.models import SimulationInput
+from eggnest.models import SimulationInput, SimulationJobStatus, SimulationResult
 from eggnest.simulation_jobs import (
     CoreJobManager,
     SimulationJobManager,
@@ -97,6 +97,44 @@ def test_simulation_job_runs_to_completion():
     assert data["progress"] == 1
     assert data["result"]["success_rate"] == 1.0
     assert data["error"] is None
+
+
+def test_finished_job_from_an_earlier_release_stays_readable():
+    """Containers of two releases share one job store during a deploy."""
+    now = datetime.now(UTC).isoformat()
+    status = SimulationJobStatus(
+        job_id="earlier",
+        status="succeeded",
+        total_years=1,
+        progress=1,
+        created_at=now,
+        updated_at=now,
+        completed_at=now,
+        result=SimulationResult(
+            success_rate=1,
+            median_final_value=90_000,
+            mean_final_value=90_000,
+            percentiles={"p50": 90_000},
+            total_withdrawn_median=10_000,
+            total_taxes_median=500,
+            net_withdrawn_median=9_500,
+            percentile_paths={"p50": [100_000, 90_000]},
+            initial_withdrawal_rate=10,
+        ),
+    )
+    snapshot = status.model_dump(mode="json")
+    del snapshot["result"]["net_withdrawn_median"]
+    store = MemorySnapshotStore()
+    store.put("simulation:earlier", snapshot)
+    manager = SimulationJobManager(
+        max_workers=1, ttl_seconds=3600, max_records=100, snapshot_store=store
+    )
+
+    data = manager.get("earlier")
+
+    assert data is not None and data.result is not None
+    assert data.result.total_withdrawn_median == 10_000
+    assert data.result.net_withdrawn_median is None
 
 
 def test_missing_simulation_job_returns_404():
