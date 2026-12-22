@@ -286,8 +286,9 @@ class YearBreakdown(BaseModel):
     portfolio_return: float = Field(
         ...,
         description=(
-            "Median return for this year among living paths that began it with "
-            "a balance, leaving out dividends paid as income"
+            "Median across living paths of the year's investment gain as a share "
+            "of the opening balance, leaving out dividends paid as income. With "
+            "holdings, withdrawals come out before the year's growth."
         ),
     )
 
@@ -331,11 +332,12 @@ class SimulationResult(BaseModel):
         ..., description="Median total withdrawals over simulation"
     )
     total_taxes_median: float = Field(..., description="Median total taxes paid")
-    net_withdrawn_median: float = Field(
-        ...,
+    net_withdrawn_median: float | None = Field(
+        default=None,
         description=(
             "Median of each path's total withdrawals minus its total taxes. "
-            "Subtracting the two medians above can give a different figure."
+            "Subtracting the two medians above can give a different figure. "
+            "Null only in a result saved by a release without this field."
         ),
     )
 

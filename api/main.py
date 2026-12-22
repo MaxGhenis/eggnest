@@ -348,17 +348,13 @@ def compare_states_endpoint(comparison: StateComparisonInput):
         simulator = MonteCarloSimulator(state_input)
         sim_result = simulator.run()
 
-        net_after_tax = (
-            sim_result.total_withdrawn_median - sim_result.total_taxes_median
-        )
-
         result = StateResult(
             state=state,
             success_rate=sim_result.success_rate,
             median_final_value=sim_result.median_final_value,
             total_taxes_median=sim_result.total_taxes_median,
             total_withdrawn_median=sim_result.total_withdrawn_median,
-            net_after_tax_median=net_after_tax,
+            net_after_tax_median=sim_result.net_withdrawn_median,
         )
         results.append(result)
 

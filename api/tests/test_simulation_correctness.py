@@ -193,7 +193,7 @@ class TestPairedMedians:
         )
         assert comparison["annuity_total_guaranteed"] == 7_584
         assert comparison["simulation_median_total_income"] == pytest.approx(7_600)
-        assert comparison["probability_simulation_beats_annuity"] >= 0.5
+        assert comparison["probability_simulation_beats_annuity"] == pytest.approx(0.7)
 
     def test_return_leaves_out_paths_with_no_balance(self):
         growth = np.zeros((100, 2))
@@ -210,6 +210,61 @@ class TestPairedMedians:
 
         assert second.portfolio_start == 0
         assert second.portfolio_return == pytest.approx(0.25)
+
+    def test_return_leaves_out_frozen_estates(self, monkeypatch):
+        alive = np.ones((100, 3), dtype=bool)
+        alive[:60, 1:] = False  # Most paths die after the first year.
+        monkeypatch.setattr(
+            "eggnest.simulation.generate_alive_mask", lambda *args: alive
+        )
+        growth = np.zeros((100, 2))
+        growth[:, 1] = 0.25
+        params = _flat_market_input(
+            initial_capital=100_000,
+            annual_spending=8_000,
+            max_age=67,
+            include_mortality=True,
+        )
+        simulator = MonteCarloSimulator(
+            params, return_paths=(growth, np.zeros_like(growth))
+        )
+        second = _run_with_gain_taxes(simulator).year_breakdown[1]
+
+        # Estates keep their balance but earn nothing.
+        assert second.portfolio_start == second.portfolio_end == 92_000
+        assert second.portfolio_return == pytest.approx(0.25)
+
+    def test_holdings_breakdown_uses_each_paths_own_figures(self):
+        params = _flat_market_input(
+            holdings=[Holding(account_type="taxable", fund="vt", balance=17_000)],
+            annual_spending=8_000,
+            max_age=67,
+        )
+        simulator = MonteCarloSimulator(params)
+        holding = simulator.tracker.holdings[0]
+        paths = [30, 30, 40]
+        # Every path has $7,800 after the first year's draw, then $9,360,
+        # $6,240 or $11,700 after growth, and draws again before growing 25%.
+        holding.price_growth = np.column_stack(
+            [np.repeat([0.2, -0.2, 0.5], paths), np.full(100, 0.25)]
+        )
+        holding.div_yields = np.column_stack(
+            [np.zeros(100), np.repeat([0.0, 0.05, 0.1], paths)]
+        )
+        result = _run_with_gain_taxes(simulator, federal_rate=0.10, state_rate=0.05)
+        second = result.year_breakdown[1]
+
+        # Net: 0 + 9,200 - 1,200; 312 + 6,240 - 936; 1,170 + 7,854.50 - 1,024.50.
+        assert second.net_income == pytest.approx(
+            np.median([8_000] * 70 + [5_616] * 30)
+        )
+        # Adding the separate medians would give 312 + 7,854.50 - 1,024.50.
+        assert second.dividends + second.withdrawal - second.total_tax == pytest.approx(
+            7_142
+        )
+        # Gains on what stays invested: 25% of $160, $0 and $3,845.50.
+        assert second.portfolio_return == pytest.approx(40 / 9_360)
+        assert result.net_withdrawn_median == pytest.approx(8_000 + 6_830)
 
 
 class TestInitialWithdrawalRate:
