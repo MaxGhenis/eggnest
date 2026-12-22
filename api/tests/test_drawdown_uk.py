@@ -18,6 +18,13 @@ Invariants, for every input:
 - Every sweep row accounts for every pound: money to spend equals the State
   Pension paid in the year plus other income, the draw and Pension Credit,
   less income tax and NI.
+- Earnings count for Pension Credit in the eligible weeks that start on or
+  before the last day of work (employment_ends), at the year's earnings over
+  the weeks worked. So a job that ended before the qualifying date leaves
+  Pension Credit as with no earnings (Sch VI para 6), except beside a one-off
+  pot draw, whose tax the earnings raise; a job that ends on 5 April 2027
+  gives the same result as one with no end date; and with no earnings the end
+  date changes nothing.
 - State Pension paid is the yearly rate times the share of the tax year from
   State Pension age, and nothing while deferred. Pension Credit counts the
   weekly rate in each eligible week, claimed or deferred (reg 18(1)).
@@ -103,13 +110,13 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 
 import numpy as np
 import pytest
 from click.testing import CliRunner
 from fastapi.testclient import TestClient
-from hypothesis import example, given
+from hypothesis import assume, example, given
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
@@ -295,6 +302,10 @@ pounds = st.floats(
 ).map(lambda value: round(value, 2))
 
 
+# A job that carries on, or its last day of work in 2026/27.
+last_days = st.none() | st.dates(date(2026, 4, 6), date(2027, 4, 5))
+
+
 @st.composite
 def scenarios(draw, sources=("sipp", "isa", "gia", "cash"), investment_income=True):
     source = draw(st.sampled_from(sources))
@@ -321,6 +332,7 @@ def scenarios(draw, sources=("sipp", "isa", "gia", "cash"), investment_income=Tr
         state_pension_deferred=draw(st.booleans()),
         other_pension_income=draw(pounds),
         employment_income=draw(pounds),
+        employment_ends=draw(last_days),
         savings_interest=draw(income),
         dividend_income=draw(income),
         draw_source=source,
@@ -411,6 +423,7 @@ def earnings_pairs(draw):
         sipp_draw_pattern="regular",
         sipp_tax_free_fraction=draw(st.sampled_from([0.0, 0.25])),
         annuity_income_per_1000=50.0,
+        employment_ends=draw(last_days),
         **{key: pot},
     )
     return tuple(
@@ -938,6 +951,75 @@ class TestPensionCreditCounting:
         assert result.with_no_draw.pension_credit == pytest.approx(
             working.eligible_weeks * MINIMUM_GUARANTEE, abs=0.01
         )
+
+
+class TestJobThatEnds:
+    """Round 2 U2: earnings stop counting for Pension Credit after the last day
+    of work (SI 2002/1792 Sch VI para 6; DMG 86150), by hand from the law."""
+
+    def test_a_job_that_ended_before_the_qualifying_date_counts_for_nothing(self):
+        # State Pension age 15 November 2026: 20 weeks, each £238 - £180 = £58
+        # short. The £4,800 earned by 30 September counts in none of them.
+        # Spread over the year, it was £87.31 a week and left no credit.
+        job = {
+            "birth_date": date(1960, 7, 15),
+            "state_pension": 9_360.0,
+            "employment_income": 4_800.0,
+        }
+        ended = run(person(**job, employment_ends=date(2026, 9, 30)))
+        assert ended.pension_credit.amount == 1_160.0
+        assert ended.pension_credit_working.earnings_counted == 0.0
+        assert run(person(**job)).pension_credit.amount == 0.0
+
+    def test_credit_starts_when_a_job_past_the_qualifying_age_ends(self):
+        # 67 all year. £20,000 by 30 September is £789 a week, so no credit in
+        # the 26 weeks that start by then, and £58 in each of the 26 after.
+        result = run(
+            person(employment_income=20_000.0, employment_ends=date(2026, 9, 30))
+        )
+        assert result.pension_credit.amount == 1_508.0
+
+    def test_a_small_job_that_ends_lowers_credit_until_it_does(self):
+        # The 73 days to 17 June are a fifth of the year, 10.4 of its 52 weeks,
+        # so £312 is £30 a week and £25 past the £5 disregard. Credit is
+        # £238 - £180 - £25 = £33 in the 11 weeks that start by 17 June and
+        # £58 in the other 41: £363 + £2,378.
+        result = run(person(employment_income=312.0, employment_ends=date(2026, 6, 17)))
+        assert result.pension_credit.amount == 2_741.0
+        assert result.pension_credit_working.earnings_counted == 25.0
+
+    @given(scenarios(), st.integers(1, 365))
+    def test_a_job_that_ended_first_leaves_credit_as_with_no_earnings(
+        self, inputs, days_before
+    ):
+        """The job ends 1 to 365 days before the qualifying date, in the year."""
+        qualifies = date(2027, 2, 1)
+        ends = max(qualifies - timedelta(days=days_before), date(2026, 4, 6))
+        assume(inputs.draw_source != "sipp" or inputs.sipp_draw_pattern == "regular")
+        ended, never = (
+            run(inputs.model_copy(update={"birth_date": date(1960, 9, 1), **job}))
+            for job in ({"employment_ends": ends}, {"employment_income": 0.0})
+        )
+        assert ended.pension_credit_working.qualifying_date == qualifies
+        assert ended.pension_credit.amount == never.pension_credit.amount
+
+    @given(scenarios())
+    def test_a_job_to_the_last_day_of_the_year_is_one_with_no_end(self, inputs):
+        open_ended, whole_year = (
+            run(inputs.model_copy(update={"employment_ends": ends}))
+            for ends in (None, date(2027, 4, 5))
+        )
+        assert open_ended == whole_year
+
+    @given(scenarios())
+    def test_with_no_earnings_an_end_date_changes_nothing(self, inputs):
+        idle = inputs.model_copy(update={"employment_income": 0.0})
+        assert run(idle) == run(idle.model_copy(update={"employment_ends": None}))
+
+    @pytest.mark.parametrize("ends", [date(2026, 4, 5), date(2027, 4, 6)])
+    def test_the_last_day_of_work_falls_in_the_tax_year(self, ends):
+        with pytest.raises(ValidationError, match="employment_ends must fall"):
+            person(employment_income=1_000.0, employment_ends=ends)
 
 
 class TestStatePension:
@@ -2389,6 +2471,44 @@ class TestCaveats:
         )
         assert "You turn 55 on 1 August 2026" in self.text(inputs)
         assert "You turn 55" not in self.text(person(sipp_balance=1_000.0))
+
+    @pytest.mark.parametrize(
+        ("overrides", "shown"),
+        [
+            ({}, False),
+            ({"employment_income": 1.0}, True),
+            ({"other_pension_income": 1.0}, True),
+            ({"sipp_balance": 1.0, "draw_amount": 1.0}, True),
+            ({"sipp_balance": 1.0}, False),
+            (
+                {
+                    "sipp_balance": 1.0,
+                    "draw_amount": 1.0,
+                    "sipp_draw_pattern": "one_off",
+                },
+                False,
+            ),
+            ({"isa_balance": 1.0, "draw_amount": 1.0, "draw_source": "isa"}, False),
+        ],
+    )
+    def test_says_income_is_spread_evenly_only_where_there_is_some(
+        self, overrides, shown
+    ):
+        text = self.text(person(**overrides))
+        assert ("as paid evenly through the year" in text) is shown
+
+    def test_names_the_days_earnings_are_spread_over(self):
+        job = {"employment_income": 1_000.0, "employment_ends": date(2026, 9, 30)}
+        assert "earnings as paid evenly from 6 April 2026 to 30 September 2026" in (
+            self.text(person(**job))
+        )
+        idle = self.text(person(**{**job, "employment_income": 0.0}))
+        assert "30 September" not in idle
+
+    def test_says_weekly_amounts_keep_their_fractions_of_a_penny(self):
+        # Round 2 U6: reg 24A treats a fraction of a penny in the claimant's
+        # favour as a penny, up to about 52p a year for each amount counted.
+        assert "about £3.50 a year lower than DWP pays" in self.text(person())
 
     def test_flags_the_sale_deduction_on_shares_only_with_a_gia(self):
         assert "DMG 84763" not in self.text(person())

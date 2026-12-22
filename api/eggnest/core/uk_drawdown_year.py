@@ -162,7 +162,7 @@ def _sources(versions: dict[str, str]) -> list[ModelSource]:
                 "credit from rulespec-uk encodings. Eggnest applies by hand the "
                 "rules those encodings don't yet cover: which money counts as "
                 "income or capital for Pension Credit, notional income from an "
-                "undrawn pot, the £5 earnings disregard, tax "
+                "undrawn pot, the £5 earnings disregard, the day a job ends, tax "
                 "off counted income, the State Pension paid from State Pension "
                 "age, tax-free cash and the minimum pension age. It also picks "
                 "the order of the Personal Allowance that gives the least tax "
@@ -199,6 +199,7 @@ def caveats_for(inputs: UKDrawdownYearInput) -> list[str]:
         "We count all of a regular withdrawal as income, its tax-free part included, reading DMG 85456 and 85476 that way. DMG 85472 treats a lump sum of up to 25% taken when income starts as capital; if DWP treats your tax-free part that way, Pension Credit here may be too low.",
         "We take the tax payable on counted income off that income (SI 2002/1792 reg 17(10)) and take no tax off income DWP only assumes a pot produces.",
     ]
+    caveats += _spread_income_caveats(inputs)
     caveats += _state_pension_caveats(inputs)
     if inputs.draw_source == "sipp":
         caveats += _minimum_pension_age_caveats(inputs)
@@ -223,6 +224,27 @@ def caveats_for(inputs: UKDrawdownYearInput) -> list[str]:
     return caveats
 
 
+def _spread_income_caveats(inputs: UKDrawdownYearInput) -> list[str]:
+    """How we spread income that Pension Credit counts, where there is any."""
+    if not (
+        inputs.employment_income > 0
+        or inputs.other_pension_income > 0
+        or (
+            inputs.draw_source == "sipp"
+            and inputs.sipp_draw_pattern == "regular"
+            and inputs.draw_amount > 0
+        )
+    ):
+        return []
+    if inputs.employment_income > 0 and inputs.employment_ends is not None:
+        spread = f"We count your earnings as paid evenly from {_day(date(inputs.tax_year, 4, 6))} to {_day(inputs.employment_ends)}, and other pensions and regular pot withdrawals as paid evenly through the year. If one starts or stops on another date"
+    else:
+        spread = "We count your earnings, other pensions and regular pot withdrawals as paid evenly through the year. If one starts or stops during the year"
+    return [
+        f"{spread}, Pension Credit here, and National Insurance on earnings, can be too low or too high."
+    ]
+
+
 def _pension_credit_timing_caveat(inputs: UKDrawdownYearInput) -> str:
     """Which weeks of Pension Credit we count, and how DWP's count can differ.
 
@@ -240,7 +262,8 @@ def _pension_credit_timing_caveat(inputs: UKDrawdownYearInput) -> str:
         f"We count Pension Credit in 52 weeks from {starts:%A} {_day(starts)}, starting with the first week that begins on or after the day you reach Pension Credit age. "
         "DWP pays from your first full benefit week, which turns on your payday, unless you move straight from Universal Credit, Income Support, income-based Jobseeker’s Allowance or income-related Employment and Support Allowance (SI 1987/1968 reg 16A). "
         "If your State Pension age falls on or after 6 April 2010, DWP pays in arrears, weekly, fortnightly or every four weeks, on a day your National Insurance number sets unless it arranges another (reg 26BA). "
-        f"The tax year also has 52 weeks and a day, so the credit you get for {year} can be about a week’s worth more or less than we show, some of it can arrive after {_day(ends)}, and a claim that starts later pays less."
+        f"The tax year also has 52 weeks and a day, so the credit you get for {year} can be about a week’s worth more or less than we show, some of it can arrive after {_day(ends)}, and a claim that starts later pays less. "
+        "We don’t round weekly amounts to whole pence, so the credit we show can also be up to about £3.50 a year lower than DWP pays (SI 2002/1792 reg 24A)."
     )
 
 

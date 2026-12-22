@@ -35,7 +35,7 @@ yet encode how DWP counts pension pots and savings, when the State Pension
 starts, or how pension tax-free cash works, so `api/eggnest/drawdown_uk.py`
 applies those rules by hand before the engine runs, each with a cited
 provision: which money counts as income or capital for Pension Credit, notional
-income from an undrawn pot, the £5 earnings disregard, tax
+income from an undrawn pot, the £5 earnings disregard, the day a job ends, tax
 off counted income, the State Pension from State Pension age, the tax-free part
 of a pot draw and the minimum pension age. `api/eggnest/axiom_uk.py` also picks
 the order in which the Personal Allowance comes off income. Each is a capability
@@ -52,6 +52,12 @@ The Personal Allowance comes off income in the order that gives the least tax
 £3,000 of the rest, and the starting rate for savings covers that. Where several
 orders give the same tax, we take the allowance off non-savings income first, as
 s.25(3A) will require from 2027/28.
+
+Earnings run evenly from 6 April to `employment_ends`, the last day of work, or
+through the year without one. National Insurance falls on each week's pay, so
+£20,000 earned by 30 September bears £1,109.60, not the £594.40 due on the same
+pay spread over the year. `employment_income` is what the job pays up to that
+day.
 
 A quarter of each pot withdrawal comes tax free unless someone has already
 taken their tax-free cash, up to the Lump Sum Allowance. A one-off withdrawal
@@ -93,11 +99,22 @@ In each week it counts:
 | Regular withdrawals from a pot | In full as income, tax-free part included | DMG 85456, 85476 |
 | One-off withdrawals from a pot | As capital, and DWP values what's left again | DMG 85457-85458 |
 | An undrawn pot | The annuity it could buy at the age of the first eligible week, less regular withdrawals | Reg 18(2)-(3); DMG 85460 |
-| Earnings | Less the income tax they add and their NI, then less £5 a week, never below nothing, so their tax comes off no other income | Reg 17(10); Sch VI para 5(a); DMG 86038-86039, 86110 |
+| Earnings | Less the income tax they add and their NI, then less £5 a week, never below nothing, so their tax comes off no other income; in the weeks that start by the last day of work | Regs 17(10), 17ZA; Sch VI paras 5(a), 6; DMG 86038-86039, 86110, 86150 |
 | Tax on other counted income | Taken off that income: income tax on non-savings income with earnings left out, with whatever allowance interest and dividends leave; a one-off draw's tax comes off the capital instead | Reg 17(10); ITA 2007 ss.16, 25(2), 35(2) |
 | Savings over £10,000 | £1 a week per £500 or part, at full value (DWP takes 10% off shares; the calculator doesn't) | Regs 15(6), 19 |
 | Actual interest and dividends | Not counted | Sch IV para 18 |
 | The pot itself | Not capital | Sch V para 22 |
+
+A job that ended before someone reaches the qualifying age counts for nothing
+(Sch VI para 6): born 15 July 1960 with £9,360 a year of State Pension and £4,800
+earned by 30 September 2026, they get £1,160 of credit in the 20 weeks from 15
+November, and none if the job pays the £4,800 over the whole year. The calculator
+spreads other pensions and regular pot withdrawals over the whole year, and the
+caveats say so where there are any.
+
+Weekly amounts aren't rounded to whole pence. DWP treats a fraction of a penny as
+a penny where that helps the claimant and drops it otherwise (reg 24A), so the
+credit here can be up to about £3.50 a year lower than DWP pays.
 
 The law doesn't say which income a pound of income tax falls on. DWP deducts
 from earnings the tax the employer deducts (DMG 86039), and PAYE usually
@@ -219,6 +236,10 @@ them with stand-in rules and Hypothesis:
   in money to spend, tax and Pension Credit between the sweep's rows at its
   ends, within those rows' rounding to the penny (a penny for each figure
   rounded at each end).
+- A job that ended before the qualifying date leaves Pension Credit as with no
+  earnings, one that ends on 5 April 2027 gives the same result as one with no
+  end date, and an end date changes nothing where there are no earnings. The
+  first leaves out one-off pot draws, whose tax the earnings raise.
 - Pension Credit never rises with earnings, all else fixed, with no draw and
   at any regular pot or savings draw. More earnings can tax a one-off pot
   draw more and leave less of it as capital, which can lower deemed income,

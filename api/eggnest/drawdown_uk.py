@@ -24,14 +24,19 @@ Pension Credit counts, each week (SPC Act 2002 ss.15-16; SI 2002/1792):
   less than that rate therefore doesn't raise Pension Credit.
 - Earnings less the income tax and NI they bear, then less £5 a week, and
   never below nothing (reg 17(10); Sch VI para 5(a); DMG 86038-86039,
-  86110).
+  86110). They count until the last day of work. A job that ended before the
+  first day someone qualifies counts for nothing (Sch VI para 6; DMG 86150),
+  and one that ends later stops counting then (reg 17ZA).
 - Less the income tax payable on the rest of that income (reg 17(10)).
 - Plus income deemed from savings: £1 a week per £500 or part above £10,000
   (reg 15(6)). A pot is not capital (Sch V para 22), and actual interest and
   dividends are disregarded (Sch IV para 18).
 
 Money drawn is taken to be spent evenly through the year, so savings fall week
-by week and each of the 52 weeks is assessed separately.
+by week and each of the 52 weeks is assessed separately. Weekly amounts aren't
+rounded to whole pence, though a fraction of a penny counts in the claimant's
+favour (reg 24A), so the credit here can be up to about £3.50 a year lower than
+DWP pays.
 
 The weeks run from 6 April, and one counts when it starts on or after the
 qualifying date. That approximates DWP's timing rather than following it: DWP
@@ -177,6 +182,10 @@ _PENSION_CREDIT_CITATIONS = (
     Citation(
         id="SI 2002/1792 Sch VI para 5(a): £5 weekly earnings disregard",
         url=f"{_SPC_REGS}/schedule/VI/paragraph/5",
+    ),
+    Citation(
+        id="SI 2002/1792 Sch VI para 6: earnings from a job that has ended",
+        url=f"{_SPC_REGS}/schedule/VI/paragraph/6",
     ),
     Citation(
         id="DWP Decision Makers Guide 85456-85460, 85470, 85476",
@@ -325,8 +334,8 @@ class _Evaluated:
     money_to_spend: np.ndarray
     regular_pot_income: np.ndarray
     notional_pot_income: np.ndarray
-    # A year's earnings Pension Credit counts, and the tax it takes off the
-    # rest of the income it counts (reg 17(10)).
+    # Earnings Pension Credit counts in the first eligible week, and the tax a
+    # year it takes off the rest of the income it counts (reg 17(10)).
     earnings_counted: np.ndarray
     tax_deducted: np.ndarray
     deemed_first_week: np.ndarray
@@ -446,6 +455,7 @@ class _Calculation:
         self.inputs = inputs
         self.engines = engines
         self.tax_year_start = date(inputs.tax_year, 4, 6)
+        next_tax_year = date(inputs.tax_year + 1, 4, 6)
         self.age = age_on(inputs.birth_date, self.tax_year_start)
         self.qualifying_date = pension_credit_qualifying_date(inputs.birth_date)
         # Weeks start on 6 April and every 7 days after. In 2026/27 the last
@@ -457,6 +467,16 @@ class _Calculation:
                 for week in range(WEEKS_IN_YEAR)
             ]
         )
+        # Earnings run from 6 April to the last day of work, a share of the 52
+        # weeks by days as the State Pension is, and count in the weeks that
+        # start by then. No eligible week does where the job ended before the
+        # qualifying date, so none counts (SI 2002/1792 Sch VI para 6).
+        last_day = inputs.employment_ends or next_tax_year - timedelta(days=1)
+        days_worked = (last_day - self.tax_year_start).days + 1
+        self.weeks_worked = (
+            WEEKS_IN_YEAR * days_worked / (next_tax_year - self.tax_year_start).days
+        )
+        self.working = 7 * np.arange(WEEKS_IN_YEAR) < days_worked
         # Births from 6 December 1953 have one State Pension age for both
         # sexes; anyone born earlier passed both before 2026/27, so the
         # female schedule gives everyone's share of the year.
@@ -465,7 +485,7 @@ class _Calculation:
         # and State Pension is paid only from that age.
         self.share_over_spa = share_of_period_from(
             self.tax_year_start,
-            date(inputs.tax_year + 1, 4, 6),
+            next_tax_year,
             self.state_pension_age,
         )
         self.state_pension_paid = (
@@ -514,6 +534,7 @@ class _Calculation:
                 ),
                 birth_date=inputs.birth_date,
                 share_of_year_over_spa=self.share_over_spa,
+                weeks_worked=self.weeks_worked,
             )
         )
         # To a millionth of a pound, so amounts the law makes equal compare
@@ -621,21 +642,23 @@ class _Calculation:
         )
         regular_pot_income = draws if regular else np.zeros(n)
         notional = np.maximum(annuity - regular_pot_income, 0.0)
-        earnings_counted = np.maximum(
-            inputs.employment_income
-            - on_earnings
-            - _EARNINGS_DISREGARD_WEEKLY * WEEKS_IN_YEAR,
-            0.0,
+        # A row for each draw, a column for each week.
+        earnings_counted = np.outer(
+            np.maximum(
+                (inputs.employment_income - on_earnings) / self.weeks_worked
+                - _EARNINGS_DISREGARD_WEEKLY,
+                0.0,
+            ),
+            self.working,
         )
-        counted_annual = (
+        other_counted = (
             inputs.state_pension
             + inputs.other_pension_income
             + regular_pot_income
             + notional
-            + earnings_counted
             - tax_deducted
-        )
-        weekly_income = np.maximum(counted_annual, 0.0) / WEEKS_IN_YEAR
+        ) / WEEKS_IN_YEAR
+        weekly_income = np.maximum(other_counted[:, None] + earnings_counted, 0.0)
 
         opening_capital = inputs.isa_balance + inputs.gia_balance + inputs.cash_savings
         spent = (np.arange(WEEKS_IN_YEAR) + 0.5) / WEEKS_IN_YEAR
@@ -673,7 +696,7 @@ class _Calculation:
             money_to_spend=money_to_spend,
             regular_pot_income=regular_pot_income,
             notional_pot_income=notional,
-            earnings_counted=earnings_counted,
+            earnings_counted=earnings_counted[:, first],
             tax_deducted=tax_deducted,
             deemed_first_week=deemed[:, first],
             deemed_last_week=deemed[:, last],
@@ -696,11 +719,9 @@ class _Calculation:
         if not self.eligible.any():
             return np.zeros(n), np.zeros((n, weeks)), None, []
 
-        repeated_income = np.repeat(weekly_income, weeks)
-        flat_capital = capital.ravel()
         # Weeks and draw amounts often share an assessment; run each one once.
         rows, inverse = np.unique(
-            np.round(np.column_stack([repeated_income, flat_capital]), 6),
+            np.round(np.column_stack([weekly_income.ravel(), capital.ravel()]), 6),
             axis=0,
             return_inverse=True,
         )
@@ -1002,7 +1023,7 @@ def run_uk_drawdown_year(
             annuity_age=calculation.annuity_age,
             state_pension=_money(inputs.state_pension / WEEKS_IN_YEAR),
             other_pension_income=_money(inputs.other_pension_income / WEEKS_IN_YEAR),
-            earnings_counted=_money(evaluated.earnings_counted[chosen] / WEEKS_IN_YEAR),
+            earnings_counted=_money(evaluated.earnings_counted[chosen]),
             regular_pot_income=_money(
                 evaluated.regular_pot_income[chosen] / WEEKS_IN_YEAR
             ),

@@ -417,6 +417,67 @@ class TestEarningsForPensionCredit:
         assert working.earnings_counted == 0.0
 
 
+class TestJobThatEnds:
+    """Round 2 U2, by hand from the law: earnings run from 6 April to the last
+    day of work, on a 52-week year of 365 days."""
+
+    # State Pension age 15 November 2026 (Pensions Act 2014 s.26).
+    REACHES_SPA_IN_YEAR = date(1960, 7, 15)
+
+    @pytest.mark.parametrize(
+        ("born", "earnings", "pension_credit"),
+        [
+            # The job ended before the 20 eligible weeks, so it counts in none
+            # (SI 2002/1792 Sch VI para 6): 20 x (£238 - £180).
+            (REACHES_SPA_IN_YEAR, 4_800.0, 1_160.0),
+            # 67 all year: £789 a week in the 26 weeks that start by 30
+            # September, nothing in the 26 after: 26 x £58.
+            (BORN, 20_000.0, 1_508.0),
+        ],
+    )
+    def test_pension_credit_after_a_job_ends(self, born, earnings, pension_credit):
+        result = run_uk_drawdown_year(
+            UKDrawdownYearInput(
+                birth_date=born,
+                state_pension=9_360.0,
+                employment_income=earnings,
+                employment_ends=date(2026, 9, 30),
+                draw_source="cash",
+            )
+        )
+        assert result.pension_credit.amount == pytest.approx(pension_credit, abs=0.005)
+
+    @pytest.mark.parametrize(
+        ("born", "earnings", "ends", "ni"),
+        [
+            # 178 days to 30 September are 25.3589 weeks at £788.68: 8% of the
+            # £546.95 past £241.73, £43.76 a week (SSCBA 1992 s.8). Spread over
+            # the year, £384.62 a week paid £594.40.
+            (date(1964, 6, 15), 20_000.0, date(2026, 9, 30), 1_109.60),
+            # The job ends before State Pension age, so every week pays NI.
+            (REACHES_SPA_IN_YEAR, 20_000.0, date(2026, 9, 30), 1_109.60),
+            # 73 days are 10.4 weeks at £1,000: 8% of £725.27 up to £967 and 2%
+            # of £33, £58.68 a week.
+            (date(1964, 6, 15), 10_400.0, date(2026, 6, 17), 610.29),
+            # A job past State Pension age: NI only on the 223 days before it,
+            # 31.7699 weeks. 270 days to 31 December are 38.4658 weeks at
+            # £519.94: 8% of £278.21, £22.26 a week.
+            (REACHES_SPA_IN_YEAR, 20_000.0, date(2026, 12, 31), 707.10),
+        ],
+    )
+    def test_ni_on_the_weeks_worked(self, born, earnings, ends, ni):
+        result = run_uk_drawdown_year(
+            UKDrawdownYearInput(
+                birth_date=born,
+                state_pension=0.0,
+                employment_income=earnings,
+                employment_ends=ends,
+                draw_source="cash",
+            )
+        )
+        assert result.employee_ni.amount == pytest.approx(ni, abs=0.005)
+
+
 def _jumps(result) -> list[tuple[float, float, float]]:
     """Each jump band's ends and how far income tax moves across it."""
     rows = {row.draw: row for row in result.sweep}

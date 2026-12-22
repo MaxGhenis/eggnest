@@ -725,15 +725,17 @@ def calculate_uk_tax_axiom(inputs: UKYearInputs) -> UKYearResults:
     ]
 
     # SSCBA 1992 s.8: primary Class 1 contributions on employment earnings,
-    # weekly basis. s.6(3): none on earnings paid after pensionable age
-    # (Pensions Act 1995 Sch 4), so the part of the year past it is exempt.
+    # weekly basis, over the weeks worked. s.6(3): none on earnings paid after
+    # pensionable age (Pensions Act 1995 Sch 4), so weeks past it are exempt.
     over_spa = share_of_year_over_state_pension_age(inputs)
     if over_spa < 1.0 and bool(np.any(employment > 0)):
         s8 = _execute(
             "sscba_s8",
             year=year,
             per_entity_inputs={
-                "earnings_paid_in_tax_week_in_respect_of_employment": employment / 52.0
+                "earnings_paid_in_tax_week_in_respect_of_employment": (
+                    employment / inputs.weeks_worked
+                )
             },
             shared_inputs={
                 "current_primary_threshold_or_prescribed_equivalent": (
@@ -748,8 +750,8 @@ def calculate_uk_tax_axiom(inputs: UKYearInputs) -> UKYearResults:
             },
             outputs=["primary_class_1_contribution"],
         )
-        national_insurance = (
-            s8["primary_class_1_contribution"] * 52.0 * (1.0 - over_spa)
+        national_insurance = s8["primary_class_1_contribution"] * min(
+            inputs.weeks_worked, 52.0 * (1.0 - over_spa)
         )
     else:
         national_insurance = np.zeros_like(employment)

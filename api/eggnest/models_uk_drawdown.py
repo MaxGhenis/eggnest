@@ -103,7 +103,27 @@ class UKDrawdownYearInput(BaseModel):
         le=_MAX_POUNDS,
         description="Annual workplace, defined benefit or annuity pension income.",
     )
-    employment_income: Money = Field(default=0.0, ge=0.0, le=_MAX_POUNDS)
+    employment_income: Money = Field(
+        default=0.0,
+        ge=0.0,
+        le=_MAX_POUNDS,
+        description=(
+            "Pay from a job in the tax year, before tax and National Insurance. "
+            "For a job that ends during the year, enter only what it pays from "
+            "6 April to the last day of work, not a full year's salary."
+        ),
+    )
+    employment_ends: date | None = Field(
+        default=None,
+        description=(
+            "The last day of work, for a job that ends between 6 April 2026 and "
+            "5 April 2027. Leave it out for a job that carries on. The earnings "
+            "are then spread from 6 April to that day, which sets National "
+            "Insurance, and Pension Credit counts none in a week that starts "
+            "after it (SI 2002/1792 Sch VI para 6). It changes nothing when "
+            "employment_income is 0."
+        ),
+    )
     savings_interest: Money = Field(
         default=0.0,
         ge=0.0,
@@ -215,6 +235,14 @@ class UKDrawdownYearInput(BaseModel):
         age = tax_year_start.year - self.birth_date.year - (not had_birthday)
         if not 18 <= age <= 120:
             raise ValueError("birth_date must give an age from 18 to 120")
+        tax_year_end = date(self.tax_year + 1, 4, 5)
+        if self.employment_ends is not None and not (
+            tax_year_start <= self.employment_ends <= tax_year_end
+        ):
+            raise ValueError(
+                "employment_ends must fall in the tax year, from "
+                f"{tax_year_start} to {tax_year_end}"
+            )
         if self.draw_amount > 0 and pot_locked_all_year(self):
             raise ValueError(
                 f"A pension pot can't be drawn before age {MINIMUM_PENSION_AGE}"
@@ -312,10 +340,11 @@ class UKDrawdownPensionCreditWorking(BaseModel):
     other_pension_income: float
     earnings_counted: float = Field(
         description=(
-            "Earnings less the income tax they add on top of the other income "
-            "and their NI, then less £5 (SI 2002/1792 reg 17(10), Sch VI para "
-            "5(a); DMG 86038-86039, 86110), never below nothing, so tax on "
-            "earnings comes off no other income."
+            "Earnings counted in the first eligible week: less the income tax "
+            "they add on top of the other income and their NI, then less £5 (SI "
+            "2002/1792 reg 17(10), Sch VI para 5(a); DMG 86038-86039, 86110), "
+            "never below nothing, so tax on earnings comes off no other income. "
+            "Weeks that start after employment_ends count none (Sch VI para 6)."
         )
     )
     regular_pot_income: float = Field(description="Regular withdrawals from the pot.")
