@@ -15,6 +15,7 @@ from eggnest.models_us_drawdown import (
     USDrawdownYearInput,
     USDrawdownYearResult,
     minimum_cents,
+    source_balance,
 )
 from eggnest.us_year_engine import medicare_published_year, own_savings
 
@@ -48,6 +49,69 @@ SOLE_INCOME_SUPPLEMENTS = {
         any,
     ),
 }
+
+
+# States with an income tax, by code, as a caveat names them. Alaska, Florida,
+# Nevada, New Hampshire, South Dakota, Tennessee, Texas, Washington and Wyoming
+# tax no pension or retirement withdrawal in 2026.
+INCOME_TAX_STATES = {
+    "AL": "Alabama",
+    "AZ": "Arizona",
+    "AR": "Arkansas",
+    "CA": "California",
+    "CO": "Colorado",
+    "CT": "Connecticut",
+    "DE": "Delaware",
+    "DC": "the District of Columbia",
+    "GA": "Georgia",
+    "HI": "Hawaii",
+    "ID": "Idaho",
+    "IL": "Illinois",
+    "IN": "Indiana",
+    "IA": "Iowa",
+    "KS": "Kansas",
+    "KY": "Kentucky",
+    "LA": "Louisiana",
+    "ME": "Maine",
+    "MD": "Maryland",
+    "MA": "Massachusetts",
+    "MI": "Michigan",
+    "MN": "Minnesota",
+    "MS": "Mississippi",
+    "MO": "Missouri",
+    "MT": "Montana",
+    "NE": "Nebraska",
+    "NJ": "New Jersey",
+    "NM": "New Mexico",
+    "NY": "New York",
+    "NC": "North Carolina",
+    "ND": "North Dakota",
+    "OH": "Ohio",
+    "OK": "Oklahoma",
+    "OR": "Oregon",
+    "PA": "Pennsylvania",
+    "RI": "Rhode Island",
+    "SC": "South Carolina",
+    "UT": "Utah",
+    "VT": "Vermont",
+    "VA": "Virginia",
+    "WV": "West Virginia",
+    "WI": "Wisconsin",
+}
+# The states whose law we have read on pensions, IRA withdrawals and workplace
+# plan withdrawals, and where our result follows it or a caveat of the state's
+# own says where it doesn't:
+# - LA: La. R.S. 47:44.1; 2025 IT-540 instructions, code 06E.
+# - NC: G.S. 105-153.5(b)(5), (5a); NCDOR's page on the Bailey decision.
+# - NE: Neb. Rev. Stat. 77-2716(14), (15), (20).
+# - NY: Tax Law 612(c)(3), (3-a); 20 NYCRR 112.3(c).
+# Read in part, so still out: AL (its $6,000 exemption), AZ and KS (the federal
+# Thrift Savings Plan), ID (whether military retired pay shares the cap), MA
+# (IRA contributions already taxed), MD (one-off 401(k) withdrawals), MI
+# (401(k) deferrals), MN (military retired pay, exempt in full), MO
+# (government-run workplace plans) and WI (everything but the age 67
+# exclusion).
+CHECKED_PENSION_STATES = frozenset({"LA", "NC", "NE", "NY"})
 
 
 def build_us_drawdown_year_scenario(
@@ -301,8 +365,32 @@ def _state_tax_caveats(inputs: USDrawdownYearInput) -> list[str]:
     otherwise than we show."""
     caveats = []
     people = inputs.people
+    has_pension = any(
+        person.pension_income + person.government_pension_income > 0
+        for _, person in people
+    )
+    withdraws = (
+        inputs.draw_source == "traditional" and source_balance(inputs) > 0
+    ) or any(person.other_traditional_withdrawals > 0 for _, person in people)
+    from_plan = withdraws and any(inputs.uses_workplace_plan(who) for who, _ in people)
+    if (
+        inputs.state in INCOME_TAX_STATES
+        and inputs.state not in CHECKED_PENSION_STATES
+        and (has_pension or withdraws)
+    ):
+        caveats.append(
+            f"We haven’t checked how PolicyEngine-US taxes pensions and retirement withdrawals in {INCOME_TAX_STATES[inputs.state]} against the state’s own rules, so your state tax could differ."
+        )
+    if inputs.state == "LA" and withdraws:
+        caveats.append(
+            "Louisiana leaves out $12,000 of each person’s retirement income from age 65, rising with prices from 2026 (La. R.S. 47:44.1(A)), and its tax form counts IRA and workplace plan withdrawals. PolicyEngine-US leaves it out of pensions only, so your state tax can be lower than we show."
+        )
+    if inputs.state == "NC" and (has_pension or from_plan):
+        caveats.append(
+            "North Carolina doesn’t tax a pension from the federal government, the state or its local governments if the retiree had five years of service by August 12, 1989, or withdrawals from the state’s own 401(k) and 457 plans if they had signed up by then (N.C. Gen. Stat. 105-153.5(b)(5)). Nor does it tax military retired pay after 20 years of service or a medical retirement (105-153.5(b)(5a)). We tax all of these, so your state tax can be lower than we show."
+        )
     if inputs.state == "NY":
-        if any(inputs.uses_workplace_plan(who) for who, _ in people):
+        if from_plan:
             caveats.append(
                 "We tax every withdrawal from a workplace plan in New York as a one-off. The state leaves out up to $20,000 a year of regular payments from a plan (N.Y. Tax Law 612(c)(3-a)), so if yours are regular, your tax can be lower than we show. It leaves out every payment, lump sums included, from the federal Thrift Savings Plan or a plan your New York government employer paid into (N.Y. Tax Law 612(c)(3); 20 NYCRR 112.3(c)(1)(i); TSB-A-17(1)I), and we tax those too."
             )

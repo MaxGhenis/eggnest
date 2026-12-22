@@ -92,20 +92,35 @@ plan (20 NYCRR 112.3(c)(2)(i)(c)), though the calculator applies it to all of
 
 Each person's `pension_income` goes to PolicyEngine-US's
 `taxable_private_pension_income` and `government_pension_income` to
-`taxable_public_pension_income`. New York exempts pensions from the federal
-government and from New York and its local governments, but gives another
-state's government pension only the $20,000 exclusion private pensions get
-(N.Y. Tax Law 612(c)(3), (3-a)), and PolicyEngine-US subtracts all of
-`taxable_public_pension_income`. So the form asks for pensions from the
-federal government and from the household's own state and its local
-governments as government pensions, and for another state's under "Pensions
-and annuities". Entered as a government pension, another state's $50,000
-pension takes New York's tax for a single filer born in 1959 from $1,023 to
-nothing. Missouri taxes any state's government pension as its own (Mo. Rev.
-Stat. 143.124), and Alabama exempts defined benefit pensions whichever
-government pays them (Ala. Admin. Code 810-3-19-.04), so there the form asks
-for any government's pension as a government pension. The API's field
-descriptions give the same rule.
+`taxable_public_pension_income`, which gets the relief a state gives some
+pensions. States favor different pensions, so the form's hint and the API's
+field description say which ones go in `government_pension_income`; every other
+pension and annuity goes in `pension_income`.
+
+| State | What goes in `government_pension_income` |
+| --- | --- |
+| Alabama | Any defined benefit pension, public or private (Ala. Admin. Code 810-3-19-.04) |
+| Idaho | A CSRS or older Foreign Service annuity, military retired pay, or a pension from Idaho's firefighters' fund or a closed city police fund (Idaho Code 63-3022A(1)) |
+| Massachusetts | A federal, Massachusetts or local pension, or one from another state that has no income tax or doesn't tax Massachusetts's public pensions (Mass. Department of Revenue) |
+| Minnesota | Military retired pay (Minn. Stat. 290.0132 subd. 21), or a pension from government work that didn't pay into Social Security or from another state that exempts Minnesota's pensions (subd. 34(c)) |
+| Missouri | Any state's government pension (Mo. Rev. Stat. 143.124) |
+| Nebraska | A federal CSRS annuity or military retired pay (Neb. Rev. Stat. 77-2716(15), (20)) |
+| Elsewhere | A federal pension, or one from the household's own state or its local governments |
+
+The wrong box changes the state tax: another state's $50,000 pension entered as
+a government pension takes New York's tax for a single filer born in 1959 from
+$1,023 to nothing (N.Y. Tax Law 612(c)(3), (3-a)).
+
+Four states' rules on pensions, IRA withdrawals and workplace plan withdrawals
+have been checked against their own law: Louisiana, Nebraska, New York and North
+Carolina (`core.us_drawdown_year.CHECKED_PENSION_STATES`, whose comment lists
+the sources). In any other state with an income tax, a caveat tells a household
+with a pension or a traditional withdrawal that we haven't checked them. Two
+more caveats name what PolicyEngine-US leaves out: North Carolina's exemptions
+for government retirees with five years of service by August 12, 1989 and for
+military retired pay (N.C. Gen. Stat. 105-153.5(b)(5), (5a)), and, for IRA and
+workplace plan withdrawals, Louisiana's exemption of $12,000 a person from age
+65 (La. R.S. 47:44.1(A)).
 
 The calculator counts each draw as spent evenly through the year and holds
 savings at their January 1, 2026 balances for the whole year. So the resource
@@ -540,10 +555,12 @@ up to 190% of the poverty level, SLMB up to 210% and QI up to 225% (130 CMR
 where Massachusetts would pay one; a caveat and a mark on the Medicare Savings
 Program row say so.
 
-Military retirement pay has no input of its own. PolicyEngine-US's rules for
-many states read its `military_retirement_pay` apart from other pensions, and
-the calculator never sets it, so those states' exclusions for it don't apply
-here.
+Military retired pay has no input of its own: it goes in
+`government_pension_income`. PolicyEngine-US's rules for many states read its
+`military_retirement_pay` apart from other pensions, and the calculator never
+sets it, so those states' exclusions for it don't apply here. Minnesota exempts
+it in full, for example, but the calculator gives it only the subtraction for
+public pensions, which is capped and shrinks as income rises.
 
 ## Deployment
 

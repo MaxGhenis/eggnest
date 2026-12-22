@@ -8,8 +8,8 @@
 - The latest year of CMS's figures PolicyEngine-US 2.145.6 holds is 2026,
   though its loaded parameters hold projected 2027 lines.
 - Money to spend ties to PolicyEngine-US's own household_net_income, under
-  the calculator's two rule changes: it is that figure plus the part of the draw
-  that isn't income, in Wisconsin on the retirement income exclusion path
+  the calculator's two rule changes: it is that figure plus the part of the
+  draw that isn't income, in Wisconsin on the retirement income exclusion path
   too.
 - A withdrawal from a retirement account SSI counts as a resource leaves SSI
   unchanged (20 CFR 416.1103(c)), while SNAP still counts it as income.
@@ -38,6 +38,8 @@
 - New York taxes every workplace plan withdrawal in full and gives an IRA
   withdrawal its $20,000 exclusion, and the calculator's two rule changes take
   out the four income sources they name and no others.
+- The two pension fields give the state tax the form's hints rest on in six
+  states, and Louisiana's exemption still skips IRA withdrawals.
 - Another state's government pension, entered as an ordinary pension as the
   form asks, gets New York's private exclusion, not its full exemption.
 - Benefit steps far smaller than a grid interval's width are placed to
@@ -1033,6 +1035,66 @@ def test_another_states_government_pension_gets_new_yorks_private_exclusion():
 
     assert new_york_tax("pension_income") == pytest.approx(1_023.0, abs=DOLLAR)
     assert new_york_tax("government_pension_income") == pytest.approx(0.0, abs=CENT)
+
+
+@pytest.mark.parametrize(
+    ("state", "government", "other"),
+    [
+        ("ID", 10.00, 990.10),
+        ("NE", 0.00, 1_302.18),
+        ("MN", 1_008.47, 1_749.45),
+        ("AL", 0.00, 1_817.30),
+        ("MA", 0.00, 2_245.00),
+        ("NC", 1_486.28, 1_486.28),
+    ],
+)
+def test_the_pension_box_sets_the_state_tax(state, government, other):
+    """The form's hint and the API's description send each state's favored
+    pensions to government_pension_income because PolicyEngine-US taxes the two
+    fields apart (round 2 A2). Single, born 1959, $50,000 pension, $1,000 IRA,
+    no draw. Massachusetts's $2,245 is 5% of $50,000 less $5,100 of exemptions,
+    by hand; the rest are from the round 2 skeptic's run on 2.145.6. North
+    Carolina taxes both boxes in full, which is why a caveat names the
+    pensions it exempts. If Nebraska's first figure rises, PolicyEngine-US has
+    taken in PR #11825 and the adapter must set csrs_retirement_pay
+    (us_year_engine._person_inputs)."""
+    for field, tax in (
+        ("government_pension_income", government),
+        ("pension_income", other),
+    ):
+        inputs = USDrawdownYearInput.model_validate(
+            {
+                "state": state,
+                "you": {
+                    "birth_year": 1959,
+                    "traditional_balance": 1_000.0,
+                    field: 50_000.0,
+                },
+                "draw_amount": 0.0,
+            }
+        )
+        arrays = ENGINE.evaluate(inputs, np.array([0.0]))
+        assert arrays.state_income_tax[0] == pytest.approx(tax, abs=0.05), field
+
+
+def test_louisiana_leaves_ira_withdrawals_out_of_its_exemption():
+    """Louisiana's $12,000 exemption at 65 counts IRA withdrawals (La. R.S.
+    47:44.1(A); 2025 IT-540 instructions, code 06E), but PolicyEngine-US 2.145.6
+    gives it to pensions alone, so $40,000 from an IRA pays $814.86 where the
+    same pension pays $445.14 (the round 2 skeptic's run; single, 67). When
+    the two agree, PolicyEngine-US has taken in PR #11825: drop Louisiana's
+    caveat (core.us_drawdown_year._state_tax_caveats)."""
+
+    def louisiana_tax(**values) -> float:
+        inputs = USDrawdownYearInput.model_validate(
+            {"state": "LA", "you": {"birth_year": 1959, **values}, "draw_amount": 0.0}
+        )
+        return float(ENGINE.evaluate(inputs, np.array([0.0])).state_income_tax[0])
+
+    assert louisiana_tax(pension_income=40_000.0) == pytest.approx(445.14, abs=0.05)
+    assert louisiana_tax(
+        traditional_balance=100_000.0, other_traditional_withdrawals=40_000.0
+    ) == pytest.approx(814.86, abs=0.05)
 
 
 def test_a_couple_gets_both_spouses_georgia_retirement_exclusions():

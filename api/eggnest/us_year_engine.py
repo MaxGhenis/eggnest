@@ -349,6 +349,9 @@ def _person_inputs(
         traditional[inputs.draw_account] += draw
     roth = draw if owns_draw and inputs.draw_source == "roth" else 0.0
     role = "is_tax_unit_head" if who == "you" else "is_tax_unit_spouse"
+    # On a PolicyEngine-US bump: PR #11825 has Nebraska subtract no more public
+    # pension than csrs_retirement_pay, which nothing here sets. Set it from
+    # government_pension_income in Nebraska then, or CSRS annuities get taxed.
     values: dict = {
         "age": {year: person.age, later: person.age + MEDICARE_PREMIUM_LAG_YEARS},
         role: {year: True, later: True},

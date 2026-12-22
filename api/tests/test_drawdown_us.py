@@ -84,6 +84,9 @@ Invariants held for every input:
   and amounts PolicyEngine-US's projections; from then on both name
   Medicare's figures for the premium year.
 - The same inputs give the same result.
+- In each of the 50 states and DC, a household with a pension or a
+  traditional withdrawal is told when nobody has checked its state's pension
+  rules, unless the state has no income tax (round 2 A2).
 - A California household with a traditional or Roth balance, and only such a
   California household, gets a coverage note on Medicaid and the Medicare
   Savings Program, and every Massachusetts household one on the Medicare
@@ -159,8 +162,10 @@ from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from eggnest.citations import citations_for_keys
+from eggnest.constants import STATE_FIPS
 from eggnest.core.us_drawdown_year import (
     ENGINE_ID,
+    INCOME_TAX_STATES,
     OUTPUT_KEY,
     build_us_drawdown_year_result,
     build_us_drawdown_year_scenario,
@@ -2554,30 +2559,102 @@ def test_rmd_caveats_follow_the_first_year_and_earnings():
     assert "401(a)(9)(C)" in still and "April 1" in still
 
 
-def test_the_pension_fields_say_which_government_pensions_go_where():
-    """New York exempts pensions from the federal government and from New York
-    and its local governments, but gives another state's pension only the
-    exclusion private pensions get (N.Y. Tax Law 612(c)(3), (3-a)); Missouri
-    treats any state's government pension as its own (Mo. Rev. Stat.
-    143.124), and Alabama exempts defined benefit pensions whoever pays them
-    (Ala. Admin. Code 810-3-19-.04). The API can't know the state a caller
-    has in mind, so its descriptions give the rule (indep-24 #4)."""
+def test_the_pension_fields_say_which_pensions_each_state_favors():
+    """PolicyEngine-US gives taxable_public_pension_income a state's pension
+    relief, so the field takes the pensions that state's law favors (indep-24
+    #4, round 2 A2). Elsewhere, as in New York (N.Y. Tax Law 612(c)(3)), that is
+    the federal government's and the state's own. The API can't know the state a
+    caller has in mind, so the description gives every rule, in the page's
+    order. Each clause is from the law it cites."""
     fields = USDrawdownPerson.model_fields
     government = fields["government_pension_income"].description
-    assert government == (
+    assert government.startswith(
         "Taxable pension income for 2026 from the federal government, or from the "
         "household's state and its local governments. A pension from another "
-        "state's government goes in pension_income, except in Missouri, which "
-        "taxes any state's government pension as its own (Mo. Rev. Stat. "
-        "143.124), and Alabama, which exempts defined benefit pensions whichever "
-        "government pays them (Ala. Admin. Code 810-3-19-.04). Some states tax "
-        "government pensions differently from private ones."
+        "state's government goes in pension_income."
     )
-    assert fields["pension_income"].description == (
-        "Taxable pension and annuity income for 2026 other than "
-        "government_pension_income: private pensions and annuities, and pensions "
-        "from other states' governments outside Missouri and Alabama."
-    )
+    rules = {
+        "Alabama": ("any defined benefit pension", "private employer", "810-3-19-.04"),
+        "Idaho": ("only a CSRS", "military retired pay", "63-3022A(1)"),
+        "Massachusetts": ("no income tax", "doesn't tax Massachusetts's public"),
+        "Minnesota": (
+            "only military retired pay (Minn. Stat. 290.0132 subd. 21)",
+            "didn't pay into Social Security",
+            "subd. 34(c)",
+        ),
+        "Missouri": ("any state's government pension", "143.124"),
+        "Nebraska": ("only a federal CSRS annuity or military", "77-2716(15), (20)"),
+    }
+    starts = [government.index(f"{state}: ") for state in rules]
+    assert starts == sorted(starts)
+    clauses = [
+        government[low:high] for low, high in itertools.zip_longest(starts, starts[1:])
+    ]
+    for clause, words in zip(clauses, rules.values(), strict=True):
+        for word in words:
+            assert word in clause, (word, clause)
+    # FERS pays into Social Security, so three states tax it like any pension.
+    assert "Idaho, Minnesota and Nebraska" in fields["pension_income"].description
+
+
+def _unchecked(inputs) -> list[str]:
+    return [c for c in caveats_for(inputs) if "haven’t checked how" in c]
+
+
+@pytest.mark.parametrize("state", sorted(STATE_FIPS))
+def test_a_state_whose_pension_rules_nobody_read_is_named(state):
+    """Every state either has no income tax, is in the checked set with its law
+    named, or gets the caveat when the household has a pension or a traditional
+    withdrawal (round 2 A2 and S4). The nine without one are the states that
+    tax no wage, pension or withdrawal income in 2026."""
+    no_tax = {"AK", "FL", "NV", "NH", "SD", "TN", "TX", "WA", "WY"}
+    checked = {"LA", "NC", "NE", "NY"}
+    you = {"birth_year": 1955, "social_security": 24_000.0}
+    saver = {**you, "traditional_balance": 100_000.0}
+    cash = {"state": state, "draw_source": "cash", "draw_amount": 0.0}
+    concerned = [
+        _inputs(state=state, you=saver, draw_amount=0.0),
+        _inputs(you={**saver, "other_traditional_withdrawals": 1.0}, **cash),
+        _inputs(you={**you, "pension_income": 1.0}, **cash),
+        _inputs(you={**you, "government_pension_income": 1.0}, **cash),
+    ]
+    for inputs in concerned:
+        caveats = _unchecked(inputs)
+        if state in no_tax | checked:
+            assert caveats == []
+        else:
+            name = INCOME_TAX_STATES[state]
+            assert caveats == [
+                "We haven’t checked how PolicyEngine-US taxes pensions and "
+                f"retirement withdrawals in {name} against the state’s own rules, "
+                "so your state tax could differ."
+            ]
+    # Neither a pension nor a traditional withdrawal: nothing to check.
+    assert _unchecked(_inputs(you=saver, **cash)) == []
+    assert _unchecked(_inputs(state=state, you=you, draw_amount=0.0)) == []
+
+
+def test_north_carolina_and_louisiana_carry_their_own_caveats():
+    """North Carolina exempts government retirees with five years of service at
+    August 12, 1989, those who paid into its own 401(k) and 457 plans before
+    then, and military retired pay after 20 years (G.S. 105-153.5(b)(5), (5a);
+    NCDOR's Bailey page). Louisiana's $12,000 exemption at 65 counts IRA and
+    401(k) withdrawals (La. R.S. 47:44.1(A); IT-540 code 06E), and
+    PolicyEngine-US 2.145.6 gives it to pensions alone."""
+
+    def found(text: str, **values) -> list[str]:
+        return [c for c in caveats_for(_inputs(**values)) if text in c]
+
+    you = {"birth_year": 1955, "traditional_balance": 100_000.0}
+    for pension in ("pension_income", "government_pension_income"):
+        (bailey,) = found("105-153.5(b)(5)", state="NC", you={**you, pension: 1.0})
+        assert "August 12, 1989" in bailey and "105-153.5(b)(5a)" in bailey
+    assert found("105-153.5", state="NC", you=you, draw_account="workplace_plan")
+    assert not found("105-153.5", state="NC", you=you)
+    (exemption,) = found("47:44.1(A)", state="LA", you=you)
+    assert "$12,000" in exemption
+    pension_only = {"birth_year": 1955, "pension_income": 20_000.0}
+    assert not found("47:44.1", state="LA", you=pension_only, draw_amount=0.0)
 
 
 def test_new_yorks_caveats_follow_plans_and_annuities():

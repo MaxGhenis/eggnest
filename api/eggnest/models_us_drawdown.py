@@ -62,22 +62,33 @@ class USDrawdownPerson(BaseModel):
         "Social Security benefits for 2026, before Medicare premiums come out."
     )
     pension_income: Money = _dollars(
-        "Taxable pension and annuity income for 2026 other than "
-        "government_pension_income: private pensions and annuities, and pensions "
-        "from other states' governments outside Missouri and Alabama."
+        "Taxable pension and annuity income for 2026 that "
+        "government_pension_income doesn't take: annuities, private pensions "
+        "(defined benefit ones in Alabama aside), other states' government "
+        "pensions, and the government pensions Idaho, Minnesota and Nebraska tax "
+        "like private ones."
     )
-    # New York exempts pensions from the federal government and its own state
-    # and local governments but not another state's (N.Y. Tax Law 612(c)(3),
-    # (3-a)), and PolicyEngine-US's taxable_public_pension_income stands for
-    # those (us_year_engine.build_situation).
+    # PolicyEngine-US gives taxable_public_pension_income the relief each state
+    # gives the pensions it favors (us_year_engine.build_situation), so this
+    # field takes the pensions that state's law favors, and pension_income the
+    # rest.
     government_pension_income: Money = _dollars(
         "Taxable pension income for 2026 from the federal government, or from the "
         "household's state and its local governments. A pension from another "
-        "state's government goes in pension_income, except in Missouri, which "
-        "taxes any state's government pension as its own (Mo. Rev. Stat. "
-        "143.124), and Alabama, which exempts defined benefit pensions whichever "
-        "government pays them (Ala. Admin. Code 810-3-19-.04). Some states tax "
-        "government pensions differently from private ones."
+        "state's government goes in pension_income. Six states differ. Alabama: "
+        "any defined benefit pension, from a government or a private employer "
+        "(Ala. Admin. Code 810-3-19-.04). Idaho: only a CSRS or older Foreign "
+        "Service annuity, military retired pay, or a pension from Idaho's "
+        "firefighters' fund or a closed city police fund (Idaho Code "
+        "63-3022A(1)). Massachusetts: also a pension from another state that has "
+        "no income tax or doesn't tax Massachusetts's public pensions (Mass. "
+        "Department of Revenue). Minnesota: only military retired pay (Minn. "
+        "Stat. 290.0132 subd. 21), or a pension from government work that didn't "
+        "pay into Social Security or from another state that exempts Minnesota's "
+        "pensions (subd. 34(c)). Missouri: any "
+        "state's government pension (Mo. Rev. Stat. 143.124). Nebraska: only a "
+        "federal CSRS annuity or military retired pay (Neb. Rev. Stat. "
+        "77-2716(15), (20))."
     )
     earnings: Money = _dollars("Wages for 2026.")
     traditional_balance: Money = _dollars(
