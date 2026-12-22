@@ -127,7 +127,7 @@ function YearLedger({
 }
 
 /** The weekly working DWP's Pension Credit rests on, at the draw the API answered for. */
-function PensionCreditWorking({ run, deferred }: { run: UKDrawdownRun; deferred: boolean }) {
+function PensionCreditWorking({ run, inputs }: { run: UKDrawdownRun; inputs: UKDrawdownYearInput }) {
   const working = run.result.pension_credit_working;
   if (working.status === "under_qualifying_age") {
     if (reachesPensionCreditAgeAfterTaxYear(working.qualifying_date)) {
@@ -147,10 +147,14 @@ function PensionCreditWorking({ run, deferred }: { run: UKDrawdownRun; deferred:
       </p>
     );
   }
+  const until = inputs.employment_ends ? ` until ${longDate(inputs.employment_ends)},` : "";
   const rows: [string, number][] = [
-    [deferred ? "State Pension you could claim" : "State Pension", working.state_pension],
+    [
+      inputs.state_pension_deferred ? "State Pension you could claim" : "State Pension",
+      working.state_pension,
+    ],
     ["Other pensions and annuities", working.other_pension_income],
-    ["Earnings after their tax and NI, less £5 a week", working.earnings_counted],
+    [`Earnings${until} after their tax and NI, less £5 a week`, working.earnings_counted],
     ["Regular withdrawals from your pot", working.regular_pot_income],
     ["Income DWP assumes your pot could also pay", working.notional_pot_income],
     ["Less tax on your pensions", -working.tax_deducted],
@@ -429,7 +433,7 @@ function Results({
           What DWP counts each week
         </h2>
         <div className="mt-3">
-          <PensionCreditWorking run={run} deferred={inputs.state_pension_deferred} />
+          <PensionCreditWorking run={run} inputs={inputs} />
         </div>
       </section>
 

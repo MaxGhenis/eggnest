@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import recorded from "../../test/fixtures/uk-drawdown-recorded.json";
 import type {
@@ -406,6 +406,65 @@ describe("UKDrawdownPage", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Regular" }));
     await waitFor(() => expect(lastInputs().sipp_draw_pattern).toBe("regular"));
     expect(lastInputs().sipp_tax_free_cash_first).toBe(false);
+  });
+
+  it("sends the last day of work with earnings, and drops it without", async () => {
+    await openPage();
+    expect(lastInputs().employment_ends).toBeNull();
+    edit("Earnings", "4800");
+    const field = screen.getByLabelText("Last day of work, if before 6 April 2027");
+    fireEvent.change(field, { target: { value: "2026-09-30" } });
+    await waitFor(() => expect(lastInputs().employment_ends).toBe("2026-09-30"));
+    expect(lastInputs().employment_income).toBe(4_800);
+
+    fireEvent.change(field, { target: { value: "2027-09-30" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Enter a last day of work from 6 April 2026 to 5 April 2027, or leave it blank.",
+    );
+    edit("Earnings", "0");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() => expect(lastInputs().employment_income).toBe(0));
+    expect(lastInputs().employment_ends).toBeNull();
+  });
+
+  it("says how long the weekly working counts earnings", async () => {
+    // A stand-in for the API's working, which shows the first week's earnings:
+    // no recorded run has any. Pension Credit stops counting them when the job
+    // ends (SI 2002/1792 reg 17ZA), so one weekly figure needs its last day.
+    const run = exampleRun();
+    const pension_credit_working = { ...run.result.pension_credit_working, earnings_counted: 87.31 };
+    runMock.mockImplementation(async () => ({ ...run, result: { ...run.result, pension_credit_working } }));
+    await openPage();
+    edit("Earnings", "4800");
+    expect(
+      screen.getByRole("row", { name: "Earnings after their tax and NI, less £5 a week £87.31" }),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Last day of work, if before 6 April 2027"), {
+      target: { value: "2026-09-30" },
+    });
+    expect(
+      screen.getByRole("row", {
+        name: "Earnings until 30 September 2026, after their tax and NI, less £5 a week £87.31",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no earnings row where the job ended before the first week counts", async () => {
+    // The API counts no earnings in a week that starts after the last day of
+    // work (SI 2002/1792 Sch VI para 6), so its first week's figure is 0.
+    const run = exampleRun("reaches_state_pension_age");
+    expect(run.result.pension_credit_working).toMatchObject({ earnings_counted: 0 });
+    await openPage();
+    runMock.mockImplementation(async () => run);
+    edit("Earnings", "4800");
+    fireEvent.change(screen.getByLabelText("Last day of work, if before 6 April 2027"), {
+      target: { value: "2026-06-30" },
+    });
+    await waitFor(() => expect(lastInputs().employment_ends).toBe("2026-06-30"));
+    expect(await screen.findByText(/so we count 20 of the year’s 52 weeks/)).toBeInTheDocument();
+    const working = screen.getByRole("table", { name: "Income Pension Credit counts each week" });
+    expect(within(working).getByRole("row", { name: /^State Pension / })).toBeInTheDocument();
+    expect(within(working).queryByRole("row", { name: /^Earnings/ })).not.toBeInTheDocument();
   });
 
   it("ignores the result of a superseded request", async () => {

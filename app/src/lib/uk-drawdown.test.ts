@@ -221,7 +221,8 @@ describe("recorded real-engine runs", () => {
   ][];
 
   it("opens on the figures in the fixture's example", () => {
-    expect(recorded.example.inputs).toEqual(EXAMPLE_INPUTS);
+    // A run recorded before the API took employment_ends leaves it out.
+    expect(Object.assign({ employment_ends: null }, recorded.example.inputs)).toEqual(EXAMPLE_INPUTS);
   });
 
   it.each(runs)("%s: the sweep keeps the accounting", (_name, { inputs, envelope }) => {
@@ -662,6 +663,33 @@ describe("inputProblem", () => {
     [{ annuity_income_per_1000: 1_001 }, "Enter annuity income of £1,000 or less per £1,000 of pot."],
   ] as [Partial<UKDrawdownYearInput>, string][])("explains %j", (change, message) => {
     expect(inputProblem({ ...EXAMPLE_INPUTS, ...change })).toBe(message);
+  });
+
+  it("takes a last day of work inside the tax year, as the API does", () => {
+    // U2: the API refuses employment_ends outside 6 April 2026 to 5 April 2027.
+    const problem = "Enter a last day of work from 6 April 2026 to 5 April 2027, or leave it blank.";
+    const worked = { ...EXAMPLE_INPUTS, employment_income: 4_800 };
+    for (const [employment_ends, said] of [
+      [null, null],
+      ["2026-04-06", null],
+      ["2026-09-30", null],
+      ["2027-04-05", null],
+      ["2026-04-05", problem],
+      ["2027-04-06", problem],
+    ] as const) {
+      expect(inputProblem({ ...worked, employment_ends })).toBe(said);
+    }
+  });
+
+  it("sends a last day of work only with earnings", () => {
+    const worked = { ...EXAMPLE_INPUTS, employment_income: 4_800, employment_ends: "2026-09-30" };
+    expect(inputsToSend(worked)).toEqual(worked);
+    // The page hides the field at no earnings, so a day left in it can't stop
+    // the calculation or hold a household apart from the example.
+    const none = inputsToSend({ ...worked, employment_income: 0, employment_ends: "2030-01-01" });
+    expect(none.employment_ends).toBeNull();
+    expect(inputProblem(none)).toBeNull();
+    expect(isExamplePerson(none)).toBe(true);
   });
 
   it("lets someone who turns 55 during the tax year draw from a pot", () => {

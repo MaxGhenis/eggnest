@@ -69,6 +69,32 @@ describe("DrawdownForm", () => {
     expect(onChange).toHaveBeenCalledWith({ state_pension_deferred: true });
   });
 
+  it("asks for the last day of work only when there are earnings", () => {
+    // U2: Pension Credit counts no earnings from a job that ended before
+    // someone first qualifies (SI 2002/1792 Sch VI para 6).
+    const label = "Last day of work, if before 6 April 2027";
+    renderForm();
+    expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
+    const onChange = renderForm({ employment_income: 4_800 });
+    const field = screen.getByLabelText(label);
+    expect(field).toHaveValue("");
+    expect(field).toHaveAttribute("min", "2026-04-06");
+    expect(field).toHaveAttribute("max", "2027-04-05");
+    expect(field).toHaveAccessibleDescription(
+      "Enter your earnings up to this day above. We spread them evenly from 6 April 2026, or over the whole tax year if you leave this blank.",
+    );
+    fireEvent.change(field, { target: { value: "2026-09-30" } });
+    expect(onChange).toHaveBeenLastCalledWith({ employment_ends: "2026-09-30" });
+  });
+
+  it("clears the last day of work when the date is", () => {
+    const onChange = renderForm({ employment_income: 4_800, employment_ends: "2026-09-30" });
+    const field = screen.getByLabelText("Last day of work, if before 6 April 2027");
+    expect(field).toHaveValue("2026-09-30");
+    fireEvent.change(field, { target: { value: "" } });
+    expect(onChange).toHaveBeenLastCalledWith({ employment_ends: null });
+  });
+
   it("asks about deferral only when there is a State Pension", () => {
     renderForm({ state_pension: 0 });
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();

@@ -265,6 +265,7 @@ export const EXAMPLE_INPUTS: UKDrawdownYearInput = {
   state_pension_deferred: false,
   other_pension_income: 0,
   employment_income: 0,
+  employment_ends: null,
   savings_interest: 0,
   dividend_income: 0,
   sipp_balance: 10_000,
@@ -323,8 +324,9 @@ export function potLockedAllYear(inputs: UKDrawdownYearInput): boolean {
   return inputs.draw_source === "sipp" && inputs.birth_date > LAST_BIRTH_FOR_POT;
 }
 
-/** The last day of the 2026/27 tax year. */
-const TAX_YEAR_END = "2027-04-05";
+/** The first and last days of the 2026/27 tax year. */
+export const TAX_YEAR_START = "2026-04-06";
+export const TAX_YEAR_END = "2027-04-05";
 /**
  * The API counts Pension Credit in the 52 weeks from 6 April 2026 that start on
  * or after the qualifying date. The last of them starts on this day.
@@ -353,6 +355,10 @@ export function inputProblem(inputs: UKDrawdownYearInput): string | null {
   }
   if (inputs.draw_amount > 0 && potLockedAllYear(inputs)) {
     return "You can’t draw from a pension pot before age 55, and you turn 55 after this tax year ends on 5 April 2027. Draw from your savings, or set the draw to £0.";
+  }
+  const ends = inputs.employment_ends;
+  if (ends !== null && (ends < TAX_YEAR_START || ends > TAX_YEAR_END)) {
+    return "Enter a last day of work from 6 April 2026 to 5 April 2027, or leave it blank.";
   }
   const amounts = [
     inputs.state_pension,
@@ -403,7 +409,8 @@ export function withTaxFreeChoiceInBounds(inputs: UKDrawdownYearInput): UKDrawdo
     : inputs;
 }
 
-/** What the page sends: the draw within the balance and a tax-free choice that applies. */
+/** What the page sends: the draw within the balance, and only choices that apply. */
 export function inputsToSend(inputs: UKDrawdownYearInput): UKDrawdownYearInput {
-  return withDrawInBounds(withTaxFreeChoiceInBounds(inputs));
+  const sent = withDrawInBounds(withTaxFreeChoiceInBounds(inputs));
+  return sent.employment_income > 0 ? sent : { ...sent, employment_ends: null };
 }

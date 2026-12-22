@@ -7,7 +7,12 @@ import type {
   DrawSource,
   UKDrawdownYearInput,
 } from "../../lib/api-uk-drawdown";
-import { LUMP_SUM_ALLOWANCE, drawLimitNote } from "../../lib/uk-drawdown";
+import {
+  LUMP_SUM_ALLOWANCE,
+  TAX_YEAR_END,
+  TAX_YEAR_START,
+  drawLimitNote,
+} from "../../lib/uk-drawdown";
 import { Choice, Group, INPUT_CLASS, Label, NumberField, Toggle, hintId } from "../drawdown/fields";
 
 type TaxFreeChoice = "quarter" | "none" | "first";
@@ -48,6 +53,7 @@ export function DrawdownForm({
 }) {
   const birthId = useId();
   const regionId = useId();
+  const endsId = useId();
   const onPot = inputs.draw_source === "sipp";
   const oneOff = inputs.sipp_draw_pattern === "one_off";
   // Cash first applies only to a one-off draw; a regular draw shows a quarter.
@@ -168,6 +174,25 @@ export function DrawdownForm({
           value={inputs.employment_income}
           onChange={(employment_income) => onChange({ employment_income })}
         />
+        {inputs.employment_income > 0 && (
+          <div>
+            <Label
+              htmlFor={endsId}
+              text="Last day of work, if before 6 April 2027"
+              hint="Enter your earnings up to this day above. We spread them evenly from 6 April 2026, or over the whole tax year if you leave this blank."
+            />
+            <input
+              id={endsId}
+              type="date"
+              min={TAX_YEAR_START}
+              max={TAX_YEAR_END}
+              aria-describedby={hintId(endsId)}
+              className={`${INPUT_CLASS} mt-1`}
+              value={inputs.employment_ends ?? ""}
+              onChange={(event) => onChange({ employment_ends: event.target.value || null })}
+            />
+          </div>
+        )}
         <NumberField
           label="Interest outside ISAs"
           prefix="£"

@@ -16,6 +16,8 @@ export interface UKDrawdownYearInput {
   state_pension_deferred: boolean;
   other_pension_income: number;
   employment_income: number;
+  /** The last day of work, inside the tax year; null for a job that runs all year. */
+  employment_ends: string | null;
   savings_interest: number;
   dividend_income: number;
   sipp_balance: number;
