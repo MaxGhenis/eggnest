@@ -61,9 +61,12 @@ Invariants held for every input:
   left is what the source holds for the draw, less the draw. For a
   traditional draw that is the owner's balance less their other traditional
   withdrawals and Roth conversion, which come out of the same accounts and
-  together never exceed that balance (inputs where they do are refused).
-  That remainder is worked in whole cents, so it is exactly the decimal
-  remainder: for any balance, withdrawals and conversion in cents,
+  together never exceed that balance (inputs where they do are refused). For
+  a Roth draw it is the Roth balance plus the conversion. So a conversion
+  moves money and loses none: what both accounts hold and the other
+  withdrawals add up to the two starting balances (round 2 A7).
+  The traditional remainder is worked in whole cents, so it is exactly the
+  decimal remainder: for any balance, withdrawals and conversion in cents,
   withdrawals and a conversion up to the balance are accepted, a cent more
   is refused, a draw of all that is left is accepted (so is the figure the
   page clamps a larger draw to, and the float the page sent before) and a
@@ -434,6 +437,11 @@ def _assert_invariants(inputs: USDrawdownYearInput, result) -> None:
             - Decimal(repr(owner.roth_conversion))
         )
         assert source_balance(inputs) == float(max(left, Decimal(0)))
+    if inputs.draw_source == "roth":
+        owner = inputs.person(inputs.draw_owner)
+        assert source_balance(inputs) == float(
+            Decimal(repr(owner.roth_balance)) + Decimal(repr(owner.roth_conversion))
+        )
     for marker in result.markers:
         assert 0.0 <= marker.draw <= draws[-1] + 0.005
 
@@ -1809,12 +1817,30 @@ def test_other_withdrawals_and_conversions_come_out_of_the_traditional_balance()
     assert result.sweep[-1].draw == 10_000.0
     with pytest.raises(ValidationError, match="exceeds"):
         _inputs(you=person, draw_amount=10_000.01)
-    # A Roth draw leaves the traditional withdrawals aside.
+    # A Roth draw leaves the traditional withdrawals aside and can take the
+    # converted $20,000.
     roth = _inputs(you=person, draw_source="roth", draw_amount=0.0)
-    assert source_balance(roth) == 30_000.0
+    assert source_balance(roth) == 50_000.0
     # Withdrawals that take the whole balance leave nothing to draw.
     spent = _inputs(you={**person, "roth_conversion": 30_000.0}, draw_amount=0.0)
     assert source_balance(spent) == 0.0
+
+
+def test_a_conversion_joins_the_roth_balance():
+    """round 2 A7: $50,000 in a Roth IRA, $10,000 converted into it and $5,000
+    drawn leave $55,000 (26 USC 408A(d)(3), (4)). The sweep reaches the
+    $60,000 it holds, and a draw a cent past that is refused."""
+    you = {
+        "birth_year": 1955,
+        "traditional_balance": 40_000.0,
+        "roth_balance": 50_000.0,
+        "roth_conversion": 10_000.0,
+    }
+    result = _run(_inputs(you=you, draw_source="roth", draw_amount=5_000.0))
+    assert result.account_left == 55_000.0
+    assert result.sweep[-1].draw == 60_000.0
+    with pytest.raises(ValidationError, match="with Roth conversions added"):
+        _inputs(you=you, draw_source="roth", draw_amount=60_000.01)
 
 
 def _from_cents(count: int) -> float:
@@ -1904,6 +1930,33 @@ def test_whole_cent_amounts_fit_the_traditional_balance(figures, owner):
     # A conversion a cent past what is left takes a cent more than the balance.
     with pytest.raises(ValidationError, match="more than"):
         household(0.0, extra_conversion=left + 1)
+
+
+@given(_traditional_cents(), st.integers(0, 10_000_000_000))
+@example((2_000, 0, 1_000), 1)
+def test_a_conversion_moves_money_and_loses_none(figures, roth):
+    """round 2 A7, for any amounts in cents: what each account holds for a draw
+    and the other withdrawals add up to the two starting balances."""
+    balance, other, conversion = figures
+
+    def held(source: str) -> int:
+        return cents(
+            source_balance(
+                _inputs(
+                    you={
+                        "birth_year": 1955,
+                        "traditional_balance": _from_cents(balance),
+                        "roth_balance": _from_cents(roth),
+                        "other_traditional_withdrawals": _from_cents(other),
+                        "roth_conversion": _from_cents(conversion),
+                    },
+                    draw_source=source,
+                    draw_amount=0.0,
+                )
+            )
+        )
+
+    assert held("traditional") + held("roth") + other == balance + roth
 
 
 def test_next_1000_stops_at_the_end_of_the_account():

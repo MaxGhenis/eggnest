@@ -209,11 +209,12 @@ class USDrawdownYearInput(BaseModel):
                 )
         balance = source_balance(self)
         if cents(self.draw_amount) > cents(balance):
-            after = (
-                " after other traditional withdrawals and Roth conversions"
-                if self.draw_source == "traditional"
-                else ""
-            )
+            after = {
+                "traditional": (
+                    " after other traditional withdrawals and Roth conversions"
+                ),
+                "roth": " with Roth conversions added",
+            }.get(self.draw_source, "")
             raise ValueError(
                 f"draw_amount (${self.draw_amount:,.2f}) exceeds the "
                 f"{self.draw_source} balance{after} (${balance:,.2f})"
@@ -283,7 +284,10 @@ def minimum_cents(person: USDrawdownPerson) -> int:
 def source_balance(inputs: USDrawdownYearInput) -> float:
     """What the chosen source holds for the draw: its balance at the start of
     the year, less, for a traditional draw, the owner's other traditional
-    withdrawals and Roth conversion, which come out of the same accounts."""
+    withdrawals and Roth conversion, which come out of the same accounts. A
+    conversion joins the owner's Roth balance, and a Roth draw can take it
+    (26 USC 408A(d)(3), (4)). Worked in whole cents, as the page works it out
+    (us-drawdown.ts sourceBalance), so a draw of all that is left fits."""
     if inputs.draw_source == "taxable":
         return inputs.taxable_balance
     if inputs.draw_source == "cash":
@@ -292,15 +296,13 @@ def source_balance(inputs: USDrawdownYearInput) -> float:
     if owner is None:
         return 0.0
     if inputs.draw_source == "traditional":
-        # In whole cents, as the page works it out (us-drawdown.ts
-        # sourceBalance), so a draw of all that is left, to the cent, fits.
         left = (
             cents(owner.traditional_balance)
             - cents(owner.other_traditional_withdrawals)
             - cents(owner.roth_conversion)
         )
         return max(left, 0) / 100
-    return owner.roth_balance
+    return (cents(owner.roth_balance) + cents(owner.roth_conversion)) / 100
 
 
 class USDrawdownFigure(BaseModel):
@@ -522,7 +524,8 @@ class USDrawdownYearResult(BaseModel):
         description=(
             "Balance of the source after the draw, before any growth. For a "
             "traditional draw, the owner's other traditional withdrawals and "
-            "Roth conversion come out of it too."
+            "Roth conversion come out of it too. For a Roth draw, their "
+            "conversion goes in."
         )
     )
     federal_income_tax: USDrawdownFigure

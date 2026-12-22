@@ -443,8 +443,9 @@ calculator reports the excise tax and leaves it out of taxes and money to spend.
 - `sweep`: the same at every draw the calculator evaluates, from nothing to the
   larger of $250,000 and 125% of the draw, within what the account holds for
   the draw. A traditional draw can take the owner's balance less their other
-  traditional withdrawals and Roth conversion, and `account_left` is what
-  remains after all three. A grid of at most 400 round intervals covers that
+  traditional withdrawals and Roth conversion, and a Roth draw their Roth
+  balance plus that conversion (26 USC 408A(d)(3), (4)). `account_left` is what
+  remains after the draw. A grid of at most 400 round intervals covers that
   range, and $250 steps fill it in up to $40,000, where
   benefits for older households end. The page reads between rows in a straight
   line, so it answers as the slider moves, and asks the API again 300 ms after
@@ -569,7 +570,9 @@ rules put them:
 - The chosen and no-draw outcomes fall on the sweep, and the account left
   equals what the source holds for the draw, less the draw. For a traditional
   draw, the owner's other traditional withdrawals and Roth conversion come out
-  of the same balance first.
+  of the same balance first, and for a Roth draw the conversion goes in. So
+  what is left in both accounts, the draw and the other withdrawals add up to
+  the two starting balances, to the cent.
 - Every conversion the calculator accepts leaves enough to take the required
   minimum, for any amounts in cents. Wages or a spouse more than 10 years
   younger lift the check.
