@@ -221,8 +221,7 @@ describe("recorded real-engine runs", () => {
   ][];
 
   it("opens on the figures in the fixture's example", () => {
-    // A run recorded before the API took employment_ends leaves it out.
-    expect(Object.assign({ employment_ends: null }, recorded.example.inputs)).toEqual(EXAMPLE_INPUTS);
+    expect(recorded.example.inputs).toEqual(EXAMPLE_INPUTS);
   });
 
   it.each(runs)("%s: the sweep keeps the accounting", (_name, { inputs, envelope }) => {

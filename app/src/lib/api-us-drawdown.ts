@@ -166,7 +166,7 @@ export interface USDrawdownYearResult {
   benefits: USDrawdownFigure;
   coverage_at_chosen_draw: Record<USCoverage, boolean>;
   coverage_with_no_draw: Record<USCoverage, boolean>;
-  /** Absent from runs recorded before the API sent it, which reads as none. */
+  /** Absent from an older API, which reads as none. */
   coverage_notes?: USCoverageNote[];
   money_to_spend: number;
   at_chosen_draw: USDrawdownOutcome;
