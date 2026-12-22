@@ -44,6 +44,9 @@ from .tax_uk import (
 _TAX_YEAR_START = "-04-06"
 _TAX_YEAR_END = "-04-05"
 
+# ITA 2007 s.25(3A), inserted for 2027-28 onwards by Finance Act 2026 s.6(6), (8).
+_NON_SAVINGS_FIRST_FROM = 2027
+
 # Engine releases this backend speaks to: axiom-rules-engine v0.2.x, whose
 # compiled artifacts are format 2 and whose compile step takes an explicit
 # --rulespec-root. CI pins the release; see docs/uk-axiom-engine.md.
@@ -417,72 +420,149 @@ def _trace_citations(traces: list[dict]) -> list[Citation]:
     return _dedupe_citations(citations)
 
 
-def calculate_uk_tax_axiom(inputs: UKYearInputs) -> UKYearResults:
-    """UK tax for one simulated year via the Axiom rules engine.
+def _s10(year: int, amount: np.ndarray, *outputs: str) -> dict[str, np.ndarray]:
+    """ITA 2007 s.10 on an amount stacked from £0; its rate limits are encoded
+    parameters in the module."""
+    rates = _statutory_inputs()["income_tax_rates"]
+    return _execute(
+        "ita_s10",
+        year=year,
+        per_entity_inputs={"income_charged_under_section_10": amount},
+        shared_inputs={
+            name: rates[name]
+            for name in ("basic_rate", "higher_rate", "additional_rate")
+        },
+        outputs=list(outputs),
+    )
 
-    Mirrors the ITA 2007 s.23 calculation steps, with each computed step
-    delegated to the statute encodings; only income classification and the
-    s.25(2) allowance-ordering glue live here.
+
+def _s10_tax(year: int, amount: np.ndarray) -> np.ndarray:
+    output = "income_tax_on_section_10_income"
+    return _s10(year, amount, output)[output]
+
+
+def _savings_allowance(year: int, taxable: np.ndarray) -> np.ndarray:
+    """ITA 2007 s.12B: the personal savings allowance, sized by whether any
+    income for the year is charged at the higher or additional rates.
+
+    The flags ask whether any income is charged at those rates, or would be but
+    for the nil rates. Where total taxable income sits in the s.10 bands already
+    includes the nil-rated slices, so it answers the combined question. The
+    Scottish/Welsh, property, default, and dividend variants are false for this
+    engine (Scottish rates are the one remaining gap; dividend bands are covered
+    by the total placement).
     """
+    bands = _s10(
+        year,
+        taxable,
+        "income_charged_at_higher_rate",
+        "income_charged_at_additional_rate",
+    )
+    return _execute(
+        "ita_s12B",
+        year=year,
+        per_entity_inputs={name: amount > 0 for name, amount in bands.items()},
+        shared_inputs={
+            "income_charged_at_default_higher_rate": False,
+            "income_charged_at_default_additional_rate": False,
+            "income_charged_at_dividend_upper_rate": False,
+            "income_charged_at_dividend_additional_rate": False,
+            "income_charged_at_property_higher_rate": False,
+            "income_charged_at_property_additional_rate": False,
+            "income_would_be_charged_at_higher_rate_but_for_savings_nil_rate": False,
+            "income_would_be_charged_at_additional_rate_but_for_savings_nil_rate": False,
+            "income_would_be_charged_at_default_higher_rate_but_for_savings_nil_rate": False,
+            "income_would_be_charged_at_default_additional_rate_but_for_savings_nil_rate": False,
+            "income_would_be_charged_at_dividend_upper_rate_but_for_dividend_nil_rate": False,
+            "income_would_be_charged_at_dividend_additional_rate_but_for_dividend_nil_rate": False,
+            "scottish_or_welsh_taxpayer_income_would_be_charged_at_higher_property_or_default_higher_rate": False,
+            "scottish_or_welsh_taxpayer_income_would_be_charged_at_additional_property_or_default_additional_rate": False,
+        },
+        outputs=["savings_allowance"],
+    )["savings_allowance"]
+
+
+def allowance_splits(
+    non_savings: np.ndarray,
+    savings: np.ndarray,
+    dividends: np.ndarray,
+    taxable: np.ndarray,
+    savings_allowance: np.ndarray,
+    *,
+    basic_rate_limit: float,
+    starting_rate_limit: float,
+    dividend_nil_rate: float,
+    non_savings_first: bool,
+) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """The ways of setting the Personal Allowance that can charge least tax,
+    each as the non-savings, savings and dividend income left taxable.
+
+    ITA 2007 s.25(2) deducts the allowance in the way that reduces income tax
+    most, so the caller charges each way and keeps the lowest. Every way leaves
+    the same total taxable, so the same savings allowance (s.12B), and tax is
+    then piecewise linear in how much of each income stays taxable: it is lowest
+    where an income just fills a 0% or a rate band. Four such points are enough:
+    1. as little non-savings income taxable as possible, and as much savings as
+       their 0% rates cover;
+    2. the same, but with savings filling the basic rate band;
+    3. non-savings income that leaves room in that band for all the savings;
+    4. as much savings and dividends as their 0% rates cover, and the rest
+       non-savings income, up to the basic rate limit.
+    TestAllowanceOrder (test_axiom_uk.py) checks the four against every point
+    where the lowest tax can lie, on random households: a search, not a proof.
+
+    ``non_savings_first``: s.25(3A), from 2027/28, takes the allowance off
+    non-savings income first, which leaves 1 and 2.
+    """
+    least = np.maximum(taxable - savings - dividends, 0.0)
+    most = np.minimum(non_savings, taxable)
+
+    def split(non_savings_top, savings_top):
+        """Taxable non-savings income, then savings, then dividends, stacked,
+        with the first two ending at these points or the nearest they can."""
+        first = np.clip(non_savings_top, least, most)
+        second = np.clip(
+            savings_top,
+            np.maximum(first, taxable - dividends),
+            np.minimum(first + savings, taxable),
+        )
+        return first, second - first, taxable - second
+
+    def at_zero_rates(non_savings_top):
+        """Savings up to what the starting rate and the allowance cover."""
+        first = np.clip(non_savings_top, least, most)
+        return first, np.maximum(first, starting_rate_limit) + savings_allowance
+
+    basic = np.minimum(basic_rate_limit, taxable - dividend_nil_rate)
+    ways = [split(*at_zero_rates(least)), split(least, basic)]
+    if not non_savings_first:
+        untaxed = np.minimum(savings, savings_allowance) + np.minimum(
+            dividends, dividend_nil_rate
+        )
+        ways += [
+            split(basic_rate_limit - savings, basic),
+            split(*at_zero_rates(np.minimum(basic_rate_limit, taxable - untaxed))),
+        ]
+    return ways
+
+
+def _income_tax_by_kind(
+    year: int,
+    taxable_non_savings: np.ndarray,
+    taxable_savings: np.ndarray,
+    taxable_dividends: np.ndarray,
+    savings_allowance: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Income tax on non-savings, savings and dividend income, which stack in
+    that order (ITA 2007 s.16)."""
     params = _statutory_inputs()
-    rates = params["income_tax_rates"]
-    year = inputs.year
     # Finance Act 2026 s.4 changed the dividend rates from 2026-27.
     dividend_rates = params[
         "dividend_tax_from_2026_27" if year >= 2026 else "dividend_tax"
     ]
-    ni = params["national_insurance"]
-
-    rate_inputs = {
-        "basic_rate": rates["basic_rate"],
-        "higher_rate": rates["higher_rate"],
-        "additional_rate": rates["additional_rate"],
-    }
-
-    employment = inputs.employment_income.astype(float)
-    non_savings = (
-        employment
-        + inputs.state_pension.astype(float)
-        + inputs.private_pension_income.astype(float)
-    )
-    savings = inputs.savings_interest.astype(float)
-    dividends = inputs.dividend_income.astype(float)
-    total_income = non_savings + savings + dividends
-
-    # ITA 2007 s.35: personal allowance with the adjusted-net-income taper.
-    pa = _execute(
-        "ita_s35",
-        year=year,
-        per_entity_inputs={"adjusted_net_income": total_income},
-        shared_inputs={
-            "individual_makes_claim": True,
-            "individual_meets_requirements_under_section_56": True,
-        },
-        outputs=["personal_allowance"],
-    )["personal_allowance"]
-
-    # ITA 2007 s.25(2) ordering: allowance against non-savings income first,
-    # then savings, then dividend income.
-    pa_non_savings = np.minimum(pa, non_savings)
-    pa_savings = np.minimum(pa - pa_non_savings, savings)
-    pa_dividends = np.minimum(pa - pa_non_savings - pa_savings, dividends)
-    taxable_non_savings = non_savings - pa_non_savings
-    taxable_savings = savings - pa_savings
-    taxable_dividends = dividends - pa_dividends
-
-    def s10_tax(amount: np.ndarray) -> np.ndarray:
-        """Band tax on an amount stacked from £0 (ITA 2007 s.10; the rate
-        limits are encoded parameters in the module)."""
-        return _execute(
-            "ita_s10",
-            year=year,
-            per_entity_inputs={"income_charged_under_section_10": amount},
-            shared_inputs=rate_inputs,
-            outputs=["income_tax_on_section_10_income"],
-        )["income_tax_on_section_10_income"]
 
     # ITA 2007 s.10 on non-savings income.
-    non_savings_tax = s10_tax(taxable_non_savings)
+    non_savings_tax = _s10_tax(year, taxable_non_savings)
 
     # Savings income stacks above non-savings (ITA 2007 s.16).
     if bool(np.any(taxable_savings > 0)):
@@ -507,60 +587,6 @@ def calculate_uk_tax_axiom(inputs: UKYearInputs) -> UKYearResults:
             outputs=["savings_income_charged_at_starting_rate_for_savings"],
         )["savings_income_charged_at_starting_rate_for_savings"]
 
-        # s.12B: personal savings allowance, sized by whether any income for
-        # the year is charged at the higher or additional rates. The band
-        # placement of total taxable income comes from the s.10 encoding.
-        total_bands = _execute(
-            "ita_s10",
-            year=year,
-            per_entity_inputs={
-                "income_charged_under_section_10": (
-                    taxable_non_savings + taxable_savings + taxable_dividends
-                )
-            },
-            shared_inputs=rate_inputs,
-            outputs=[
-                "income_charged_at_higher_rate",
-                "income_charged_at_additional_rate",
-            ],
-        )
-        # The s.12B flags ask whether any income for the year is charged at
-        # (or would be charged at, but for the nil rates) the higher or
-        # additional rates; the band placement of total taxable income above
-        # already includes nil-rated slices, so it answers the combined
-        # question. The Scottish/Welsh, property, default, and dividend
-        # variants are false for this engine (Scottish rates are the one
-        # remaining gap; dividend bands are covered by the total placement).
-        savings_allowance = _execute(
-            "ita_s12B",
-            year=year,
-            per_entity_inputs={
-                "income_charged_at_higher_rate": (
-                    total_bands["income_charged_at_higher_rate"] > 0
-                ),
-                "income_charged_at_additional_rate": (
-                    total_bands["income_charged_at_additional_rate"] > 0
-                ),
-            },
-            shared_inputs={
-                "income_charged_at_default_higher_rate": False,
-                "income_charged_at_default_additional_rate": False,
-                "income_charged_at_dividend_upper_rate": False,
-                "income_charged_at_dividend_additional_rate": False,
-                "income_charged_at_property_higher_rate": False,
-                "income_charged_at_property_additional_rate": False,
-                "income_would_be_charged_at_higher_rate_but_for_savings_nil_rate": False,
-                "income_would_be_charged_at_additional_rate_but_for_savings_nil_rate": False,
-                "income_would_be_charged_at_default_higher_rate_but_for_savings_nil_rate": False,
-                "income_would_be_charged_at_default_additional_rate_but_for_savings_nil_rate": False,
-                "income_would_be_charged_at_dividend_upper_rate_but_for_dividend_nil_rate": False,
-                "income_would_be_charged_at_dividend_additional_rate_but_for_dividend_nil_rate": False,
-                "scottish_or_welsh_taxpayer_income_would_be_charged_at_higher_property_or_default_higher_rate": False,
-                "scottish_or_welsh_taxpayer_income_would_be_charged_at_additional_property_or_default_additional_rate": False,
-            },
-            outputs=["savings_allowance"],
-        )["savings_allowance"]
-
         # Nil-rated savings (starting rate + allowance) still consume band
         # capacity; the taxed remainder stacks above them. Marginal band tax
         # comes from two s.10 evaluations (engine-side banding).
@@ -569,10 +595,9 @@ def calculate_uk_tax_axiom(inputs: UKYearInputs) -> UKYearResults:
             + np.minimum(savings_allowance, taxable_savings - starting_rate_savings),
             taxable_savings,
         )
-        savings_taxed = taxable_savings - savings_zero_rated
-        savings_tax = s10_tax(
-            taxable_non_savings + savings_zero_rated + savings_taxed
-        ) - s10_tax(taxable_non_savings + savings_zero_rated)
+        savings_tax = _s10_tax(year, taxable_non_savings + taxable_savings) - _s10_tax(
+            year, taxable_non_savings + savings_zero_rated
+        )
     else:
         savings_tax = np.zeros_like(taxable_savings)
 
@@ -582,13 +607,7 @@ def calculate_uk_tax_axiom(inputs: UKYearInputs) -> UKYearResults:
     # limits it needs are read from the encoded parameters.
     basic_rate_limit = _artifact_parameter("ita_s10", "basic_rate_limit", year)
     higher_rate_limit = float(
-        _execute(
-            "ita_s10",
-            year=year,
-            per_entity_inputs={"income_charged_under_section_10": np.zeros(1)},
-            shared_inputs=rate_inputs,
-            outputs=["higher_rate_limit"],
-        )["higher_rate_limit"][0]
+        _s10(year, np.zeros(1), "higher_rate_limit")["higher_rate_limit"][0]
     )
     s13a = _execute(
         "ita_s13A",
@@ -631,6 +650,79 @@ def calculate_uk_tax_axiom(inputs: UKYearInputs) -> UKYearResults:
         - s13a["dividend_additional_rate_amount_charged_at_dividend_nil_rate"]
         * dividend_rates["dividend_additional_rate"]
     )
+    return non_savings_tax, savings_tax, dividend_tax
+
+
+def calculate_uk_tax_axiom(inputs: UKYearInputs) -> UKYearResults:
+    """UK tax for one simulated year via the Axiom rules engine.
+
+    Mirrors the ITA 2007 s.23 calculation steps, with each computed step
+    delegated to the statute encodings; only income classification and the
+    choice of split for the allowance (s.25(2)) live here.
+    """
+    year = inputs.year
+    ni = _statutory_inputs()["national_insurance"]
+
+    employment = inputs.employment_income.astype(float)
+    non_savings = (
+        employment
+        + inputs.state_pension.astype(float)
+        + inputs.private_pension_income.astype(float)
+    )
+    savings = inputs.savings_interest.astype(float)
+    dividends = inputs.dividend_income.astype(float)
+    total_income = non_savings + savings + dividends
+
+    # ITA 2007 s.35: personal allowance with the adjusted-net-income taper.
+    pa = _execute(
+        "ita_s35",
+        year=year,
+        per_entity_inputs={"adjusted_net_income": total_income},
+        shared_inputs={
+            "individual_makes_claim": True,
+            "individual_meets_requirements_under_section_56": True,
+        },
+        outputs=["personal_allowance"],
+    )["personal_allowance"]
+
+    # ITA 2007 s.25(2): the split of the allowance that gives the least tax;
+    # where several give the same tax, non-savings income first, as s.25(3A)
+    # will require from 2027/28. Each different split is charged once.
+    taxable = total_income - np.minimum(pa, total_income)
+    savings_allowance = (
+        _savings_allowance(year, taxable)
+        if bool(np.any(savings > 0))
+        else np.zeros_like(taxable)
+    )
+    splits = allowance_splits(
+        non_savings,
+        savings,
+        dividends,
+        taxable,
+        savings_allowance,
+        basic_rate_limit=_artifact_parameter("ita_s10", "basic_rate_limit", year),
+        starting_rate_limit=_artifact_parameter(
+            "ita_s12", "starting_rate_limit_for_savings", year
+        ),
+        dividend_nil_rate=_artifact_parameter(
+            "ita_s13A", "dividend_nil_rate_allowance", year
+        ),
+        non_savings_first=year >= _NON_SAVINGS_FIRST_FROM,
+    )
+    rows, inverse = np.unique(
+        # Adding 0.0 turns a rounded -0.0 into 0.0.
+        np.round(np.hstack([[*split, savings_allowance] for split in splits]).T, 6)
+        + 0.0,
+        axis=0,
+        return_inverse=True,
+    )
+    by_kind = np.array(_income_tax_by_kind(year, *rows.T))[
+        :, np.asarray(inverse).reshape(len(splits), -1)
+    ]
+    lowest = np.argmin(np.round(by_kind.sum(axis=0), 6), axis=0)
+    non_savings_tax, savings_tax, dividend_tax = by_kind[
+        :, lowest, np.arange(len(lowest))
+    ]
 
     # SSCBA 1992 s.8: primary Class 1 contributions on employment earnings,
     # weekly basis. s.6(3): none on earnings paid after pensionable age
@@ -789,4 +881,10 @@ def tax_citations(year: int) -> list[Citation]:
         prefix = _REF_PREFIXES[key]
         rule_id = prefix.rstrip("#")
         citations.append(Citation(id=rule_id, url=_rule_citation_url(rule_id + "#x")))
+    citations.append(
+        Citation(
+            id="ITA 2007 s.25(2): the order in which the personal allowance comes off",
+            url="https://www.legislation.gov.uk/ukpga/2007/3/section/25",
+        )
+    )
     return _dedupe_citations(citations + statutory_input_citations())

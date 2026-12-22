@@ -93,9 +93,10 @@ class TestStatutoryExactness:
         assert result.total_tax[0] == pytest.approx(5_486.0, abs=0.01)
 
     def test_dividends_stack_above_other_income(self):
-        # Non-savings 50,000 - PA = 37,430 (basic band nearly full).
-        # Dividends 5,000: the first 500 at the s.13A nil rate (270 of it in
-        # the basic band, 230 in higher), then 4,500 @33.75%.
+        # 55,000 - PA = 42,430 taxable. The least tax (ITA 2007 s.25(2)) keeps
+        # non-savings income up to the 37,700 basic rate limit, so 270 of the
+        # allowance comes off dividends and the other 4,730 sit in the higher
+        # band: 500 at the s.13A nil rate, then 4,230 @33.75%.
         result = axiom_uk.calculate_uk_tax_axiom(
             _inputs(
                 age=60,
@@ -103,14 +104,14 @@ class TestStatutoryExactness:
                 dividend_income=np.array([5_000.0]),
             )
         )
-        expected_it = 37_430 * 0.20
-        expected_div = 4_500 * 0.3375
+        expected_it = 37_700 * 0.20
+        expected_div = 4_230 * 0.3375
         assert result.total_tax[0] == pytest.approx(
             expected_it + expected_div, abs=0.01
         )
 
     def test_dividend_only_income_with_pa_spill(self):
-        # ITA 2007 s.25(2): unused personal allowance spills onto dividends.
+        # With no other income, all the allowance comes off dividends.
         # 20,000 dividends - 12,570 PA = 7,430 taxable: 500 at the s.13A nil
         # rate, then 6,930 at 8.75% = 606.375.
         result = axiom_uk.calculate_uk_tax_axiom(
@@ -126,6 +127,215 @@ class TestStatutoryExactness:
             _inputs(age=60, savings_interest=np.array([20_000.0]))
         )
         assert result.total_tax[0] == pytest.approx(286.0, abs=0.01)
+
+
+def _income_tax_rate_bands(amount, basic, higher, additional):
+    """Tax on ``amount`` stacked from nothing at s.10's limits for 2026/27."""
+    return (
+        basic * np.minimum(amount, 37_700.0)
+        + higher * np.clip(amount - 37_700.0, 0.0, 87_440.0)
+        + additional * np.maximum(amount - 125_140.0, 0.0)
+    )
+
+
+def _taxable_total(total):
+    """Income less the Personal Allowance, which falls £1 for every £2 over
+    £100,000, rounded up to the pound (ITA 2007 s.35(2)-(3))."""
+    over = np.maximum(np.round(total * 100) - 10_000_000, 0) // 200
+    return total - np.minimum(np.maximum(12_570 - over, 0), total)
+
+
+def _tax_by_hand(first, second, taxable, dividend_rates):
+    """2026/27 income tax when non-savings income is taxable up to ``first``,
+    savings up to ``second`` and dividends up to ``taxable`` (ITA 2007 ss.10,
+    12, 12B, 13A and 16), written apart from the engine."""
+
+    def main(amount):
+        return _income_tax_rate_bands(amount, 0.20, 0.40, 0.45)
+
+    def dividend(amount):
+        return _income_tax_rate_bands(amount, *dividend_rates)
+
+    allowance = np.where(
+        taxable > 125_140, 0.0, np.where(taxable > 37_700, 500.0, 1_000.0)
+    )
+    untaxed_savings = np.minimum(np.maximum(first, 5_000.0) + allowance, second)
+    untaxed_dividends = np.minimum(second + 500.0, taxable)
+    return (
+        main(first)
+        + (main(second) - main(untaxed_savings))
+        + (dividend(taxable) - dividend(untaxed_dividends))
+    )
+
+
+RATES_2026 = (0.1075, 0.3575, 0.3935)  # dividends, Finance Act 2026 s.4
+RATES_2025 = (0.0875, 0.3375, 0.3935)
+
+
+def _least_tax_by_hand(non_savings, savings, dividends, rates=RATES_2026, steps=9):
+    """The least tax any split of the allowance gives, for each household.
+
+    Between the lines where a term of _tax_by_hand changes slope, the tax is
+    linear in ``first`` and ``second``, so its least lies where two of those
+    lines, or the limits on what can be taxable, cross. This charges every such
+    crossing, and an even grid of splits, which would show a line left out."""
+    taxable = _taxable_total(non_savings + savings + dividends)
+    allowance = np.where(
+        taxable > 125_140, 0.0, np.where(taxable > 37_700, 500.0, 1_000.0)
+    )
+    zero = np.zeros_like(taxable)
+    low = np.maximum(taxable - savings - dividends, 0.0)
+    high = np.minimum(non_savings, taxable)
+    firsts = [low, high, zero + 5_000.0]
+    seconds = [taxable - dividends, taxable, taxable - 500.0, 5_000.0 + allowance]
+    for limit in (37_700.0, 125_140.0):
+        firsts += [zero + limit, limit - allowance]
+        seconds += [zero + limit, zero + limit - 500.0]
+    apart = [zero, savings, allowance]
+    points = [(first, second) for first in firsts for second in seconds]
+    points += [(first, first + gap) for first in firsts for gap in apart]
+    points += [(second - gap, second) for second in seconds for gap in apart]
+    for across in np.linspace(0.0, 1.0, steps):
+        first = low + across * (high - low)
+        least = np.maximum(first, taxable - dividends)
+        most = np.minimum(first + savings, taxable)
+        points += [
+            (first, least + up * (most - least)) for up in np.linspace(0.0, 1.0, steps)
+        ]
+    best = zero + np.inf
+    for first, second in points:
+        allowed = (
+            (first >= low - 1e-9)
+            & (first <= high + 1e-9)
+            & (second >= np.maximum(first, taxable - dividends) - 1e-9)
+            & (second <= np.minimum(first + savings, taxable) + 1e-9)
+        )
+        tax = _tax_by_hand(first, second, taxable, rates)
+        best = np.where(allowed, np.minimum(best, tax), best)
+    return best
+
+
+def _random_households(seed: int, n: int):
+    """Non-savings, savings and dividend income, most with a total near the
+    allowance, the £37,700 limit, or the taper, where the order matters."""
+    rng = np.random.default_rng(seed)
+
+    def near(*places):
+        middle, spread = np.array(places)[rng.integers(0, len(places), n)].T
+        return np.round(np.maximum(middle + spread * rng.normal(size=n), 0.0), 2)
+
+    smaller = [(0, 0), (500, 300), (1_000, 800), (6_000, 3_000), (20_000, 20_000)]
+    savings, dividends = (near(*smaller, (60_000, 30_000)) for _ in range(2))
+    totals = [(12_570, 3_000), (50_270, 800), (50_770, 1_500), (50_270, 8_000)]
+    total = near(*totals, (100_000, 6_000), (112_000, 12_000), (80_000, 20_000))
+    alone = near((9_360, 3_000), (30_000, 20_000))
+    rest = np.round(np.maximum(total - savings - dividends, 0.0), 2)
+    return np.where(rng.random(n) < 0.85, rest, alone), savings, dividends
+
+
+class TestAllowanceOrder:
+    """ITA 2007 s.25(2): the Personal Allowance comes off income in the order
+    that gives the least income tax (s.25(3A), non-savings income first, starts
+    in 2027/28). Round 2 U1: it always came off non-savings income, then
+    savings, then dividends, which charged £645 too much at the worst found."""
+
+    @staticmethod
+    def tax(non_savings, savings, dividends, year=2026):
+        return axiom_uk.calculate_uk_tax_axiom(
+            _inputs(
+                age=67,
+                year=year,
+                private_pension_income=np.array(non_savings, dtype=float),
+                savings_interest=np.array(savings, dtype=float),
+                dividend_income=np.array(dividends, dtype=float),
+                state_pension=np.zeros(len(non_savings)),
+                employment_income=np.zeros(len(non_savings)),
+            )
+        )
+
+    @pytest.mark.parametrize(
+        ("incomes", "income_tax"),
+        [
+            # £3,000 taxable. The allowance covers all £3,210 of dividends and
+            # £9,360 of the rest, leaving £3,000 of interest at the 0%
+            # starting rate. Non-savings income first left £2,500 of dividends
+            # at 10.75%: £268.75.
+            ((9_360, 3_000, 3_210), 0.0),
+            # £38,200 taxable: £37,700 of pension at 20%, £500 of dividends nil.
+            ((49_770, 0, 1_000), 7_540.0),
+            # £38,700 taxable: £37,700 at 20%, £500 nil, £500 at 35.75%.
+            ((50_270, 0, 1_000), 7_718.75),
+            # £38,430 taxable, £730 of it interest: £500 nil, £230 at 40%.
+            ((50_000, 1_000, 0), 7_632.0),
+            # £38,200 taxable: £37,700 at 20%, £500 of interest nil.
+            ((49_270, 1_500, 0), 7_540.0),
+        ],
+    )
+    def test_the_least_tax_by_hand(self, incomes, income_tax):
+        tax = self.tax(*([income] for income in incomes)).income_tax[0]
+        assert tax == pytest.approx(income_tax, abs=0.005)
+
+    def test_the_largest_overcharge_found(self):
+        # £31,834.51 taxable. £6,000 of interest is nil (the £5,000 starting
+        # rate and the £1,000 allowance), £500 of dividends too, and £25,334.51
+        # of dividends pays 10.75%: £2,723.46. The interest came first, so none
+        # of it was taxable and £31,334.51 of dividends paid £3,368.46.
+        tax = self.tax([0.0], [6_793.66], [37_610.85]).income_tax[0]
+        assert tax == pytest.approx(2_723.46, abs=0.005)
+
+    def test_where_ways_tie_non_savings_income_takes_the_allowance(self):
+        # £12,000 of pension and £100,000 of interest leave £6,570 of
+        # allowance. Any order gives the same tax, so the pension takes it all
+        # and £5,430 of it pays 20%, which Pension Credit takes off it.
+        tax = self.tax([12_000.0], [100_000.0], [0.0])
+        assert tax.non_savings_income_tax[0] == pytest.approx(1_086.0, abs=0.005)
+
+    def test_no_split_gives_less_tax(self):
+        """The engine's tax equals the least by hand, over every split."""
+        households = _random_households(25, 1_500)
+        assert self.tax(*households).income_tax == pytest.approx(
+            _least_tax_by_hand(*households), abs=0.005
+        )
+
+    @pytest.mark.parametrize("rates", [RATES_2026, RATES_2025])
+    def test_the_four_ways_always_hold_the_least(self, rates):
+        """The same without the engine, so on 100,000 households."""
+        incomes = _random_households(3, 100_000)
+        taxable = _taxable_total(sum(incomes))
+        allowance = np.where(
+            taxable > 125_140, 0.0, np.where(taxable > 37_700, 500.0, 1_000.0)
+        )
+        ways = axiom_uk.allowance_splits(
+            *incomes,
+            taxable,
+            allowance,
+            basic_rate_limit=37_700.0,
+            starting_rate_limit=5_000.0,
+            dividend_nil_rate=500.0,
+            non_savings_first=False,
+        )
+        for income, *parts in zip(incomes, *ways, strict=True):
+            assert all(
+                np.all((part > -1e-6) & (part < income + 1e-6)) for part in parts
+            )
+        charged = [
+            _tax_by_hand(first, first + second, taxable, rates)
+            for first, second, _ in ways
+        ]
+        least = _least_tax_by_hand(*incomes, rates, steps=3)
+        assert np.max(np.abs(np.min(charged, axis=0) - least)) < 1e-6
+        # Each of the four is needed: without any one, some tax is too high.
+        for left_out in range(4):
+            others = np.min(np.delete(charged, left_out, axis=0), axis=0)
+            assert np.max(others - least) > 1.0
+
+    def test_from_2027_28_non_savings_income_goes_first(self):
+        # s.25(3A). £49,770 of pension takes the whole allowance, so £37,200
+        # pays 20% and £1,000 of dividends £500 nil and £500 at 35.75%:
+        # £7,618.75, not £7,540. Savings against dividends stays open: of
+        # £9,360, £3,000 and £3,210, the dividends still pay nothing.
+        tax = self.tax([49_770.0, 9_360.0], [0.0, 3_000.0], [1_000.0, 3_210.0], 2027)
+        assert tax.income_tax == pytest.approx([7_618.75, 0.0], abs=0.005)
 
 
 class TestPolicyEngineAgreement:

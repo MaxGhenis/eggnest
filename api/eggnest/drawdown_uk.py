@@ -572,9 +572,11 @@ class _Calculation:
         # Credit counts: the State Pension, other pensions, regular
         # withdrawals and earnings, all of it non-savings income. Interest and
         # dividends aren't counted and sit on top of it (ITA 2007 s.16), but
-        # they still taper the one Personal Allowance (s.35(2)), which comes
-        # off non-savings income first (s.25(3A)). So the tax is what the
-        # engine charges on non-savings income in the full calculation.
+        # they still taper the one Personal Allowance (s.35(2)). It comes off
+        # in the order that gives the least tax (s.25(2)); where several give
+        # the same tax, non-savings income first, as s.25(3A) will require from
+        # 2027/28. So the tax is what the engine charges on non-savings income
+        # in the full calculation.
         #
         # Earnings count net of the tax and NI deducted from them, and then
         # less £5 a week (DMG 86038-86039, 86110; Sch VI para 5(a)), never

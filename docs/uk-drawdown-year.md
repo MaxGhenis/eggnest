@@ -35,14 +35,23 @@ yet encode how DWP counts pension pots and savings, when the State Pension
 starts, or how pension tax-free cash works, so `api/eggnest/drawdown_uk.py`
 applies those rules by hand before the engine runs, each with a cited
 provision: which money counts as income or capital for Pension Credit, notional
-income from an undrawn pot, the £5 earnings disregard, tax off counted income,
-the State Pension from State Pension age, the tax-free part of a pot draw and
-the minimum pension age. Each is a capability rulespec-uk lacks today.
+income from an undrawn pot, the £5 earnings disregard, tax
+off counted income, the State Pension from State Pension age, the tax-free part
+of a pot draw and the minimum pension age. `api/eggnest/axiom_uk.py` also picks
+the order in which the Personal Allowance comes off income. Each is a capability
+rulespec-uk lacks today.
 
 Income tax sees the State Pension paid in the year, other pensions, earnings,
 interest, dividends and the taxable part of a pension draw. The State Pension
 paid is the yearly rate for the share of the tax year from State Pension age,
 and nothing while someone defers it.
+
+The Personal Allowance comes off income in the order that gives the least tax
+(ITA 2007 s.25(2)). Someone with £9,360 of State Pension, £3,000 of interest and
+£3,210 of dividends owes nothing: the allowance covers the dividends and all but
+£3,000 of the rest, and the starting rate for savings covers that. Where several
+orders give the same tax, we take the allowance off non-savings income first, as
+s.25(3A) will require from 2027/28.
 
 A quarter of each pot withdrawal comes tax free unless someone has already
 taken their tax-free cash, up to the Lump Sum Allowance. A one-off withdrawal
@@ -79,7 +88,7 @@ In each week it counts:
 | One-off withdrawals from a pot | As capital, and DWP values what's left again | DMG 85457-85458 |
 | An undrawn pot | The annuity it could buy at the age of the first eligible week, less regular withdrawals | Reg 18(2)-(3); DMG 85460 |
 | Earnings | Less the income tax they add and their NI, then less £5 a week, never below nothing, so their tax comes off no other income | Reg 17(10); Sch VI para 5(a); DMG 86038-86039, 86110 |
-| Tax on other counted income | Taken off that income: income tax on non-savings income with earnings left out, with whatever allowance interest and dividends leave; a one-off draw's tax comes off the capital instead | Reg 17(10); ITA 2007 ss.16, 25(3A), 35(2) |
+| Tax on other counted income | Taken off that income: income tax on non-savings income with earnings left out, with whatever allowance interest and dividends leave; a one-off draw's tax comes off the capital instead | Reg 17(10); ITA 2007 ss.16, 25(2), 35(2) |
 | Savings over £10,000 | £1 a week per £500 or part, at full value (DWP takes 10% off shares; the calculator doesn't) | Regs 15(6), 19 |
 | Actual interest and dividends | Not counted | Sch IV para 18 |
 | The pot itself | Not capital | Sch V para 22 |
@@ -247,14 +256,19 @@ them with stand-in rules and Hypothesis:
 `api/tests/test_drawdown_uk_axiom.py` runs the real engine against scenarios
 worked by hand from the legislation, and compares its tax with
 `policyengine-uk-compiled`. The two engines differ where interest straddles the
-higher-rate or additional-rate threshold, and the Axiom result follows
-ITA 2007 s.12B(8). It also checks the reviewers' cases: the Personal Savings
-Allowance's £100 and £200 jumps and the taper's first and last 40p steps to
-the penny, each change of rate beside a jump within a cent plus half a
-penny over the change of rate, and earnings whose net falls inside the £5
-disregard: £260 or £270 beside £12,376 of State Pension leaves no credit, and
-£260 beside £12,000 of State Pension and £100,000 of interest leaves it at
-£1,462, as with no earnings.
+higher-rate or additional-rate threshold, where the Axiom result follows
+ITA 2007 s.12B(8), and where setting the Personal Allowance against interest or
+dividends saves tax (s.25(2)). It also checks the reviewers' cases: the Personal
+Savings Allowance's £100 and £200 jumps and the taper's first and last 40p steps
+to the penny, each change of rate beside a jump within a cent plus half a penny
+over the change of rate, and earnings whose net falls inside the £5 disregard:
+£260 or £270 beside £12,376 of State Pension leaves no credit, and £260 beside
+£12,000 of State Pension and £100,000 of interest leaves it at £1,462, as with
+no earnings.
+
+`TestAllowanceOrder` in `api/tests/test_axiom_uk.py` compares the tax we charge
+with the least over every split of the Personal Allowance, worked out apart from
+the engine, on random households.
 
 `app/src/lib/uk-drawdown.test.ts` tests the page's arithmetic with fast-check
 and checks it against runs recorded from the real engine. To refresh those

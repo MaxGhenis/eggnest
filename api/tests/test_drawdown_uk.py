@@ -228,8 +228,10 @@ def stand_in_stepped_tax(inputs: UKYearInputs) -> UKYearResults:
     the pound (ITA 2007 s.35(2)-(3)), so tax moves 40p at a time through the
     taper. Interest stacks on top, and its nil-rate slice, which still fills
     the bands, is £1,000, or £500 once any income reaches the higher rate,
-    or nothing at the additional rate (ss.12A-12B), so tax jumps there.
-    Figures round to the penny.
+    or nothing at the additional rate (ss.12A-12B), so tax jumps there. The
+    allowance comes off non-savings income first, which isn't always the order
+    that gives the least tax (s.25(2)), as the real rules do: only the steps
+    matter here. Figures round to the penny.
     """
     non_savings = (
         inputs.state_pension

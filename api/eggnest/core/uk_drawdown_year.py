@@ -160,9 +160,11 @@ def _sources(versions: dict[str, str]) -> list[ModelSource]:
                 "credit from rulespec-uk encodings. Eggnest applies by hand the "
                 "rules those encodings don't yet cover: which money counts as "
                 "income or capital for Pension Credit, notional income from an "
-                "undrawn pot, the £5 earnings disregard, tax off counted income, "
-                "the State Pension paid from State Pension age, tax-free cash "
-                "and the minimum pension age."
+                "undrawn pot, the £5 earnings disregard, tax "
+                "off counted income, the State Pension paid from State Pension "
+                "age, tax-free cash and the minimum pension age. It also picks "
+                "the order of the Personal Allowance that gives the least tax "
+                "(ITA 2007 s.25(2))."
             ),
         ),
         ModelSource(

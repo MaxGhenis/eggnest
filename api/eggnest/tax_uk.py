@@ -86,9 +86,11 @@ class UKYearResults:
     income_tax: np.ndarray  # £
     employee_ni: np.ndarray  # £
     # The part of income_tax charged on non-savings income (employment,
-    # pensions), which sits below savings and dividends (ITA 2007 s.16) and
-    # takes the allowance first (s.25(3A)). None from an engine that doesn't
-    # report income tax by component.
+    # pensions), which sits below savings and dividends (ITA 2007 s.16). The
+    # allowance comes off in the order that gives the least tax (s.25(2));
+    # where several give the same tax, non-savings income first, as s.25(3A)
+    # will require from 2027/28. None from an engine that doesn't report income
+    # tax by component.
     non_savings_income_tax: np.ndarray | None = None  # £
 
 

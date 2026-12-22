@@ -279,10 +279,11 @@ class TestIndependentReviewCounterexamples:
     def test_tax_off_counted_income_keeps_the_tapered_allowance(self, investment):
         # R2: £90,000 of interest or dividends takes adjusted net income to
         # £102,000, so the allowance is £11,570 (ITA 2007 s.35(2)). It comes
-        # off the State Pension first (s.25(3A)), leaving £430 taxed at 20%:
-        # £86 of tax on income Pension Credit counts (SI 2002/1792 reg
-        # 17(10)). Savings and dividends sit on top (s.16), so none of that
-        # £86 is theirs. Credit: £238 x 52 - (£12,000 - £86) = £462.
+        # off in the order that gives the least tax (s.25(2)): the State
+        # Pension first, leaving £430 taxed at 20%. That is £86 of tax on
+        # income Pension Credit counts (SI 2002/1792 reg 17(10)). Savings and
+        # dividends sit on top (s.16), so none of that £86 is theirs.
+        # Credit: £238 x 52 - (£12,000 - £86) = £462.
         result = run_uk_drawdown_year(
             UKDrawdownYearInput(
                 birth_date=BORN,
@@ -393,8 +394,9 @@ class TestEarningsForPensionCredit:
     @pytest.mark.parametrize("earnings", [0.0, 260.0])
     def test_earnings_under_the_taper_carry_only_the_tax_they_add(self, earnings):
         # £100,000 of interest takes adjusted net income to £112,000 and the
-        # allowance to £6,570 (ITA 2007 s.35(2)), which the State Pension
-        # takes first (s.25(3A)): £1,086 of tax on it. Credit: £12,376 -
+        # allowance to £6,570 (ITA 2007 s.35(2)). Every order gives the same
+        # tax (s.25(2)), so the State Pension takes it first, as s.25(3A) will
+        # require from 2027/28: £1,086 of tax on it. Credit: £12,376 -
         # (£12,000 - £1,086) = £1,462. £260 of earnings take the allowance
         # to £6,440 and add £78 of tax, leaving £182 net, under £5 a week:
         # none count, and the State Pension keeps its £1,086, so the credit
@@ -455,10 +457,11 @@ class TestStepsInIncomeTax:
             )
         )
         assert _jumps(result) == [(770.0, 770.01, 100.0), (75_640.0, 75_640.01, 200.0)]
-        # Between them: 40p while the £500 left of the allowance still fills
-        # the basic rate, 20p once it reaches £37,700 (£1,770), 40p from
-        # £2,270, and 60p from the penny before the allowance's first pound
-        # goes at £100,002 (£50,502).
+        # Between them the Personal Allowance leaves £500 of interest taxable
+        # for the £500 left of the savings allowance (s.25(2)), so pension
+        # alone fills the basic rate: 20p until it reaches £37,700 at a draw
+        # of £1,270, then 40p, and 60p from the penny before the allowance's
+        # first pound goes at £100,002 (£50,502).
         rates = [
             (band.draw_from, round(band.to_tax, 4))
             for band in result.bands
@@ -466,18 +469,18 @@ class TestStepsInIncomeTax:
         ]
         assert rates == [
             (0.0, 0.2),
-            (770.01, 0.4),
-            (1_770.0, 0.2),
-            (2_270.0, 0.4),
+            (770.01, 0.2),
+            (1_270.0, 0.4),
             (50_501.99, 0.6),
             (75_640.01, 0.45),
         ]
 
     def test_a_jump_beside_a_change_of_rate(self):
         # £800 of interest on the full new State Pension: at a draw of
-        # £49,229.87 taxable income passes £37,700 and £300 of interest is
-        # taxed at 20%, £60. Then 30p a pound until the £500 left of the
-        # allowance reaches £37,700 at £49,629.87, 15p to £50,296.53, and 30p.
+        # £49,229.87 taxable income passes £37,700 and £300 more income is
+        # taxed at 20%, £60. With £500 of interest at the 0% the savings
+        # allowance still gives, 15p a pound until taxable income passes
+        # £38,200 at £49,896.53, then 30p.
         result = run_uk_drawdown_year(
             UKDrawdownYearInput(
                 birth_date=BORN,
@@ -489,14 +492,19 @@ class TestStepsInIncomeTax:
         )
         jumps = _jumps(result)
         assert jumps[0] == (49_229.86, 49_229.87, 60.0)
-        starts = [band.draw_from for band in result.bands]
-        assert any(abs(start - 49_629.8667) <= 0.01 + 0.005 / 0.15 for start in starts)
-        assert any(abs(start - 50_296.5333) <= 0.01 + 0.005 / 0.15 for start in starts)
+        near = [
+            (band.draw_from, round(band.to_tax, 4))
+            for band in result.bands
+            if 49_229.87 <= band.draw_from < 51_000.0
+        ]
+        assert [rate for _, rate in near] == [0.15, 0.3]
+        assert near[1][0] == pytest.approx(49_896.5333, abs=0.01 + 0.005 / 0.15)
 
     def test_a_change_of_rate_the_grid_took_for_a_jump(self):
         # The stand-in counterexample (test_drawdown_uk.py): £714 of interest
-        # and a one-off draw with a quarter tax free. £214 is taxed at 20%
-        # from £66,074.67, then 30p a pound to £66,360, 15p to £67,026.67.
+        # and a one-off draw with a quarter tax free. £214 more is taxed at 20%
+        # from £66,074.67, where taxable income passes £37,700, then 15p a
+        # pound until it passes £38,200 at £66,741.33, and 30p.
         result = run_uk_drawdown_year(
             UKDrawdownYearInput(
                 birth_date=BORN,
@@ -513,17 +521,16 @@ class TestStepsInIncomeTax:
             for band in result.bands
             if 66_074.67 <= band.draw_from < 67_100.0
         ]
-        assert [rate for _, rate in near] == [0.3, 0.15, 0.3]
-        assert near[1][0] == pytest.approx(66_360.0, abs=0.01 + 0.005 / 0.15)
-        assert near[2][0] == pytest.approx(67_026.6667, abs=0.01 + 0.005 / 0.15)
+        assert [rate for _, rate in near] == [0.15, 0.3]
+        assert near[1][0] == pytest.approx(66_741.3333, abs=0.01 + 0.005 / 0.15)
 
     def test_a_change_of_rate_a_24th_past_a_jump(self):
         # The stand-in's first crowded case (test_drawdown_uk.py): £719 of
         # interest, £32 of Lump Sum Allowance left and £400,000.50 drawn at
         # once from £800,001, so the grid's 24ths are £208.33 apart. Taxable
-        # income passes £37,700 at a draw of £49,583.01 and £219 of interest
-        # is taxed at 20%, £43.80. Then 40p a pound until the £500 left of the
-        # allowance reaches £37,700 at £49,802, 20p to £50,302, and 40p.
+        # income passes £37,700 at a draw of £49,583.01 and £219 more is taxed
+        # at 20%, £43.80. Then 20p a pound until taxable income passes £38,200
+        # at £50,083, and 40p.
         result = run_uk_drawdown_year(
             UKDrawdownYearInput(
                 birth_date=BORN,
@@ -542,9 +549,8 @@ class TestStepsInIncomeTax:
             for band in result.bands
             if 49_583.01 <= band.draw_from < 50_400.0
         ]
-        assert [rate for _, rate in near] == [0.4, 0.2, 0.4]
-        assert near[1][0] == pytest.approx(49_802.0, abs=0.01 + 0.005 / 0.2)
-        assert near[2][0] == pytest.approx(50_302.0, abs=0.01 + 0.005 / 0.2)
+        assert [rate for _, rate in near] == [0.2, 0.4]
+        assert near[1][0] == pytest.approx(50_083.0, abs=0.01 + 0.005 / 0.2)
 
     @pytest.mark.parametrize(
         ("state_pension", "pot", "tax_free", "first_step", "last_step"),
@@ -716,17 +722,19 @@ class TestAgainstCompiledEngine:
         assert np.max(np.abs(axiom - compiled)) <= 1.0
 
     def test_savings_allowance_where_interest_straddles_the_threshold(self):
-        # An intended difference from the compiled engine. ITA 2007 s.12B(8)
+        # Two intended differences from the compiled engine. ITA 2007 s.12B(8)
         # counts income that would be higher-rate but for the savings nil
         # rate, so £49,000 pension and £1,500 interest get the £500 allowance.
-        # Pension: £36,430 x 20%. Interest: £500 nil, £770 at 20%, £230 at 40%.
+        # And s.25(2) sets the Personal Allowance where it saves most: £1,000
+        # of it against interest, so the £500 left is nil and £37,430 of
+        # pension pays 20%.
         tax = axiom_uk.calculate_uk_tax_axiom(
             _inputs(
                 private_pension_income=np.array([49_000.0]),
                 savings_interest=np.array([1_500.0]),
             )
         ).income_tax[0]
-        assert tax == pytest.approx(7_286.0 + 154.0 + 92.0, abs=0.01)
+        assert tax == pytest.approx(7_486.0, abs=0.01)
 
 
 class TestFrontendFixture:
