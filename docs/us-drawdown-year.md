@@ -570,9 +570,10 @@ it for the households it can concern:
   withdrawal or conversion, though a return of them isn't income (26 USC
   408(d)(1), (2)).
 - Gifts sent straight from an IRA to a charity once its owner is 70½, which, up
-  to a yearly limit, count toward the minimum but aren't income. Someone who
-  leaves one out of their withdrawals sees too high a balance left, and too large
-  a shortfall and excise tax if a minimum is due (26 USC 408(d)(8); 26 CFR 1.408-8(g)(1)).
+  to a yearly limit, count toward the minimum but aren't income. If someone
+  leaves one out of their withdrawals, any balance shown left in their
+  traditional accounts is too high, and so can be the shortfall and excise tax if
+  a minimum is due (26 USC 408(d)(8); 26 CFR 1.408-8(g)(1)).
 - A 2025 minimum that someone who turned 73 that year put off until 2026, which
   falls due on top of 2026's (26 CFR 54.4974-1(f)).
 - Inherited IRAs, which can owe a minimum at any age (26 CFR

@@ -645,7 +645,7 @@ def caveats_for(
     # Someone who turns 70 in the year can reach 70½ in it.
     if any(person.age >= 70 and person.traditional_balance > 0 for person in people):
         caveats.append(
-            "We don’t handle money an IRA sends straight to a charity. Once the owner is 70½, and up to a yearly limit, it isn’t income (26 USC 408(d)(8)), and it counts toward any required minimum (26 CFR 1.408-8(g)(1)). If you leave it out of your withdrawals, the taxes we show leave it out correctly, but the balance left in your account is too high by that amount. If a minimum is due, the shortfall and the excise tax we show can also be too high, or not owed at all. Count anything over the limit as a withdrawal."
+            "We don’t handle money an IRA sends straight to a charity. Once the owner is 70½, and up to a yearly limit, it isn’t income (26 USC 408(d)(8)), and it counts toward any required minimum (26 CFR 1.408-8(g)(1)). If you leave it out of your withdrawals, the taxes we show leave it out correctly, but any balance we show left in the owner’s traditional accounts is too high by that amount. If a minimum is due, the shortfall and the excise tax we show can also be too high, or not owed at all. Count anything over the limit as a withdrawal."
         )
     caveats.extend(_state_tax_caveats(inputs))
     caveats.extend(_state_interest_caveats(inputs))

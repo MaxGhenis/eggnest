@@ -2562,7 +2562,9 @@ def test_the_money_to_spend_definition_has_no_state_exception():
 def test_caveats_follow_the_inputs():
     plain = caveats_for(_inputs(), _run(_inputs()))
     assert not [c for c in plain if "Roth" in c]
-    assert not [c for c in plain if "required minimum" in c]
+    # At 71 they owe no minimum, so only the note on gifts to charity names one.
+    named = [c for c in plain if "required minimum" in c]
+    assert len(named) == 1 and "straight to a charity" in named[0]
     older = _inputs(
         you={
             "birth_year": 1951,
