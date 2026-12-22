@@ -54,8 +54,8 @@ benefit formulas here. It changes two PolicyEngine-US parameters
 (`us_year_engine.rule_changes`): the income New York's pension exclusion covers
 and SSI's unearned income sources, for reasons given below.
 `api/eggnest/us_year_engine.py` builds one PolicyEngine-US household per draw
-amount in a single simulation and decides what each household's inputs hold. `api/eggnest/drawdown_us.py` chooses the
-draw amounts and reads the results.
+amount in a single simulation and decides what each household's inputs hold.
+`api/eggnest/drawdown_us.py` chooses the draw amounts and reads the results.
 
 | Draw | What PolicyEngine-US receives |
 | --- | --- |
@@ -225,8 +225,8 @@ PolicyEngine-US leaves retirement accounts out of SSI resources and counts
 unearned income. To follow the rules that go with counting the balances, the
 calculator runs PolicyEngine-US with those three taken out of SSI's unearned
 income sources (`gov.ssa.ssi.income.sources.unearned`) from 2026 on.
-Everything PolicyEngine-US builds on SSI's income follows that change, whether it reads `ssi_unearned_income` itself or SSI's countable
-income or payment:
+Everything PolicyEngine-US builds on SSI's income follows that change, whether
+it reads `ssi_unearned_income` itself or SSI's countable income or payment:
 
 - SSI itself, including deeming between spouses;
 - the Medicare Savings Programs (`msp_countable_income`), which use SSI's
@@ -422,21 +422,20 @@ Required minimum distributions come from the IRS Uniform Lifetime Table in
 `api/eggnest/rmd.py`. From age 73, a person owes their traditional balance on
 December 31, 2025 divided by the table's factor for their age at the end of
 2026. The calculator figures that minimum as if the whole balance sat in the
-person's own traditional IRAs and compares it with their other traditional withdrawals plus
-any traditional draw from their own account, in whole cents. That minimum can
-come from any traditional IRA the person owns, but not from a Roth IRA, an
-inherited IRA or a workplace plan (26 CFR 1.408-8(e)). A 403(b)'s minimum can
-come from any of the owner's own 403(b)s (26 CFR 1.403(b)-6(e)(7)), and each
-401(k) or other employer plan must pay out its own (26 CFR
+person's own traditional IRAs and compares it with their other traditional
+withdrawals plus any traditional draw from their own account, in whole cents.
+That minimum can come from any traditional IRA the person owns, but not from a
+Roth IRA, an inherited IRA or a workplace plan (26 CFR 1.408-8(e)). A 403(b)'s
+minimum can come from any of the owner's own 403(b)s (26 CFR 1.403(b)-6(e)(7)),
+and each 401(k) or other employer plan must pay out its own (26 CFR
 1.401(a)(9)-1(a)(2)). One balance can't say what each plan owes, so when a
 person's draw, even one of $0, or their other withdrawals come from a workplace
 plan, the calculator leaves out their minimum, shortfall and excise tax, and a
-caveat says so. The page and caveats name these rules. Someone still
-working for the employer whose plan they're in, owning 5% or less of it, can,
-if the plan allows, wait until
-April 1 after the year they retire to take that plan's minimum
-(26 USC 401(a)(9)(C)); a caveat names this whenever a person with a minimum has
-earnings.
+caveat says so. The page and caveats name these rules. Someone still working for
+the employer whose plan they're in, owning 5% or less of it, can, if the plan
+allows, wait until April 1 after the year they retire to take that plan's
+minimum (26 USC 401(a)(9)(C)); a caveat names this whenever a person with a
+minimum has earnings.
 
 The first dollars out of a traditional account in a year are its minimum, and a
 minimum can't go into a Roth IRA (26 CFR 1.408A-4 Q&A-6; 26 CFR
@@ -454,8 +453,8 @@ A person must take an ongoing minimum by December 31, 2026. On a shortfall
 they owe an excise tax of 25% (26 USC 4974(a)), or 10% if they take the missed
 amount and file a return showing the tax before the correction window closes,
 at the latest on December 31, 2028 (26 USC 4974(e)). The first minimum, for
-someone who turns 73 in 2026, can wait until the required beginning date, April 1, 2027
-(26 USC 401(a)(9)(C)(i)), and the excise tax on it falls in 2027
+someone who turns 73 in 2026, can wait until the required beginning date,
+April 1, 2027 (26 USC 401(a)(9)(C)(i)), and the excise tax on it falls in 2027
 (26 CFR 54.4974-1(f)). For that person `first_year` is true, `due_by` is
 2027-04-01 and the excise tax on a 2026 shortfall is nothing; they then take
 what remains of the 2026 minimum and all of the 2027 minimum in 2027. The
@@ -511,7 +510,7 @@ calculator reports the excise tax and leaves it out of taxes and money to spend.
   another jump, the page takes the other side's rate, or the wider side's
   where neither does. Either way it dims those figures until the API
   answers for the draw, since the jump may fall either side, and the chart's
-  tooltip there says where the jump falls ("Between $7,292 and $7,302"), as
+  tooltip there says where the jump falls ("Between $7,291.67 and $7,302.08"), as
   the ladder does, and what changes, with no figure for the draw. It dims
   them too for a draw past the sweep's top.
 - `markers`: the draws where a benefit ends (`benefit_ends`), where Medicaid or
@@ -528,8 +527,8 @@ calculator reports the excise tax and leaves it out of taxes and money to spend.
 - `required_minimums`: each person's 2026 minimum, what they withdraw, what they
   convert to a Roth IRA and how much of that counts as the minimum, any
   shortfall, whether 2026 is their first year with one, the day it's due and
-  the excise tax on a shortfall. It leaves out anyone whose draw, even one of $0,
-  or other withdrawals come from a workplace plan.
+  the excise tax on a shortfall. It leaves out anyone whose draw, even one of
+  $0, or other withdrawals come from a workplace plan.
 - `next_1000`: where the next $1,000 of draw goes, a smaller step near the end
   of the account, and null once less than $1 is left, where rounding would
   swamp the rate, as it would a band's.
@@ -543,8 +542,8 @@ and applies that county's local taxes. It takes Social Security as entered,
 without the retirement earnings test, and counts no value for Medicaid or the
 Medicare Savings Programs. It treats every dividend as qualified, every gain as
 long-term and every Roth withdrawal as a qualified distribution. The envelope's
-`caveats` list these for each result, including the ones that depend on the
-inputs.
+`caveats` name the ones that concern the household: the dividend caveat needs
+dividends, and the Medicare one a draw in the sweep that raises its premiums.
 
 SNAP agencies count a one-off lump sum as a resource rather than income
 (7 CFR 273.9(c)(8)), so a single large withdrawal may count as savings where

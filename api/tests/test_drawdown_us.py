@@ -2792,7 +2792,8 @@ def test_medicare_caveat_names_projections_until_policyengine_us_holds_the_year(
         "PolicyEngine-US holds, while the law counts inflation through August 2027 "
         "(42 USC 1395r(i)(5)). The amounts follow the Medicare Trustees’ projected "
         "premiums (42 USC 1395r(i)(3), 1395w-113(a)(7)). Medicare’s own figures can "
-        "differ."
+        "differ. We assume everyone on Medicare has Part D drug coverage and so pays "
+        "its income-related amount too."
     ]
     published = result.model_copy(
         update={
@@ -2803,7 +2804,9 @@ def test_medicare_caveat_names_projections_until_policyengine_us_holds_the_year(
     )
     assert [c for c in caveats_for(inputs, published) if "1395r(i)(4)" in c] == [
         "Social Security uses your 2026 income to set the extra you pay for Medicare "
-        "in 2028 (42 USC 1395r(i)(4)). We apply Medicare’s 2028 income lines and amounts."
+        "in 2028 (42 USC 1395r(i)(4)). We apply Medicare’s 2028 income lines and "
+        "amounts. We assume everyone on Medicare has Part D drug coverage and so pays "
+        "its income-related amount too."
     ]
     assert lines_and_amounts(published) == "CMS's 2028"
     # A release that holds a later year still applies the premium year's.
@@ -3643,9 +3646,81 @@ def test_ssi_wording_marks_the_conversion_reading_as_eggnest_s():
     (conversion,) = [c for c in caveats if "416.1103(c)" in c]
     assert "We read a withdrawal" in conversion
     assert "SI 01120.250 B.2" in conversion
-    assert "1382a(b)(23)" in conversion
+    assert conversion.endswith(
+        "PolicyEngine-US counts withdrawals as SSI income, so we change that when we "
+        "run it."
+    )
     assert [c for c in caveats if "SI 01120.210 A.3, B, D.2" in c]
     assert [c for c in caveats if "416.1207(a)" in c]
+
+
+def test_a_caveat_shows_only_to_the_households_it_concerns():
+    """The page lists every caveat, so each needs what it talks about: a
+    retirement balance, a withdrawal, Social Security, wages beside it,
+    interest or dividends, coverage to lose, a Medicare surcharge somewhere in
+    the sweep, or a Roth draw."""
+
+    def found(text: str, inputs, result=None) -> bool:
+        return any(text in c for c in caveats_for(inputs, result))
+
+    saver = {"birth_year": 1955, "social_security": 24_000.0}
+    cash = {"draw_source": "cash", "draw_amount": 0.0}
+    plain = _inputs(you=saver, **cash)
+    traditional = _inputs(you={**saver, "traditional_balance": 1.0}, **cash)
+    withdrawing = _inputs(
+        you={
+            **saver,
+            "traditional_balance": 1.0,
+            "other_traditional_withdrawals": 1.0,
+        },
+        **cash,
+    )
+    for text, without, with_it in (
+        ("SI 01120.210 A.3, B, D.2", plain, traditional),
+        ("416.1103(c)", plain, traditional),
+        ("273.9(c)(8)", traditional, withdrawing),
+        ("273.9(c)(8)", traditional, _inputs()),
+        (
+            "Social Security as the amount",
+            _inputs(you={"birth_year": 1955}, **cash),
+            plain,
+        ),
+        ("earnings test", plain, _inputs(you={**saver, "earnings": 1.0}, **cash)),
+        ("earned on savings it counts", plain, _inputs(taxable_interest=1.0)),
+        (
+            "dividend as qualified",
+            _inputs(taxable_interest=1.0),
+            _inputs(dividends=1.0),
+        ),
+    ):
+        assert not found(text, without), text
+        assert found(text, with_it), text
+    both = [
+        c
+        for c in caveats_for(_inputs(taxable_interest=1.0, cash_savings=100.0))
+        if "1382a(b)(23)" in c
+    ]
+    assert len(both) == 1
+    assert "PolicyEngine-US counts withdrawals and interest and dividends" in both[0]
+    roth = _inputs(you={**saver, "roth_balance": 1.0}, **cash)
+    assert not found("408A(d)(2)", roth)
+    assert found(
+        "408A(d)(2)",
+        _inputs(
+            you={**saver, "roth_balance": 1.0}, draw_source="roth", draw_amount=0.0
+        ),
+    )
+
+    # The stand-in covers income under $12,000 and charges Medicare's extra
+    # from $109,001, so $24,000 with nothing to draw meets neither.
+    result = _run(plain)
+    assert found("value of Medicaid", plain) and not found(
+        "value of Medicaid", plain, result
+    )
+    assert found("1395r(i)(4)", plain) and not found("1395r(i)(4)", plain, result)
+    assert found("1395r(i)(4)", _inputs(), _run(_inputs()))
+    covered = _inputs(you={"birth_year": 1955, "social_security": 6_000.0}, **cash)
+    assert found("value of Medicaid", covered, _run(covered))
 
 
 def test_the_catalog_names_both_rule_changes_and_whose_reading_one_is():

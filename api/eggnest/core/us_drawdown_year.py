@@ -299,6 +299,30 @@ def _sources(versions: dict[str, str]) -> list[ModelSource]:
     ]
 
 
+def _ssi_income_caveats(
+    inputs: USDrawdownYearInput, has_retirement_balance: bool
+) -> list[str]:
+    """What we leave out of SSI's income that PolicyEngine-US counts, and why."""
+    reasons = []
+    left_out = []
+    if has_retirement_balance:
+        reasons.append(
+            "SSI, and the Medicare Savings Programs and Medicaid for people 65 and older that follow SSI’s income rules, don’t count as income what you get for a resource: it is the resource in another form (20 CFR 416.1103(c)). We read a withdrawal from a retirement account the same way. SSA’s rules say so in words only for Trump Accounts, a kind of IRA, and for withdrawals by a spouse not on SSI whose income SSA counts toward yours (POMS SI 01120.250 B.2, SI 01330.120 C.2)."
+        )
+        left_out.append("withdrawals")
+    if inputs.taxable_interest + inputs.tax_exempt_interest + inputs.dividends > 0:
+        reasons.append(
+            "SSI leaves out interest and dividends earned on savings it counts (42 USC 1382a(b)(23))."
+        )
+        left_out.append("interest and dividends")
+    if not reasons:
+        return []
+    reasons.append(
+        f"PolicyEngine-US counts {' and '.join(left_out)} as SSI income, so we change that when we run it."
+    )
+    return [" ".join(reasons)]
+
+
 def _ssi_caveats(
     inputs: USDrawdownYearInput, result: USDrawdownYearResult | None = None
 ) -> list[str]:
@@ -507,27 +531,56 @@ def caveats_for(
         )
     else:
         medicare += f" We apply Medicare’s {premium_year} income lines and amounts."
+    medicare += (
+        " We assume everyone on Medicare has Part D drug coverage and so pays its "
+        "income-related amount too."
+    )
+    people = [person for _, person in inputs.people]
+    has_retirement_balance = any(_retirement_balance(person) > 0 for person in people)
     caveats = [
         "We give educational estimates, not financial, tax or legal advice or a benefits decision.",
         "We cover one person filing single or a married couple filing jointly, everyone 65 or older by the end of 2026.",
         "We don’t ask where in your state you live, so PolicyEngine-US places you in your state’s alphabetically first county and applies that county’s rules, including any local income tax.",
         "We count savings at their balances on January 1, 2026, for the whole year. So the savings tests for SSI, Medicaid and the Medicare Savings Programs treat what you withdraw as still in your accounts, while money to spend counts it as spent. SSI looks at your savings on the first of each month (20 CFR 416.1207(a)), so spending them down could qualify you in later months, which we don’t show.",
-        "We count IRA and 401(k) balances as resources for SSI because you can withdraw them. SSA counts what you could withdraw now, less any penalty your plan charges for that, without taking off the income tax you would owe (POMS SI 01120.210 A.3, B, D.2). We count the whole balance. PolicyEngine-US tests the same figure against any Medicaid or Medicare Savings Program savings limit it applies, which matches a state that follows SSI’s rules for retirement accounts but not one with its own, such as California.",
-        "SSI, and the Medicare Savings Programs and Medicaid for people 65 and older that follow SSI’s income rules, don’t count as income what you get for a resource: it is the resource in another form (20 CFR 416.1103(c)). We read a withdrawal from a retirement account the same way. SSA’s rules say so in words only for Trump Accounts, a kind of IRA, and for withdrawals by a spouse not on SSI whose income SSA counts toward yours (POMS SI 01120.250 B.2, SI 01330.120 C.2). SSI also leaves out interest and dividends earned on savings it counts (42 USC 1382a(b)(23)). PolicyEngine-US counts withdrawals, interest and dividends as SSI income, so we change those rules when we run it.",
-        "For SNAP we count every IRA and 401(k) withdrawal as income and spread it over the year, as PolicyEngine-US does. State SNAP agencies count a nonrecurring lump sum as a resource rather than income (7 CFR 273.9(c)(8)), so a single large withdrawal may count as savings instead.",
-        "We take Social Security as the amount you enter, before Medicare premiums, and don’t apply the retirement earnings test.",
-        "We don’t count the value of Medicaid or the Medicare Savings Programs; we mark where you would lose them.",
-        medicare,
-        "We assume everyone on Medicare has Part D drug coverage and so pays its income-related amount too.",
-        "We treat every dividend as qualified.",
     ]
+    if has_retirement_balance:
+        caveats.append(
+            "We count IRA and 401(k) balances as resources for SSI because you can withdraw them. SSA counts what you could withdraw now, less any penalty your plan charges for that, without taking off the income tax you would owe (POMS SI 01120.210 A.3, B, D.2). We count the whole balance. PolicyEngine-US tests the same figure against any Medicaid or Medicare Savings Program savings limit it applies, which matches a state that follows SSI’s rules for retirement accounts but not one with its own, such as California."
+        )
+    caveats.extend(_ssi_income_caveats(inputs, has_retirement_balance))
+    if (
+        inputs.draw_source in ("traditional", "roth") and has_retirement_balance
+    ) or any(person.other_traditional_withdrawals > 0 for person in people):
+        caveats.append(
+            "For SNAP we count every IRA and 401(k) withdrawal as income and spread it over the year, as PolicyEngine-US does. State SNAP agencies count a nonrecurring lump sum as a resource rather than income (7 CFR 273.9(c)(8)), so a single large withdrawal may count as savings instead."
+        )
+    if any(person.social_security > 0 for person in people):
+        caveat = (
+            "We take Social Security as the amount you enter, before Medicare premiums"
+        )
+        if any(person.social_security > 0 and person.earnings > 0 for person in people):
+            caveat += ", and don’t apply the retirement earnings test"
+        caveats.append(f"{caveat}.")
+    if result is None or any(
+        [
+            *result.coverage_at_chosen_draw.values(),
+            *result.coverage_with_no_draw.values(),
+        ]
+    ):
+        caveats.append(
+            "We don’t count the value of Medicaid or the Medicare Savings Programs; we mark where you would lose them."
+        )
+    if result is None or any(
+        outcome.later_medicare_surcharge > 0 for outcome in result.sweep
+    ):
+        caveats.append(medicare)
+    if inputs.dividends > 0:
+        caveats.append("We treat every dividend as qualified.")
     caveats.extend(_state_tax_caveats(inputs))
     caveats.extend(_ssi_caveats(inputs, result))
     notes = result.coverage_notes if result else coverage_notes(inputs)
     caveats.extend(note.caveat for note in notes)
-    if inputs.draw_source == "roth" or any(
-        person.roth_balance > 0 for _, person in inputs.people
-    ):
+    if inputs.draw_source == "roth":
         caveats.append(
             "We treat Roth withdrawals as tax-free qualified distributions, as the IRS does from the fifth tax year after the year of your first Roth contribution (26 USC 408A(d)(2))."
         )
