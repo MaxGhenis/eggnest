@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import fc from "fast-check";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { grouped, NumberField, parseAmount, percentOf } from "./fields";
+import { amountIn, grouped, NumberField, parseAmount, percentOf } from "./fields";
 
 // Invariants these tests hold for every input:
 // - A field works with the figure it shows: what parseAmount reads from any
@@ -10,6 +10,7 @@ import { grouped, NumberField, parseAmount, percentOf } from "./fields";
 //   typed, as the field prints it once it loses focus. The API rounds money
 //   the same way (api/eggnest/money.py), so the page and the API use one
 //   figure for an amount typed in fractions of a cent (api3, P2-a).
+// - A figure someone may leave out keeps a typed 0 apart from a blank (U8).
 // - A share shows as the percent it is to two decimals: for every percent
 //   from 0 to 100 typed to two decimals, the share it sends (percent / 100)
 //   shows as that percent again (indep-24 #6).
@@ -42,6 +43,21 @@ describe("parseAmount", () => {
         expect(Math.abs(value - Number(text))).toBeLessThanOrEqual(0.005 + 1e-9);
       }),
     );
+  });
+});
+
+describe("amountIn", () => {
+  it.each([
+    ["0", 0],
+    ["£0.00", 0],
+    ["0.004", 0],
+    ["75", 75],
+    ["", null],
+    ["£", null],
+    ["abc", null],
+    ["-5", null],
+  ])("reads %s as %s", (text, amount) => {
+    expect(amountIn(text)).toBe(amount);
   });
 });
 
@@ -91,5 +107,29 @@ describe("NumberField", () => {
     expect(onChange).toHaveBeenLastCalledWith(770.01);
     fireEvent.blur(field);
     expect(field).toHaveValue("770.01");
+  });
+
+  it("keeps a typed 0 apart from a blank in a figure someone may leave out", () => {
+    function Optional({ onValue }: { onValue: (value: number | null) => void }) {
+      const [value, setValue] = useState<number | null>(null);
+      const take = (next: number | null) => {
+        setValue(next);
+        onValue(next);
+      };
+      return <NumberField label="Rate" value={value} onClear={() => take(null)} onChange={take} />;
+    }
+    const onValue = vi.fn();
+    render(<Optional onValue={onValue} />);
+    const field = screen.getByRole("textbox", { name: "Rate" });
+    expect(field).toHaveValue("");
+    fireEvent.focus(field);
+    for (const [text, value] of [["0", 0], ["", null], ["7", 7], ["abc", null], ["0", 0]] as const) {
+      fireEvent.change(field, { target: { value: text } });
+      expect(onValue).toHaveBeenLastCalledWith(value);
+    }
+    fireEvent.blur(field);
+    expect(field).toHaveValue("0");
+    fireEvent.focus(field);
+    expect(field).toHaveValue("0");
   });
 });

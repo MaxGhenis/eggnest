@@ -115,6 +115,36 @@ describe("UKDrawdownPage", () => {
     expect(rowText("Pension Credit £")).toContain("£516");
     expect(rowText("Money to spend")).toContain("£11,576");
     expect(rowText("Money to spend")).toContain("£12,376");
+    expect(
+      screen.getByText("£7,500 stays in your pension pots after your draw, before any growth."),
+    ).toBeInTheDocument();
+  });
+
+  it("warns that Guarantee Credit ends only once none is left, and shows the last pence", async () => {
+    // U4: at £3,015.48 the example keeps 52p of credit. The page said it lost
+    // Pension Credit altogether beside a ledger that printed £1. The credit we
+    // work out is the Guarantee Credit alone, so that is all we say ends.
+    await openPage();
+    const warning = /You’d get no Guarantee Credit, the part of Pension Credit we work out, at this draw/;
+    edit("Amount to draw in 2026/27", "3015.48");
+    expect(screen.queryByText(warning)).not.toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /^Pension Credit £2,216 £0\.52$/ })).toBeInTheDocument();
+    edit("Amount to draw in 2026/27", "3016");
+    expect(screen.getByText(warning)).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /^Pension Credit £2,216 £0$/ })).toBeInTheDocument();
+  });
+
+  it("describes the pot's last pounds to the penny, and says nothing of its last pence", async () => {
+    // U7: at £9,999.99 the page offered "Your next £0".
+    await openPage();
+    edit("Amount to draw in 2026/27", "9998.60");
+    expect(screen.getByRole("heading", { name: "Your next £1.40" })).toBeInTheDocument();
+    expect(
+      screen.getByText("Draw another £1.40 and you keep £1.19: you pay £0.21 in tax."),
+    ).toBeInTheDocument();
+    edit("Amount to draw in 2026/27", "9999.99");
+    expect(screen.queryByRole("heading", { name: /^Your next/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Draw another/)).not.toBeInTheDocument();
   });
 
   it("works through what Pension Credit counts, ending on the weekly amount", async () => {
@@ -185,7 +215,7 @@ describe("UKDrawdownPage", () => {
     await openPage();
     edit("Amount to draw in 2026/27", "50000");
     const note = screen.getByText(
-      "You can draw up to £10,000 from your pension pot, so we use £10,000.",
+      "You can draw up to £10,000 from your pension pots, so we use £10,000.",
     );
     expect(
       screen.getByLabelText("Amount to draw in 2026/27").getAttribute("aria-describedby")?.split(" "),

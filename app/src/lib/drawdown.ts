@@ -16,6 +16,50 @@ export interface MarkedSpan extends DrawSpan {
   jump?: boolean;
 }
 
+/** A figure in whole pence or cents, as the API rounds money. */
+export function pennies(value: number): number {
+  return Math.round(value * 100) || 0;
+}
+
+/**
+ * How both pages print money, from a currency's whole and to-the-penny
+ * formats.
+ *
+ * - `result`: whole units; one under £1 or $1 that isn't nothing shows its
+ *   pennies, so 52p of credit never reads as £1 or £0.
+ * - `draw`: a draw, a balance or a limit to draw to. It shows its pennies when
+ *   it has any: tax can jump at one penny, and rounding up can carry a
+ *   threshold past itself.
+ */
+export function moneyIn(whole: (value: number) => string, exact: (value: number) => string) {
+  return {
+    result: (value: number) => {
+      const size = Math.abs(pennies(value));
+      return size > 0 && size < 100 ? exact(value) : whole(value);
+    },
+    draw: (value: number) => (pennies(value) % 100 === 0 ? whole(value) : exact(value)),
+  };
+}
+
+/** A step narrower than this prints to the penny: in whole units its parts could miss by over a penny in the pound. */
+const EXACT_STEP = 100;
+
+/** How a step of this width prints its parts, and which are too small to mention. */
+export function stepWords(
+  width: number,
+  result: (value: number) => string,
+  exact: (value: number) => string,
+): { money: (value: number) => string; shows: (value: number) => boolean } {
+  return width < EXACT_STEP
+    ? { money: exact, shows: (value) => pennies(value) !== 0 }
+    : { money: result, shows: (value) => Math.round(value) !== 0 };
+}
+
+/** Whether a step is wide enough to describe: under £1 or $1, the rows' rounding to the penny swamps its rate. */
+export function wideEnough(slice: DrawSpan | null): slice is DrawSpan {
+  return slice !== null && pennies(slice.draw_to - slice.draw_from) >= 100;
+}
+
 /** Draws are money: two that agree to the penny are the same draw. */
 export function sameDraw(a: number, b: number): boolean {
   return Math.abs(a - b) < 0.005;
@@ -220,13 +264,12 @@ export function resultIsStale(
 /**
  * Where a jump falls, in words, for the ladder and the chart's tooltip alike.
  * A jump placed to the penny lands there; a wider one lies somewhere between
- * its band's ends, which this names unless they print alike.
+ * its band's ends.
  */
 export function stepPlaceIn(format: (value: number) => string, band: DrawSpan): string {
-  if (band.draw_to - band.draw_from <= 0.015) return `At ${format(band.draw_to)}`;
-  const from = format(band.draw_from);
-  const to = format(band.draw_to);
-  return from === to ? `At about ${to}` : `Between ${from} and ${to}`;
+  return band.draw_to - band.draw_from <= 0.015
+    ? `At ${format(band.draw_to)}`
+    : `Between ${format(band.draw_from)} and ${format(band.draw_to)}`;
 }
 
 /** What the draw field says when it holds more than the source the draw comes from. */
@@ -298,25 +341,31 @@ export function ladderRangeIn(
   format: (value: number) => string,
   rows: readonly (DrawSpan & { step: boolean })[],
   index: number,
-  balance: number,
 ): string {
   const row = rows[index];
-  return row.step ? stepPlaceIn(format, row) : bandRangeIn(format, rows, index, balance);
+  return row.step ? stepPlaceIn(format, row) : bandRangeIn(format, rows, index);
 }
 
-/** A band's draw amounts, in words. The sweep can stop short of a large balance. */
+/** A band's draw amounts, in words: never past the last draw the API evaluated. */
 export function bandRangeIn(
   format: (value: number) => string,
-  bands: readonly { draw_from: number; draw_to: number }[],
+  bands: readonly DrawSpan[],
   index: number,
-  balance: number,
 ): string {
   const band = bands[index];
-  if (index === 0) return `Up to ${format(band.draw_to)}`;
-  if (index === bands.length - 1 && band.draw_to < balance) {
-    return `Above ${format(band.draw_from)}`;
-  }
-  return `${format(band.draw_from)} to ${format(band.draw_to)}`;
+  return index === 0
+    ? `Up to ${format(band.draw_to)}`
+    : `${format(band.draw_from)} to ${format(band.draw_to)}`;
+}
+
+/** Said under the ladder when the sweep stops short of what the source holds. */
+export function sweepNoteIn(
+  format: (value: number) => string,
+  sweepTop: number,
+  balance: number,
+): string | null {
+  if (balance <= sweepTop + 0.005) return null;
+  return `We worked out draws up to ${format(sweepTop)}. Rates can change past that; enter a larger draw to see them.`;
 }
 
 /** Most draws of interest sit below this, whatever the size of the balance. */

@@ -1,7 +1,15 @@
 "use client";
 
 import type { USDrawdownSlice, USDrawdownMarker, USDrawdownOutcome } from "../../lib/api-us-drawdown";
-import { compactDollars, describeStep, dollars, markerLabel, taxesOf } from "../../lib/us-drawdown";
+import {
+  compactDollars,
+  describeStep,
+  dollars,
+  drawDollars,
+  markerLabel,
+  medicareSurchargeAt,
+  taxesOf,
+} from "../../lib/us-drawdown";
 import { DrawdownChart } from "../drawdown/DrawdownChart";
 
 const LABELS = {
@@ -36,6 +44,8 @@ export function DrawdownCurve({
   label?: (marker: USDrawdownMarker) => string;
   onDraw: (draw: number) => void;
 }) {
+  const surchargeAt = (draw: number) =>
+    medicareSurchargeAt(sweep[0].later_medicare_surcharge, markers, draw);
   return (
     <DrawdownChart
       sweep={sweep}
@@ -54,12 +64,13 @@ export function DrawdownCurve({
       details={(row) => [
         `${dollars(taxesOf(row))} tax`,
         `${dollars(row.benefits)} benefits`,
-        ...(Math.round(row.later_medicare_surcharge) > 0
-          ? [`${dollars(row.later_medicare_surcharge)} more for Medicare in 2028`]
+        ...(Math.round(surchargeAt(row.draw)) > 0
+          ? [`${dollars(surchargeAt(row.draw))} more for Medicare in 2028`]
           : []),
       ]}
       describeStep={describeStep}
       money={dollars}
+      drawMoney={drawDollars}
       compact={compactDollars}
       labels={LABELS}
     />

@@ -1,13 +1,15 @@
 import type { ReactNode } from "react";
+import { sameDraw } from "../../lib/drawdown";
 
 /** The draw amounts where each extra unit of draw changes hands, lowest first. */
-export function Ladder<Band extends { draw_from: number; draw_to: number }>({
+export function Ladder<Band extends { draw_from: number; draw_to: number; step: boolean }>({
   heading,
   legend,
   bands,
   draw,
   range,
   row,
+  note = null,
 }: {
   heading: string;
   legend: ReactNode;
@@ -15,10 +17,16 @@ export function Ladder<Band extends { draw_from: number; draw_to: number }>({
   draw: number;
   range: (index: number) => string;
   row: (band: Band) => ReactNode;
+  /** Said under the rows, such as where they stop. */
+  note?: string | null;
 }) {
+  // A jump lands past its band's lower end, so a draw there still pays the rate
+  // below it: £770 sits in "Up to £770", not on the jump at £770.01.
   const current = bands.findIndex(
     (band, index) =>
-      draw >= band.draw_from && (draw < band.draw_to || index === bands.length - 1),
+      index === bands.length - 1 ||
+      draw < band.draw_to - 0.005 ||
+      (bands[index + 1].step && sameDraw(draw, band.draw_to)),
   );
 
   return (
@@ -48,6 +56,7 @@ export function Ladder<Band extends { draw_from: number; draw_to: number }>({
           </li>
         ))}
       </ol>
+      {note && <p className="mt-2 text-[0.95rem] text-[var(--color-text-muted)]">{note}</p>}
     </section>
   );
 }

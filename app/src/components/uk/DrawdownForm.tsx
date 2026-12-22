@@ -223,8 +223,9 @@ export function DrawdownForm({
             label="Annuity income per £1,000 of pot"
             hint="Enter your provider’s figure to use it in place of the table."
             prefix="£"
-            value={inputs.annuity_income_per_1000 ?? 0}
-            onChange={(value) => onChange({ annuity_income_per_1000: value > 0 ? value : null })}
+            value={inputs.annuity_income_per_1000}
+            onClear={() => onChange({ annuity_income_per_1000: null })}
+            onChange={(annuity_income_per_1000) => onChange({ annuity_income_per_1000 })}
           />
           <NumberField
             label="Lump Sum Allowance left"

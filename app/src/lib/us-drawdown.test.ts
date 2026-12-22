@@ -33,6 +33,8 @@ import {
   describeStep,
   dollars,
   dollarsAndCents,
+  drawDollars,
+  drawLimitNote,
   emptySourceMessage,
   headline,
   inputProblem,
@@ -46,6 +48,7 @@ import {
   coverageName,
   coverageSubject,
   markedCoverageNotes,
+  medicareSurchargeAt,
   GOVERNMENT_PENSION_LABEL,
   PENSION_LABEL,
   STATES,
@@ -76,12 +79,16 @@ import {
 //   names it, and the chart's label for its end and the sentence saying where
 //   it ends carry that mark too (indep-24 #1, #3). California's Medicaid is
 //   Medi-Cal wherever the page names it.
+// - Medicare's later surcharge at any draw is one the API gave at a row, never
+//   a figure between two (A5): the premium is flat between income lines (42
+//   USC 1395r(i)(3)(C)).
 // - A required minimum's shortfall never goes below zero, and withdrawals plus
 //   the shortfall always reach the minimum. Its excise tax is 25% of the
 //   shortfall, except in the first year, when it is nothing.
 // - The draw never exceeds what the chosen source holds, which for a traditional
 //   draw is the balance less the owner's other withdrawals and Roth conversion,
-//   as the API works it out: in whole cents, so for any amounts in cents the
+//   and for a Roth draw the balance with that conversion (A7), as the API works
+//   it out: in whole cents, so for any amounts in cents the
 //   draw clamps to exactly the decimal left, and withdrawals and a conversion
 //   that take exactly the balance raise no problem (indep-24 #5). Only a joint
 //   return carries a spouse or draws from a spouse's account.
@@ -354,7 +361,7 @@ describe("ladderRows", () => {
     const located = slice(59_583.33, 59_625, 0.9799, 0, 0, true);
     const rows = ladderRows([slice(0, 59_583.33), located, slice(59_625, 80_000, 0.26)]);
     expect(rows.map((row) => row.step)).toEqual([false, true, false]);
-    expect(ladderRange(rows, 1, 250_000)).toBe("Between $59,583 and $59,625");
+    expect(ladderRange(rows, 1)).toBe("Between $59,583.33 and $59,625");
     // A fast rate the API didn't locate as a jump reads as a rate.
     expect(ladderRows([slice(0, 10, 0, 20.7)])[0].step).toBe(false);
   });
@@ -535,10 +542,52 @@ describe("withDrawInBounds", () => {
     expect(sourceBalance(inputs)).toBe(10_000);
     expect(withDrawInBounds(inputs).draw_amount).toBe(10_000);
     expect(describeAccountLeft({ ...inputs, draw_amount: 5_000 })).toBe(
-      "$5,000 stays in your traditional IRA after your draw, other withdrawals and Roth conversions, before any growth.",
+      "$5,000 stays in your traditional IRAs and 401(k)s after your draw, other withdrawals and Roth conversions, before any growth.",
     );
-    // A Roth draw leaves the traditional accounts aside.
-    expect(sourceBalance({ ...inputs, draw_source: "roth" })).toBe(30_000);
+  });
+
+  it("puts a conversion in the Roth IRA the draw can come from, as the API does", () => {
+    // A7, on the skeptic's figures: a $50,000 Roth balance and a $10,000
+    // conversion, less a $5,000 draw, leave $55,000. The page and the API both
+    // said $45,000. A conversion can come out the year it goes in (26 USC
+    // 408A(d)(4)(B)).
+    const inputs: USDrawdownYearInput = {
+      ...EXAMPLE_INPUTS,
+      draw_source: "roth",
+      you: { ...EXAMPLE_INPUTS.you, roth_balance: 50_000, roth_conversion: 10_000 },
+      draw_amount: 5_000,
+    };
+    expect(sourceBalance(inputs)).toBe(60_000);
+    expect(describeAccountLeft(inputs)).toBe(
+      "$55,000 stays in your Roth IRAs after your draw and Roth conversion, before any growth.",
+    );
+    expect(withDrawInBounds({ ...inputs, draw_amount: 70_000 }).draw_amount).toBe(60_000);
+    expect(drawLimitNote(inputs, 70_000)).toBe(
+      "You can draw up to $60,000 from your Roth IRAs with your Roth conversion, so we use $60,000.",
+    );
+    // A spouse's conversion goes to the spouse's Roth IRA.
+    const spouse = { ...NEW_SPOUSE, traditional_balance: 9_000, roth_conversion: 9_000 };
+    expect(sourceBalance({ ...inputs, filing_status: "married_filing_jointly", spouse })).toBe(60_000);
+  });
+
+  it("names every account the balance covers, not the one the draw comes from", () => {
+    // A7: the form asks for one balance across traditional IRAs and workplace
+    // plans, and the page said all of it stayed "in your traditional IRA".
+    const you = {
+      ...EXAMPLE_INPUTS.you,
+      traditional_balance: 200_000,
+      other_traditional_withdrawals: 10_000,
+      other_withdrawals_account: "workplace_plan" as const,
+    };
+    expect(describeAccountLeft({ ...EXAMPLE_INPUTS, you })).toBe(
+      "$160,000 stays in your traditional IRAs and 401(k)s after your draw, other withdrawals and Roth conversions, before any growth.",
+    );
+    expect(describeAccountLeft({ ...EXAMPLE_INPUTS, draw_source: "cash", cash_savings: 40_000 })).toBe(
+      "$10,000 stays in your cash savings after your draw, before any growth.",
+    );
+    expect(drawLimitNote(EXAMPLE_INPUTS, 400_000)).toBe(
+      "You can draw up to $250,000 from your traditional IRAs and 401(k)s, so we use $250,000.",
+    );
   });
 
   it("matches the API's source balance for any traditional figures, in whole cents", () => {
@@ -584,7 +633,7 @@ describe("withDrawInBounds", () => {
     expect(sourceBalance(inputs)).toBe(900.2);
     expect(withDrawInBounds(inputs).draw_amount).toBe(900.2);
     expect(describeAccountLeft({ ...inputs, draw_amount: 900.2 })).toBe(
-      "$0 stays in your traditional IRA after your draw, other withdrawals and Roth conversions, before any growth.",
+      "$0 stays in your traditional IRAs and 401(k)s after your draw, other withdrawals and Roth conversions, before any growth.",
     );
   });
 
@@ -818,7 +867,11 @@ function outcome(
 describe("wording", () => {
   it("formats dollars", () => {
     expect(dollars(51_473.73)).toBe("$51,474");
-    expect(dollars(-0.4)).toBe("$0");
+    expect(dollars(0.52)).toBe("$0.52");
+    expect(dollars(-0.4)).toBe("-$0.40");
+    expect(dollars(-0.004)).toBe("$0");
+    expect(drawDollars(9_803.92)).toBe("$9,803.92");
+    expect(drawDollars(30_000)).toBe("$30,000");
     expect(dollarsAndCents(2_434.8)).toBe("$2,434.80");
     expect(compactDollars(900)).toBe("$900");
     expect(compactDollars(10_000)).toBe("$10k");
@@ -886,6 +939,17 @@ describe("wording", () => {
     ).toBe(
       "Draw another $1,000 and you keep $737: you pay $263 in tax. It also makes $850 more of your Social Security taxable.",
     );
+  });
+
+  it("describes the last dollars of an account to the cent", () => {
+    // U7, on the skeptic's figures: at the top of the example's $250,000 the
+    // next $1.01 pays 32% in federal income tax, 3.99% to North Carolina and
+    // 0.07% more in other taxes, 36¢ in all.
+    const { sweep, bands } = resultOf("example");
+    const next = sliceBetween(sweep, 249_998.99, 250_000, bands)!;
+    expect(
+      describeNextStep(next, outcomeAt(sweep, 249_998.99, bands), outcomeAt(sweep, 250_000, bands)),
+    ).toBe("Draw another $1.01 and you keep $0.65: you pay $0.36 in tax.");
   });
 
   it("describes a jump, and agrees with the plural", () => {
@@ -983,12 +1047,45 @@ describe("wording", () => {
       medicare_income: 240_250,
       later_medicare_surcharge: 2_546.4,
     });
-    expect(describeMedicare(row, couple, [])).toEqual([
+    // The recorded couple's steps.
+    const steps: USDrawdownMarker[] = [
+      { kind: "medicare_surcharge_step", draw: 154_751, program: null, amount: 2_546.4 },
+      { kind: "medicare_surcharge_step", draw: 214_751, program: null, amount: 3_852 },
+    ];
+    expect(describeMedicare(row, couple, steps)).toEqual([
       "This draw puts your 2026 income for Medicare at $240,250: adjusted gross income plus tax-exempt interest.",
       "That reaches the $230,001 income line, so your 2028 Part B and Part D premiums rise by $2,546 for the year between the two of you.",
-      "Your 2028 premiums rise again once it reaches $290,001.",
+      "Your 2028 premiums rise again once it reaches $290,001, which a draw of about $214,751 would do, adding $3,852 a year.",
       PROJECTED,
     ]);
+  });
+
+  it("gives the surcharge for the tier a draw sits in, never a point between two", () => {
+    // A5: between the example's rows at $94,000 and $94,601 the page read a
+    // surcharge off a straight line. At $94,600 income is $1 under the first
+    // line and nothing is due; at $124,600, $1 under the second, the first
+    // step's $1,273.20 is.
+    const { sweep, bands, markers, medicare_surcharge } = resultOf("example");
+    const at = (draw: number) => medicareSurchargeAt(medicare_surcharge.with_no_draw, markers, draw);
+    expect(at(94_600)).toBe(0);
+    expect(at(94_601)).toBe(1_273.2);
+    expect(at(124_600)).toBe(1_273.2);
+    expect(describeMedicare(outcomeAt(sweep, 124_600, bands), medicare_surcharge, markers)).toContain(
+      "That reaches the $115,001 income line, so your 2028 Part B and Part D premiums rise by $1,273 for the year.",
+    );
+  });
+
+  it.each(runs)("%s: gives the API's own surcharge at its rows, and one of them everywhere", (_name, run) => {
+    const { sweep, markers, medicare_surcharge } = run.envelope.outputs.us_drawdown_year_result;
+    const at = (draw: number) => medicareSurchargeAt(medicare_surcharge.with_no_draw, markers, draw);
+    for (const row of sweep) expect(at(row.draw)).toBeCloseTo(row.later_medicare_surcharge, 6);
+    const tiers = new Set(sweep.map((row) => row.later_medicare_surcharge.toFixed(2)));
+    const top = Math.round(sweep[sweep.length - 1].draw * 100);
+    fc.assert(
+      fc.property(fc.integer({ min: 0, max: top }), (cents) => {
+        expect(tiers.has(at(cents / 100).toFixed(2))).toBe(true);
+      }),
+    );
   });
 
   it("names Medicare’s own figures once PolicyEngine-US holds the premium year’s", () => {
@@ -1097,10 +1194,10 @@ describe("wording", () => {
       slice(7_291.67, 7_302.08, 0, 20.75, 0, true),
       slice(7_302.08, 9_000),
     ]);
-    expect(rows.map((_row, index) => ladderRange(rows, index, 250_000))).toEqual([
-      "Up to $7,292",
-      "Between $7,292 and $7,302",
-      "Above $7,302",
+    expect(rows.map((_row, index) => ladderRange(rows, index))).toEqual([
+      "Up to $7,291.67",
+      "Between $7,291.67 and $7,302.08",
+      "$7,302.08 to $9,000",
     ]);
   });
 

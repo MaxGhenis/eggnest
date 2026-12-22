@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { DrawdownBand, DrawdownOutcome } from "../../lib/api-uk-drawdown";
+import recorded from "../../test/fixtures/uk-drawdown-recorded.json";
 import { PoundLadder } from "./PoundLadder";
 import { PoundSplitBar, PoundSplitLegend } from "./PoundSplitBar";
 
@@ -64,10 +65,29 @@ describe("PoundLadder", () => {
     render(<PoundLadder bands={bands} sweep={sweep} draw={500} balance={1_770} />);
     const items = rows();
     expect(items).toHaveLength(3);
-    expect(within(items[1]).getByText("At £770")).toBeInTheDocument();
+    expect(within(items[1]).getByText("At £770.01")).toBeInTheDocument();
     expect(within(items[1]).getByText("Your tax rises by £100 all at once.")).toBeInTheDocument();
     expect(within(items[1]).queryByRole("img")).not.toBeInTheDocument();
     expect(within(items[0]).getByText("You keep 80p and pay 20p in tax.")).toBeInTheDocument();
+  });
+
+  it("puts a draw of £770 below the jump that lands a penny later", () => {
+    // U5: both jumps in a recorded run with a £100,000 pot, at the figures the
+    // skeptic checked. £770.00 still pays the tax before the first.
+    const { bands, sweep } = recorded.savings_allowance_steps.envelope.outputs.uk_drawdown_year_result;
+    render(<PoundLadder bands={bands} sweep={sweep} draw={770} balance={100_000} />);
+    expect(screen.getByText("At £770.01")).toBeInTheDocument();
+    expect(screen.getByText("At £75,640.01")).toBeInTheDocument();
+    const current = screen.getByText("Your draw sits here").closest("li") as HTMLElement;
+    expect(within(current).getByText("Up to £770")).toBeInTheDocument();
+  });
+
+  it("says where the sweep stops short of the pot", () => {
+    const words = /^We worked out draws up to £10,000\./;
+    const { rerender } = render(<PoundLadder bands={BANDS} sweep={SWEEP} draw={0} balance={400_000} />);
+    expect(screen.getByText(words)).toBeInTheDocument();
+    rerender(<PoundLadder bands={BANDS} sweep={SWEEP} draw={0} balance={10_000} />);
+    expect(screen.queryByText(words)).not.toBeInTheDocument();
   });
 
   it("marks the band the draw sits in", () => {

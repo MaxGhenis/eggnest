@@ -1,7 +1,7 @@
 "use client";
 
 import type { DrawdownBand, DrawdownMarker, DrawdownOutcome } from "../../lib/api-uk-drawdown";
-import { compactPounds, describeStep, pounds } from "../../lib/uk-drawdown";
+import { compactPounds, describeStep, drawPounds, pounds } from "../../lib/uk-drawdown";
 import { DrawdownChart } from "../drawdown/DrawdownChart";
 
 const MARKER_LABELS: Record<DrawdownMarker["kind"], string> = {
@@ -58,6 +58,7 @@ export function DrawdownCurve({
       details={(row) => [`${pounds(taxOf(row))} tax`, `${pounds(row.pension_credit)} Pension Credit`]}
       describeStep={describeStep}
       money={pounds}
+      drawMoney={drawPounds}
       compact={compactPounds}
       labels={LABELS}
     />

@@ -20,7 +20,7 @@ import {
   type USDrawdownRun,
   type USDrawdownYearInput,
 } from "../../lib/api-us-drawdown";
-import { joined, resultIsStale, turningPoints } from "../../lib/drawdown";
+import { joined, resultIsStale, turningPoints, wideEnough } from "../../lib/drawdown";
 import {
   EXAMPLE_FORM,
   cashIncome,
@@ -38,6 +38,7 @@ import {
   describeRequiredMinimum,
   describeShortfall,
   dollars,
+  drawDollars,
   drawStep,
   emptySourceMessage,
   headline,
@@ -61,14 +62,14 @@ const LINK_CLASS = "text-[var(--color-primary-dark)] underline underline-offset-
 
 /** A tax as the ledger subtracts it. */
 function minus(value: number): string {
-  if (Math.round(value) === 0) return dollars(0);
-  return value > 0 ? `−${dollars(value)}` : dollars(-value);
+  const amount = dollars(Math.abs(value));
+  return value > 0 && amount !== dollars(0) ? `−${amount}` : amount;
 }
 
 type LedgerRow = [string, (column: USDrawdownOutcome) => string];
 
 function columnHeading(draw: number): string {
-  return draw > 0 ? `Draw ${dollars(draw)}` : "Draw nothing";
+  return draw > 0 ? `Draw ${drawDollars(draw)}` : "Draw nothing";
 }
 
 function YearLedger({
@@ -86,7 +87,7 @@ function YearLedger({
   );
   const rows: LedgerRow[] = [
     ["Income before you draw", () => dollars(income)],
-    ["Money you draw", (column) => dollars(column.draw)],
+    ["Money you draw", (column) => drawDollars(column.draw)],
     ...programs.map((program): LedgerRow => [
       programName(program).label,
       (column) => dollars(column.benefits_by_program[program] ?? 0),
@@ -291,7 +292,7 @@ function TurningPoints({ run, draw }: { run: USDrawdownRun; draw: number }) {
             {rows.map((row) => (
               <tr key={row.draw} className="border-t border-[var(--color-border)]">
                 <th scope="row" className="py-1 text-left font-normal">
-                  {dollars(row.draw)}
+                  {drawDollars(row.draw)}
                 </th>
                 <td>{dollars(row.money_to_spend)}</td>
                 <td>{dollars(taxesOf(row))}</td>
@@ -383,7 +384,6 @@ function Results({
     Math.min(inputs.draw_amount + NEXT_STEP, balance),
     result.bands,
   );
-  const showNext = next !== null && Math.round((next.draw_to - next.draw_from) * 100) >= 100;
   const comparison = comparedWithNoDraw(chosen, none);
   const coverage = coverageAt(result.coverage_with_no_draw, result.markers, inputs.draw_amount);
   const lost = coverageLost(result.coverage_with_no_draw, coverage);
@@ -477,10 +477,10 @@ function Results({
             notes={result.coverage_notes}
           />
         </div>
-        {showNext && next && (
+        {wideEnough(next) && (
           <div>
             <h2 className="font-[var(--font-display)] text-2xl">
-              Your next {dollars(next.draw_to - next.draw_from)}
+              Your next {drawDollars(next.draw_to - next.draw_from)}
             </h2>
             <div className="mt-3">
               <DollarSplitBar split={splitCents(next)} />

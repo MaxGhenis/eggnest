@@ -22,7 +22,11 @@ import {
   joined,
   ladderRangeIn,
   ladderRowsOf,
+  moneyIn,
+  pennies,
   rowAt,
+  stepWords,
+  sweepNoteIn,
   type MarkedSpan,
 } from "./drawdown";
 
@@ -41,13 +45,15 @@ const exactDollars = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 2,
 });
 
-export function dollars(value: number): string {
-  return wholeDollars.format(Math.round(value) || 0);
-}
-
 export function dollarsAndCents(value: number): string {
   return exactDollars.format(value || 0);
 }
+
+/** A result (dollars) and a draw, balance or limit (drawDollars), as moneyIn prints each. */
+export const { result: dollars, draw: drawDollars } = moneyIn(
+  (value) => wholeDollars.format(Math.round(value) || 0),
+  dollarsAndCents,
+);
 
 /** An axis label: $900, $10k, $1.5M. */
 export function compactDollars(value: number): string {
@@ -216,8 +222,12 @@ export interface ProgramChange {
   lost: number;
 }
 
-/** Each program that changes between two outcomes, biggest loss first. */
-export function programChanges(from: USDrawdownOutcome, to: USDrawdownOutcome): ProgramChange[] {
+/** Each program that changes between two outcomes by an amount worth showing, biggest loss first. */
+export function programChanges(
+  from: USDrawdownOutcome,
+  to: USDrawdownOutcome,
+  shows: (change: number) => boolean = (change) => pennies(change) !== 0,
+): ProgramChange[] {
   const names = new Set([
     ...Object.keys(from.benefits_by_program),
     ...Object.keys(to.benefits_by_program),
@@ -227,7 +237,7 @@ export function programChanges(from: USDrawdownOutcome, to: USDrawdownOutcome): 
       program,
       lost: (from.benefits_by_program[program] ?? 0) - (to.benefits_by_program[program] ?? 0),
     }))
-    .filter((change) => Math.round(change.lost) !== 0)
+    .filter((change) => shows(change.lost))
     .sort((a, b) => b.lost - a.lost);
 }
 
@@ -277,9 +287,14 @@ export function describeDollar(slice: USDrawdownSlice, benefits = "benefits"): s
 }
 
 /** Losses under one verb and gains under another: "lose $651 of CSFP food boxes and $369 of SNAP". */
-function changeWords(changes: ProgramChange[], lose: string, gain: string): string[] {
+function changeWords(
+  changes: ProgramChange[],
+  lose: string,
+  gain: string,
+  money: (value: number) => string = dollars,
+): string[] {
   const amount = ({ program, lost }: ProgramChange) =>
-    `${dollars(Math.abs(lost))} of ${programName(program).inline}`;
+    `${money(Math.abs(lost))} of ${programName(program).inline}`;
   const losses = changes.filter((change) => change.lost > 0).map(amount);
   const gains = changes.filter((change) => change.lost < 0).map(amount);
   return [
@@ -297,27 +312,32 @@ export function describeNextStep(
   const width = slice.draw_to - slice.draw_from;
   const kept = slice.kept * width;
   const tax = slice.to_tax * width;
+  const { money, shows } = stepWords(width, dollars, dollarsAndCents);
   const parts = [
-    ...(Math.round(tax) > 0 ? [`pay ${dollars(tax)} in tax`] : []),
-    ...(Math.round(tax) < 0 ? [`pay ${dollars(-tax)} less in tax`] : []),
-    ...changeWords(programChanges(from, to), "lose", "gain"),
+    ...(shows(tax) && tax > 0 ? [`pay ${money(tax)} in tax`] : []),
+    ...(shows(tax) && tax < 0 ? [`pay ${money(-tax)} less in tax`] : []),
+    ...changeWords(programChanges(from, to, shows), "lose", "gain", money),
   ];
-  const opening = `Draw another ${dollars(width)} and you`;
+  const opening = `Draw another ${drawDollars(width)} and you`;
   let sentence: string;
   if (!parts.length) sentence = `${opening} keep all of it.`;
-  else if (Math.round(kept) < 0) {
-    sentence = `${opening}’d have ${dollars(-kept)} less to spend: you ${joined(parts)}.`;
-  } else if (Math.round(kept) === 0) sentence = `${opening} keep nothing: you ${joined(parts)}.`;
-  else sentence = `${opening} keep ${dollars(kept)}: you ${joined(parts)}.`;
+  else if (!shows(kept)) sentence = `${opening} keep nothing: you ${joined(parts)}.`;
+  else if (kept < 0) {
+    sentence = `${opening}’d have ${money(-kept)} less to spend: you ${joined(parts)}.`;
+  } else sentence = `${opening} keep ${money(kept)}: you ${joined(parts)}.`;
   const taxed = slice.social_security_taxed * width;
-  return Math.round(taxed) > 0
-    ? `${sentence} It also makes ${dollars(taxed)} more of your Social Security taxable.`
+  return shows(taxed) && taxed > 0
+    ? `${sentence} It also makes ${money(taxed)} more of your Social Security taxable.`
     : sentence;
 }
 
-/** What changes all at once across a jump. */
+/**
+ * What changes all at once across a jump. The API places a jump only to
+ * within its band, so a change under 50 cents is likelier the rate across the
+ * band than part of the jump.
+ */
 export function describeStep(from: USDrawdownOutcome, to: USDrawdownOutcome): string {
-  const parts = programChanges(from, to).map(({ program, lost }) => {
+  const parts = programChanges(from, to, (change) => Math.round(change) !== 0).map(({ program, lost }) => {
     const name = programName(program);
     if (lost > 0 && Math.round(to.benefits_by_program[program] ?? 0) === 0) {
       return `${name.label} ${name.plural ? "end" : "ends"}, taking ${dollars(lost)}`;
@@ -354,9 +374,13 @@ export function ladderRows(bands: readonly USDrawdownSlice[]): LadderRow[] {
   return ladderRowsOf(bands, sameInCents);
 }
 
-/** A ladder row's draw amounts, in words. The sweep can stop short of a large balance. */
-export function ladderRange(rows: readonly LadderRow[], index: number, balance: number): string {
-  return ladderRangeIn(dollars, rows, index, balance);
+/** A ladder row's draw amounts, in words. */
+export function ladderRange(rows: readonly LadderRow[], index: number): string {
+  return ladderRangeIn(drawDollars, rows, index);
+}
+
+export function sweepNote(sweepTop: number, balance: number): string | null {
+  return sweepNoteIn(drawDollars, sweepTop, balance);
 }
 
 const SOURCE_NAMES: Record<
@@ -388,7 +412,7 @@ export function headline(
   account: USTraditionalAccount = "ira",
 ): string {
   return draw > 0
-    ? `Draw ${dollars(draw)} from ${sourceName(source, owner, account)} in 2026 and you’ll have ${dollars(moneyToSpend)} to spend.`
+    ? `Draw ${drawDollars(draw)} from ${sourceName(source, owner, account)} in 2026 and you’ll have ${dollars(moneyToSpend)} to spend.`
     : `Draw nothing in 2026 and you’ll have ${dollars(moneyToSpend)} to spend.`;
 }
 
@@ -402,8 +426,8 @@ export function comparedWithNoDraw(
   const tax = taxesOf(chosen) - taxesOf(none);
   const costs = [
     ...changeWords(programChanges(none, chosen), "losing", "gaining"),
-    ...(Math.round(tax) > 0 ? [`paying ${dollars(tax)} more in tax`] : []),
-    ...(Math.round(tax) < 0 ? [`paying ${dollars(-tax)} less in tax`] : []),
+    ...(pennies(tax) > 0 ? [`paying ${dollars(tax)} more in tax`] : []),
+    ...(pennies(tax) < 0 ? [`paying ${dollars(-tax)} less in tax`] : []),
   ];
   const direction = gain >= 0 ? "more" : "less";
   const lead = `You’d have ${dollars(Math.abs(gain))} ${direction} to spend than if you drew nothing`;
@@ -589,6 +613,24 @@ export function describeShortfall(
   return `${short} and owe an excise tax of ${dollars(atDraw.excise)}, which we leave out of money to spend.`;
 }
 
+/**
+ * What Medicare adds two years on at a draw: the amount with no draw, plus
+ * each step the API places at or below it, as coverageAt reads coverage. The
+ * premium is flat between income lines (42 USC 1395r(i)(3)(C)), so a straight
+ * line between two of the API's rows would give an amount Medicare never charges.
+ */
+export function medicareSurchargeAt(
+  withNoDraw: number,
+  markers: readonly USDrawdownMarker[],
+  draw: number,
+): number {
+  return markers.reduce(
+    (sum, { kind, draw: step, amount }) =>
+      kind === "medicare_surcharge_step" && step <= draw + 0.005 ? sum + (amount ?? 0) : sum,
+    withNoDraw,
+  );
+}
+
 /** Medicare's income-related premiums two years on, in words. */
 export function describeMedicare(
   row: USDrawdownOutcome,
@@ -602,15 +644,16 @@ export function describeMedicare(
   const nextStep =
     markers.find((marker) => marker.kind === "medicare_surcharge_step" && marker.draw > row.draw) ??
     null;
+  const added = medicareSurchargeAt(surcharge.with_no_draw, markers, row.draw);
   const shared = surcharge.people_on_medicare > 1 ? " between the two of you" : "";
   const sentences = [
     row.draw > 0
       ? `This draw puts your 2026 income for Medicare at ${dollars(income)}: adjusted gross income plus tax-exempt interest.`
       : `With no draw, your 2026 income for Medicare comes to ${dollars(income)}: adjusted gross income plus tax-exempt interest.`,
   ];
-  if (Math.round(row.later_medicare_surcharge) > 0 && passed.length) {
+  if (Math.round(added) > 0 && passed.length) {
     sentences.push(
-      `That reaches the ${dollars(passed[passed.length - 1])} income line, so your ${year} Part B and Part D premiums rise by ${dollars(row.later_medicare_surcharge)} for the year${shared}.`,
+      `That reaches the ${dollars(passed[passed.length - 1])} income line, so your ${year} Part B and Part D premiums rise by ${dollars(added)} for the year${shared}.`,
     );
   }
   if (nextLine !== null) {
@@ -674,32 +717,26 @@ export interface USDrawdownForm extends Omit<USDrawdownYearInput, "spouse"> {
 export const EXAMPLE_FORM: USDrawdownForm = { ...EXAMPLE_INPUTS, spouse: NEW_SPOUSE };
 
 /**
- * An amount to the cent, as every field reads it (parseAmount), in whole
- * cents. Sums and differences of amounts go through whole cents, as in the
- * API (api/eggnest/money.py cents): in floats, 1,000.30 - 100.10 is
- * 900.1999999999999 and 10,000.10 + 0.20 is 10,000.300000000001.
- */
-function inCents(amount: number): number {
-  return Math.round(amount * 100);
-}
-
-/**
  * What the chosen source holds for the draw, as the API's source_balance
  * works it out: the balance at the start of 2026, less, for a traditional
- * draw, the owner's other traditional withdrawals and Roth conversion.
+ * draw, the owner's other traditional withdrawals and Roth conversion, or
+ * with that conversion for a Roth draw, since it can come out the same year
+ * (26 USC 408A(d)(4)(B)). Sums go through whole cents, as in the API
+ * (api/eggnest/money.py cents), so a draw clamped to what is left is one the
+ * API accepts: in floats, 1,000.30 - 100.10 is 900.1999999999999.
  */
 export function sourceBalance(inputs: USDrawdownYearInput): number {
   if (inputs.draw_source === "taxable") return inputs.taxable_balance;
   if (inputs.draw_source === "cash") return inputs.cash_savings;
   const owner = inputs.draw_owner === "spouse" ? inputs.spouse : inputs.you;
   if (!owner) return 0;
-  if (inputs.draw_source === "roth") return owner.roth_balance;
-  // In whole cents, as the API does, so a draw clamped to what is left is
-  // one the API accepts.
+  if (inputs.draw_source === "roth") {
+    return (pennies(owner.roth_balance) + pennies(owner.roth_conversion)) / 100;
+  }
   const left =
-    inCents(owner.traditional_balance) -
-    inCents(owner.other_traditional_withdrawals) -
-    inCents(owner.roth_conversion);
+    pennies(owner.traditional_balance) -
+    pennies(owner.other_traditional_withdrawals) -
+    pennies(owner.roth_conversion);
   return Math.max(left, 0) / 100;
 }
 
@@ -710,14 +747,34 @@ function sharesTraditionalAccount(inputs: USDrawdownYearInput): boolean {
   return !!owner && owner.other_traditional_withdrawals + owner.roth_conversion > 0;
 }
 
-/** What stays in the source once the year's draw, and any other withdrawals from it, are out. */
+/**
+ * The source as the balance fields count it. The form asks for one balance for
+ * all of a person's traditional IRAs and workplace plans, and one for their Roth
+ * IRAs, so no sentence about a balance may name one account.
+ */
+function balanceName(inputs: USDrawdownYearInput): string {
+  const whose = inputs.draw_owner === "spouse" ? "your spouse’s" : "your";
+  if (inputs.draw_source === "traditional") return `${whose} traditional IRAs and 401(k)s`;
+  if (inputs.draw_source === "roth") return `${whose} Roth IRAs`;
+  return sourceName(inputs.draw_source, inputs.draw_owner);
+}
+
+/** Whether a Roth conversion lands in the Roth IRAs the draw comes from. */
+function convertsIntoSource(inputs: USDrawdownYearInput): boolean {
+  if (inputs.draw_source !== "roth") return false;
+  const owner = inputs.draw_owner === "spouse" ? inputs.spouse : inputs.you;
+  return !!owner && owner.roth_conversion > 0;
+}
+
+/** What stays in the source once the year's draw is out, with the owner's other withdrawals and conversion counted. */
 export function describeAccountLeft(inputs: USDrawdownYearInput): string {
-  const left = dollars(sourceBalance(inputs) - inputs.draw_amount);
+  const left = drawDollars(sourceBalance(inputs) - inputs.draw_amount);
   const after = sharesTraditionalAccount(inputs)
     ? "after your draw, other withdrawals and Roth conversions"
-    : "after your draw";
-  const source = sourceName(inputs.draw_source, inputs.draw_owner, inputs.draw_account);
-  return `${left} stays in ${source} ${after}, before any growth.`;
+    : convertsIntoSource(inputs)
+      ? "after your draw and Roth conversion"
+      : "after your draw";
+  return `${left} stays in ${balanceName(inputs)} ${after}, before any growth.`;
 }
 
 /**
@@ -725,11 +782,12 @@ export function describeAccountLeft(inputs: USDrawdownYearInput): string {
  * balance, less any other withdrawals and conversion from the same account.
  */
 export function drawLimitNote(inputs: USDrawdownYearInput, typed: number): string | null {
-  const source = sourceName(inputs.draw_source, inputs.draw_owner, inputs.draw_account);
   const after = sharesTraditionalAccount(inputs)
     ? " after other withdrawals and Roth conversions"
-    : "";
-  return drawLimitNoteIn(dollars, typed, sourceBalance(inputs), `${source}${after}`);
+    : convertsIntoSource(inputs)
+      ? " with your Roth conversion"
+      : "";
+  return drawLimitNoteIn(drawDollars, typed, sourceBalance(inputs), `${balanceName(inputs)}${after}`);
 }
 
 /** Keeps the draw inside what the chosen source holds. */
@@ -829,8 +887,8 @@ export function inputProblem(inputs: USDrawdownYearInput): string | null {
   // Withdrawals and conversions come out of the traditional balance; the API
   // refuses more than it holds, adding in whole cents as here.
   for (const [whose, person] of people) {
-    const taken = inCents(person.other_traditional_withdrawals) + inCents(person.roth_conversion);
-    if (taken > inCents(person.traditional_balance)) {
+    const taken = pennies(person.other_traditional_withdrawals) + pennies(person.roth_conversion);
+    if (taken > pennies(person.traditional_balance)) {
       return `${whose === "your" ? "Your" : "Your spouse’s"} other traditional withdrawals and Roth conversion add up to more than ${whose === "your" ? "your" : "their"} traditional balance. Enter a balance that covers them.`;
     }
   }

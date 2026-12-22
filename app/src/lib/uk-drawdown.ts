@@ -16,7 +16,11 @@ import {
   joined,
   ladderRangeIn,
   ladderRowsOf,
+  moneyIn,
+  pennies,
   rowAt,
+  stepWords,
+  sweepNoteIn,
   type MarkedSpan,
 } from "./drawdown";
 
@@ -35,13 +39,15 @@ const exactPounds = new Intl.NumberFormat("en-GB", {
   maximumFractionDigits: 2,
 });
 
-export function pounds(value: number): string {
-  return wholePounds.format(Math.round(value) || 0);
-}
-
 export function poundsAndPence(value: number): string {
   return exactPounds.format(value || 0);
 }
+
+/** A result (pounds) and a draw, balance or limit (drawPounds), as moneyIn prints each. */
+export const { result: pounds, draw: drawPounds } = moneyIn(
+  (value) => wholePounds.format(Math.round(value) || 0),
+  poundsAndPence,
+);
 
 /** An axis label: £900, £10k, £1.5m. */
 export function compactPounds(value: number): string {
@@ -119,19 +125,21 @@ export function describePound(slice: DrawdownSlice): string {
 /** The next step of draw, in pounds. */
 export function describeNextStep(slice: DrawdownSlice): string {
   const width = slice.draw_to - slice.draw_from;
-  const keep = pounds(slice.kept * width);
-  const tax = pounds(slice.to_tax * width);
+  const { money, shows } = stepWords(width, pounds, poundsAndPence);
+  const kept = slice.kept * width;
+  const tax = slice.to_tax * width;
   const change = slice.to_pension_credit * width;
   const parts = [
-    ...(Math.round(slice.to_tax * width) > 0 ? [`pay ${tax} in tax`] : []),
-    ...(Math.round(change) > 0 ? [`lose ${pounds(change)} of Pension Credit`] : []),
-    ...(Math.round(change) < 0 ? [`gain ${pounds(-change)} of Pension Credit`] : []),
+    ...(shows(tax) && tax > 0 ? [`pay ${money(tax)} in tax`] : []),
+    ...(shows(change) && change > 0 ? [`lose ${money(change)} of Pension Credit`] : []),
+    ...(shows(change) && change < 0 ? [`gain ${money(-change)} of Pension Credit`] : []),
   ];
-  const opening = `Draw another ${pounds(width)} and you`;
-  if (slice.kept * width < 0.5) return `${opening} keep nothing: you ${joined(parts)}.`;
-  return parts.length
-    ? `${opening} keep ${keep}: you ${joined(parts)}.`
-    : `${opening} keep all of it.`;
+  const opening = `Draw another ${drawPounds(width)} and you`;
+  if (!parts.length) return `${opening} keep all of it.`;
+  if (!shows(kept)) return `${opening} keep nothing: you ${joined(parts)}.`;
+  return kept > 0
+    ? `${opening} keep ${money(kept)}: you ${joined(parts)}.`
+    : `${opening}’d have ${money(-kept)} less to spend: you ${joined(parts)}.`;
 }
 
 const SOURCE_NAMES: Record<DrawSource, string> = {
@@ -148,7 +156,7 @@ export function headline(
   taxYear: string,
 ): string {
   return draw > 0
-    ? `Draw ${pounds(draw)} from ${SOURCE_NAMES[source]} in ${taxYear} and you’ll have ${pounds(moneyToSpend)} to spend.`
+    ? `Draw ${drawPounds(draw)} from ${SOURCE_NAMES[source]} in ${taxYear} and you’ll have ${pounds(moneyToSpend)} to spend.`
     : `Draw nothing in ${taxYear} and you’ll have ${pounds(moneyToSpend)} to spend.`;
 }
 
@@ -163,13 +171,29 @@ export function comparedWithNoDraw(
   const tax =
     chosen.income_tax + chosen.employee_ni - none.income_tax - none.employee_ni;
   const costs = [
-    ...(Math.round(lost) > 0 ? [`losing ${pounds(lost)} of Pension Credit`] : []),
-    ...(Math.round(lost) < 0 ? [`gaining ${pounds(-lost)} of Pension Credit`] : []),
-    ...(Math.round(tax) > 0 ? [`paying ${pounds(tax)} more in tax`] : []),
+    ...(pennies(lost) > 0 ? [`losing ${pounds(lost)} of Pension Credit`] : []),
+    ...(pennies(lost) < 0 ? [`gaining ${pounds(-lost)} of Pension Credit`] : []),
+    ...(pennies(tax) > 0 ? [`paying ${pounds(tax)} more in tax`] : []),
   ];
   const direction = gain >= 0 ? "more" : "less";
   const lead = `You’d have ${pounds(Math.abs(gain))} ${direction} to spend than if you drew nothing`;
   return costs.length ? `${lead}, after ${joined(costs)}.` : `${lead}.`;
+}
+
+/** Whether the draw ends the Guarantee Credit someone would have with no draw. */
+export function guaranteeCreditEnds(chosen: DrawdownOutcome, none: DrawdownOutcome): boolean {
+  return pennies(none.pension_credit) > 0 && pennies(chosen.pension_credit) === 0;
+}
+
+/** The source as the balance fields count it: one balance for all of someone's pension pots. */
+function balanceName(source: DrawSource): string {
+  return source === "sipp" ? "your pension pots" : SOURCE_NAMES[source];
+}
+
+/** What stays in the source once the draw is out. */
+export function describeBalanceLeft(inputs: UKDrawdownYearInput): string {
+  const left = drawPounds(sourceBalance(inputs) - inputs.draw_amount);
+  return `${left} stays in ${balanceName(inputs.draw_source)} after your draw, before any growth.`;
 }
 
 /** What to do when the chosen source holds nothing to draw. */
@@ -177,9 +201,14 @@ export function emptySourceMessage(source: DrawSource): string {
   return `Enter how much you have in ${SOURCE_NAMES[source]} to see what you’d keep.`;
 }
 
-/** A band's draw amounts, in words. The sweep can stop short of a large pot. */
-export function bandRange(bands: DrawdownSlice[], index: number, balance: number): string {
-  return bandRangeIn(pounds, bands, index, balance);
+/** A band's draw amounts, in words. */
+export function bandRange(bands: DrawdownSlice[], index: number): string {
+  return bandRangeIn(drawPounds, bands, index);
+}
+
+/** Said under the ladder when the sweep stops short of the balance. */
+export function sweepNote(sweepTop: number, balance: number): string | null {
+  return sweepNoteIn(drawPounds, sweepTop, balance);
 }
 
 export type PoundLadderRow = DrawdownBand & {
@@ -202,8 +231,8 @@ export function ladderRows(bands: readonly DrawdownBand[]): PoundLadderRow[] {
 }
 
 /** A ladder row's draw amounts, in words; a jump by where it falls, to the penny. */
-export function ladderRange(rows: readonly PoundLadderRow[], index: number, balance: number): string {
-  return ladderRangeIn(pounds, rows, index, balance);
+export function ladderRange(rows: readonly PoundLadderRow[], index: number): string {
+  return ladderRangeIn(drawPounds, rows, index);
 }
 
 /** What changes all at once across a jump. */
@@ -347,10 +376,10 @@ export function inputProblem(inputs: UKDrawdownYearInput): string | null {
 /** What the draw field says when it holds more than the chosen source. */
 export function drawLimitNote(inputs: UKDrawdownYearInput): string | null {
   return drawLimitNoteIn(
-    pounds,
+    drawPounds,
     inputs.draw_amount,
     sourceBalance(inputs),
-    SOURCE_NAMES[inputs.draw_source],
+    balanceName(inputs.draw_source),
   );
 }
 

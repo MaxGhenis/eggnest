@@ -8,6 +8,7 @@ import {
   ladderRows,
   outcomeAt,
   splitCents,
+  sweepNote,
 } from "../../lib/us-drawdown";
 import { Ladder } from "../drawdown/Ladder";
 import { SPLIT_COLORS } from "../drawdown/SplitBar";
@@ -33,7 +34,8 @@ export function DollarLadder({
       legend={<DollarSplitLegend showLost={showLost} />}
       bands={rows}
       draw={draw}
-      range={(index) => ladderRange(rows, index, balance)}
+      range={(index) => ladderRange(rows, index)}
+      note={sweepNote(sweep[sweep.length - 1].draw, balance)}
       row={(row) => {
         const from = outcomeAt(sweep, row.draw_from);
         const to = outcomeAt(sweep, row.draw_to);

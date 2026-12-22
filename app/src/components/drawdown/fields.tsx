@@ -9,12 +9,19 @@ export const INPUT_CLASS =
  * Reads an amount typed with or without a currency or percent sign or commas,
  * to the two decimals the field shows once it loses focus: half up on the
  * decimal typed, as the API rounds money (api/eggnest/money.py), so 0.125
- * reads as 0.13 on the page and in the API alike.
+ * reads as 0.13 on the page and in the API alike. Null when the text holds no
+ * amount: nothing, words or a negative.
  */
+export function amountIn(text: string): number | null {
+  const digits = text.replace(/[£$%,\s]/g, "");
+  const value = Number(digits);
+  if (!digits || !Number.isFinite(value) || value < 0) return null;
+  return Number(value.toLocaleString("en-US", { maximumFractionDigits: 2, useGrouping: false })) || 0;
+}
+
+/** The amount a field sends when it must send one: 0 where its text holds none. */
 export function parseAmount(text: string): number {
-  const value = Number(text.replace(/[£$%,\s]/g, ""));
-  if (!Number.isFinite(value) || value <= 0) return 0;
-  return Number(value.toLocaleString("en-US", { maximumFractionDigits: 2, useGrouping: false }));
+  return amountIn(text) ?? 0;
 }
 
 /**
@@ -68,13 +75,17 @@ export function NumberField({
   value,
   prefix,
   suffix,
+  onClear,
   onChange,
 }: {
   label: string;
   hint?: string;
   /** Said under the field about the figure in it, such as a limit the page applies. */
   note?: string | null;
-  value: number;
+  /** Null for a figure left blank, in a field that takes onClear. */
+  value: number | null;
+  /** For a figure someone may leave out: called when the field holds no amount, so a typed 0 stays 0. */
+  onClear?: () => void;
   prefix?: string;
   suffix?: string;
   onChange: (value: number) => void;
@@ -100,11 +111,13 @@ export function NumberField({
           autoComplete="off"
           aria-describedby={describedBy(id, hint, note)}
           className={`${INPUT_CLASS} tabular-nums ${prefix ? "pl-7" : ""}`}
-          value={draft ?? grouped(value)}
-          onFocus={() => setDraft(value ? String(value) : "")}
+          value={draft ?? (value === null ? "" : grouped(value))}
+          onFocus={() => setDraft(value === null || (value === 0 && !onClear) ? "" : String(value))}
           onChange={(event) => {
+            const amount = amountIn(event.target.value);
             setDraft(event.target.value);
-            onChange(parseAmount(event.target.value));
+            if (amount === null && onClear) onClear();
+            else onChange(amount ?? 0);
           }}
           onBlur={() => setDraft(null)}
         />

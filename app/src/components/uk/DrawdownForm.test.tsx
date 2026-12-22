@@ -102,10 +102,16 @@ describe("DrawdownForm", () => {
     expect(field.value).toBe("400,000");
   });
 
-  it("uses the table unless a provider's figure is entered", () => {
+  it("uses the table unless a provider's figure is entered, 0 included", () => {
+    // U8: the API takes 0 as a provider's figure (models_uk_drawdown.py,
+    // annuity_income_per_1000) and reads the table only for null; the page
+    // sent null for a typed 0.
     const onChange = renderForm();
     const field = screen.getByLabelText("Annuity income per £1,000 of pot");
+    expect(field).toHaveValue("");
     fireEvent.focus(field);
+    fireEvent.change(field, { target: { value: "0" } });
+    expect(onChange).toHaveBeenLastCalledWith({ annuity_income_per_1000: 0 });
     fireEvent.change(field, { target: { value: "75" } });
     expect(onChange).toHaveBeenLastCalledWith({ annuity_income_per_1000: 75 });
     fireEvent.change(field, { target: { value: "" } });

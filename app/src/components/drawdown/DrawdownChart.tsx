@@ -91,6 +91,7 @@ export function DrawdownChart<Row extends ChartRow>({
   details,
   describeStep,
   money,
+  drawMoney,
   compact,
   labels,
 }: {
@@ -111,6 +112,8 @@ export function DrawdownChart<Row extends ChartRow>({
   /** What changes all at once across a jump, from the API's rows at its band's ends, as the ladder says it. */
   describeStep: (from: Row, to: Row) => string;
   money: (value: number) => string;
+  /** A draw amount, to the penny when it has pennies. */
+  drawMoney: (value: number) => string;
   compact: (value: number) => string;
   labels: ChartLabels;
 }) {
@@ -316,7 +319,7 @@ export function DrawdownChart<Row extends ChartRow>({
           width={width}
           height={totalHeight}
           role="img"
-          aria-label={`Money to spend at each amount you draw, from ${money(noDraw.money_to_spend)} with no draw to ${money(rows[rows.length - 1].money_to_spend)} with a draw of ${money(top)}.`}
+          aria-label={`Money to spend at each amount you draw, from ${money(noDraw.money_to_spend)} with no draw to ${money(rows[rows.length - 1].money_to_spend)} with a draw of ${drawMoney(top)}.`}
         >
           {yTicks.map((tick) => (
             <g key={tick}>
@@ -466,7 +469,7 @@ export function DrawdownChart<Row extends ChartRow>({
           type="range"
           className="draw-slider absolute"
           aria-label={labels.slider}
-          aria-valuetext={money(draw)}
+          aria-valuetext={drawMoney(draw)}
           min={0}
           max={Math.max(top, step)}
           step={step}
@@ -489,10 +492,10 @@ export function DrawdownChart<Row extends ChartRow>({
               ...(x(hover) > width / 2 ? { right: width - x(hover) + 10 } : { left: x(hover) + 10 }),
             }}
           >
-            <div className="text-[var(--color-text-muted)]">Draw {money(hover)}</div>
+            <div className="text-[var(--color-text-muted)]">Draw {drawMoney(hover)}</div>
             {jump ? (
               <>
-                <div className="font-semibold tabular-nums">{stepPlaceIn(money, jump)}</div>
+                <div className="font-semibold tabular-nums">{stepPlaceIn(drawMoney, jump)}</div>
                 <div className="max-w-[16rem]">
                   {describeStep(rowAt(sweep, jump.draw_from), rowAt(sweep, jump.draw_to))}
                 </div>

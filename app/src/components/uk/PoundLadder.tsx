@@ -7,6 +7,7 @@ import {
   ladderRows,
   outcomeAt,
   splitPence,
+  sweepNote,
 } from "../../lib/uk-drawdown";
 import { Ladder } from "../drawdown/Ladder";
 import { SPLIT_COLORS } from "../drawdown/SplitBar";
@@ -35,7 +36,8 @@ export function PoundLadder({
       legend={<PoundSplitLegend showLost={showLost} />}
       bands={rows}
       draw={draw}
-      range={(index) => ladderRange(rows, index, balance)}
+      range={(index) => ladderRange(rows, index)}
+      note={sweepNote(sweep[sweep.length - 1].draw, balance)}
       row={(row) =>
         row.step ? (
           <p className="flex items-start gap-2 text-[0.95rem]">

@@ -45,6 +45,7 @@ function renderChart(overrides: Partial<Parameters<typeof DrawdownChart<Row>>[0]
       details={(r) => [`£${r.tax} tax`]}
       describeStep={(from, to) => `Tax rises by £${to.tax - from.tax} all at once.`}
       money={(value) => `£${Math.round(value).toLocaleString("en-GB")}`}
+      drawMoney={(value) => `£${value.toLocaleString("en-GB")}`}
       compact={(value) => `£${value}`}
       labels={LABELS}
       {...overrides}
@@ -230,7 +231,7 @@ describe("DrawdownChart tooltip", () => {
     const plot = surface();
     fireEvent.pointerMove(plot, { pointerId: 1, pointerType: "mouse", clientX: 465, buttons: 0 });
     expect(screen.getByText("Draw £7,300")).toBeInTheDocument();
-    expect(screen.getByText("Between £7,292 and £7,302")).toBeInTheDocument();
+    expect(screen.getByText("Between £7,291.67 and £7,302.08")).toBeInTheDocument();
     expect(screen.getByText("Tax rises by £216 all at once.")).toBeInTheDocument();
     expect(screen.queryByText(/^£[\d,]+ to spend$/)).not.toBeInTheDocument();
     expect(screen.queryByText("£0 tax")).not.toBeInTheDocument();
@@ -241,7 +242,7 @@ describe("DrawdownChart tooltip", () => {
     expect(screen.getByText("Draw £8,000")).toBeInTheDocument();
     expect(screen.getByText("£32,070 to spend")).toBeInTheDocument();
     expect(screen.getByText("£216 tax")).toBeInTheDocument();
-    expect(screen.queryByText("Between £7,292 and £7,302")).not.toBeInTheDocument();
+    expect(screen.queryByText("Between £7,291.67 and £7,302.08")).not.toBeInTheDocument();
     expect(screen.getByTestId("hover-point")).toBeInTheDocument();
   });
 

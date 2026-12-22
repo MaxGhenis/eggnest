@@ -4,6 +4,7 @@ import ukRecorded from "../test/fixtures/uk-drawdown-recorded.json";
 import usRecorded from "../test/fixtures/us-drawdown-recorded.json";
 import { ApiError, NetworkError, SimulationError, TimeoutError } from "./api";
 import {
+  bandRangeIn,
   drawLimitNote,
   failureMessage,
   joinBands,
@@ -12,11 +13,16 @@ import {
   labelPlacement,
   ladderRangeIn,
   ladderRowsOf,
+  moneyIn,
+  pennies,
   resultIsStale,
   rowAt,
   sameDraw,
   stepPlaceIn,
+  stepWords,
+  sweepNoteIn,
   turningPoints,
+  wideEnough,
 } from "./drawdown";
 
 // Invariants these tests hold for every input:
@@ -610,20 +616,89 @@ describe("jumpAround", () => {
   });
 });
 
-describe("stepPlaceIn", () => {
-  const dollars = (value: number) => "$" + Math.round(value).toLocaleString("en-US");
+const whole = (value: number) => `$${(Math.round(value) || 0).toLocaleString("en-US")}`;
+const exact = (value: number) =>
+  `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const { result, draw: drawn } = moneyIn(whole, exact);
+const read = (text: string) => Number(text.replace(/[$,]/g, ""));
 
+describe("moneyIn", () => {
+  it.each([
+    [0, "$0"],
+    [0.52, "$0.52"],
+    [0.99, "$0.99"],
+    [1.4, "$1"],
+    [12_375.6, "$12,376"],
+  ])("prints a result of %s as %s", (value, text) => {
+    expect(result(value)).toBe(text);
+  });
+
+  it.each([
+    [0, "$0"],
+    [770, "$770"],
+    [770.01, "$770.01"],
+    [9_803.92, "$9,803.92"],
+  ])("prints a draw of %s as %s", (value, text) => {
+    expect(drawn(value)).toBe(text);
+  });
+
+  it("prints a result as nothing only when it is, and a draw to the penny always", () => {
+    // U4: £0.52 of Pension Credit read "£1", beside a warning that it had all
+    // gone. U5: the draw a tax jump lands on, £770.01, read "£770".
+    fc.assert(
+      fc.property(fc.integer({ min: 0, max: 1_000_000_000 }), (cents) => {
+        const value = cents / 100;
+        expect(result(value) === "$0").toBe(cents === 0);
+        expect(Math.abs(read(result(value)) - value)).toBeLessThanOrEqual(0.5);
+        expect(pennies(read(drawn(value)))).toBe(cents);
+      }),
+    );
+  });
+});
+
+describe("stepWords", () => {
+  it("prints each part of a step to within half a penny in the pound", () => {
+    // U7: the last £1.40 of a pot read "keep £1: you pay £0 in tax" at a rate
+    // of 85p and 15p.
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 100, max: 100_000_000 }),
+        fc.double({ min: 0, max: 1, noNaN: true }),
+        (cents, share) => {
+          const width = cents / 100;
+          const part = share * width;
+          const { money, shows } = stepWords(width, result, exact);
+          const shown = shows(part) ? read(money(part)) : 0;
+          expect(Math.abs(shown - part) / width).toBeLessThanOrEqual(0.005 + 1e-9);
+        },
+      ),
+    );
+  });
+});
+
+describe("wideEnough", () => {
+  it("leaves out no step, and a step under one unit", () => {
+    // The API gives no rate for a step under $1 (drawdown_us.py), whose rows
+    // are rounded to the cent.
+    expect(wideEnough(null)).toBe(false);
+    expect(wideEnough({ draw_from: 9_999.99, draw_to: 10_000 })).toBe(false);
+    expect(wideEnough({ draw_from: 9_999.01, draw_to: 10_000 })).toBe(false);
+    expect(wideEnough({ draw_from: 9_999, draw_to: 10_000 })).toBe(true);
+  });
+});
+
+describe("stepPlaceIn", () => {
   it("says a jump falls somewhere between its band's ends", () => {
     // page2: the API places the example's SNAP jump only to within $7,291.67
     // to $7,302.08; "At about $7,302" said more than it knows.
-    expect(stepPlaceIn(dollars, { draw_from: 7_291.67, draw_to: 7_302.08 })).toBe(
-      "Between $7,292 and $7,302",
+    expect(stepPlaceIn(drawn, { draw_from: 7_291.67, draw_to: 7_302.08 })).toBe(
+      "Between $7,291.67 and $7,302.08",
     );
   });
 
-  it("places a jump to the penny where it lands, and one whose ends print alike at about there", () => {
-    expect(stepPlaceIn(dollars, { draw_from: 770, draw_to: 770.01 })).toBe("At $770");
-    expect(stepPlaceIn(dollars, { draw_from: 16_499.6, draw_to: 16_500.4 })).toBe("At about $16,500");
+  it("places a jump the API locates to the penny on the penny where it lands", () => {
+    // U5: at £770.00 the tax hasn't risen yet; at £770.01 it has.
+    expect(stepPlaceIn(drawn, { draw_from: 770, draw_to: 770.01 })).toBe("At $770.01");
   });
 
   it("is the ladder's range for a step", () => {
@@ -632,7 +707,24 @@ describe("stepPlaceIn", () => {
       { draw_from: 7_291.67, draw_to: 7_302.08, step: true },
       { draw_from: 7_302.08, draw_to: 9_000, step: false },
     ];
-    expect(ladderRangeIn(dollars, rows, 1, 9_000)).toBe("Between $7,292 and $7,302");
+    expect(ladderRangeIn(drawn, rows, 1)).toBe("Between $7,291.67 and $7,302.08");
+  });
+});
+
+describe("the ladder's last range", () => {
+  it("ends at the last draw the API worked out, and says when that isn't the balance", () => {
+    // A6: "Above $194,750" held one rate for every draw to a $2,000,000
+    // balance, where the API stopped at $250,000 and rates rise again past it.
+    const bands = [
+      { draw_from: 0, draw_to: 194_750 },
+      { draw_from: 194_750, draw_to: 250_000 },
+    ];
+    expect(bandRangeIn(drawn, bands, 1)).toBe("$194,750 to $250,000");
+    expect(sweepNoteIn(drawn, 250_000, 2_000_000)).toBe(
+      "We worked out draws up to $250,000. Rates can change past that; enter a larger draw to see them.",
+    );
+    expect(sweepNoteIn(drawn, 250_000, 250_000)).toBeNull();
+    expect(sweepNoteIn(drawn, 249_999.99, 250_000)).not.toBeNull();
   });
 });
 

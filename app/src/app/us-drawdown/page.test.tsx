@@ -251,7 +251,7 @@ describe("USDrawdownPage", () => {
     expect(rowText(table, "Money to spend")).toBe("$24,290$51,474");
     expect(
       screen.getByText(
-        "$220,000 stays in your traditional IRA after your draw, before any growth.",
+        "$220,000 stays in your traditional IRAs and 401(k)s after your draw, before any growth.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Health coverage" })).not.toBeInTheDocument();
@@ -350,7 +350,7 @@ describe("USDrawdownPage", () => {
     await openPage();
     edit(byLabel("Amount to draw in 2026"), 400_000);
     const note = screen.getByText(
-      "You can draw up to $250,000 from your traditional IRA, so we use $250,000.",
+      "You can draw up to $250,000 from your traditional IRAs and 401(k)s, so we use $250,000.",
     );
     expect(byLabel("Amount to draw in 2026").getAttribute("aria-describedby")?.split(" ")).toContain(
       note.id,
@@ -542,7 +542,7 @@ describe("USDrawdownPage", () => {
     expect(rowText(coverage(), "Medi-Cal")).toBe("YesYes");
     expect(rowText(coverage(), "Medicare Savings Program")).toBe("YesYes");
     expect(screen.queryByText(/ends at a draw of about/)).not.toBeInTheDocument();
-    expect(screen.getByText("Between $11,940 and $11,942")).toBeInTheDocument();
+    expect(screen.getByText("Between $11,939.58 and $11,941.67")).toBeInTheDocument();
     expect(screen.getByText("CSFP food boxes end, taking $651 all at once.")).toBeInTheDocument();
     expect(screen.queryByText(/You’d lose/)).not.toBeInTheDocument();
 

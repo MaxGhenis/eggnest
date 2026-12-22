@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { USDrawdownOutcome, USDrawdownSlice } from "../../lib/api-us-drawdown";
+import recorded from "../../test/fixtures/us-drawdown-recorded.json";
 import { DollarLadder } from "./DollarLadder";
 import { DollarSplitBar, DollarSplitLegend } from "./DollarSplitBar";
 
@@ -89,9 +90,27 @@ describe("DollarLadder", () => {
     expect(within(current as HTMLElement).getByText("$5,010 to $6,000")).toBeInTheDocument();
   });
 
-  it("says where the sweep stops short of a large balance", () => {
-    render(<DollarLadder bands={BANDS} sweep={SWEEP} draw={0} balance={2_000_000} />);
-    expect(within(rows()[3]).getByText("Above $6,000")).toBeInTheDocument();
+  it("ends the last range where the API stopped, and says so", () => {
+    // A6: "Above $194,750" gave the couple's rate there for every draw up to
+    // their $2,000,000, where the API stopped at $250,000.
+    const { bands, sweep } = recorded.couple.envelope.outputs.us_drawdown_year_result;
+    const { rerender } = render(
+      <DollarLadder
+        bands={bands}
+        sweep={sweep as unknown as USDrawdownOutcome[]}
+        draw={165_000}
+        balance={2_000_000}
+      />,
+    );
+    expect(screen.queryByText(/^Above/)).not.toBeInTheDocument();
+    expect(within(rows().at(-1)!).getByText("$194,750 to $250,000")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "We worked out draws up to $250,000. Rates can change past that; enter a larger draw to see them.",
+      ),
+    ).toBeInTheDocument();
+    rerender(<DollarLadder bands={BANDS} sweep={SWEEP} draw={0} balance={20_000} />);
+    expect(screen.queryByText(/^We worked out draws/)).not.toBeInTheDocument();
   });
 
   it("names benefits lost in the legend only when a range loses them", () => {

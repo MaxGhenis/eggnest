@@ -133,17 +133,37 @@ describe("DrawdownCurve", () => {
     renderCurve({ sweep, bands, top: 10_000, step: 1, markers: [], draw: 0 });
     fireEvent.pointerMove(sizedSurface(), { clientX: 465, pointerId: 1 });
     expect(screen.getByText("Draw $7,300")).toBeInTheDocument();
-    expect(screen.getByText("Between $7,292 and $7,302")).toBeInTheDocument();
+    expect(screen.getByText("Between $7,291.67 and $7,302.08")).toBeInTheDocument();
     expect(screen.getByText("SNAP falls by $216 all at once.")).toBeInTheDocument();
     expect(screen.queryByText(/^\$[\d,]+ to spend$/)).not.toBeInTheDocument();
     expect(screen.queryByText("$31,370 to spend")).not.toBeInTheDocument();
     // The ladder's row for the same band says the same.
     const rows = ladderRows(bands);
     const index = rows.findIndex((row) => row.step && row.draw_from === 7_291.67);
-    expect(ladderRange(rows, index, 250_000)).toBe("Between $7,292 and $7,302");
+    expect(ladderRange(rows, index)).toBe("Between $7,291.67 and $7,302.08");
     expect(describeStep(outcomeAt(sweep, 7_291.67), outcomeAt(sweep, 7_302.08))).toBe(
       "SNAP falls by $216 all at once.",
     );
+  });
+
+  it("shows no Medicare surcharge a dollar under the first income line", () => {
+    // A5: at $94,600 the tooltip read a surcharge off the line between the
+    // rows at $94,000 and $94,601. The first is due from a draw of $94,601.
+    const { sweep, bands, markers } = recorded.example.envelope.outputs.us_drawdown_year_result;
+    renderCurve({
+      sweep: sweep as USDrawdownOutcome[],
+      bands: bands as USDrawdownSlice[],
+      markers: markers as USDrawdownMarker[],
+      top: 100_000,
+      step: 100,
+      draw: 0,
+    });
+    fireEvent.pointerMove(sizedSurface(), { clientX: 573, pointerId: 1 });
+    expect(screen.getByText("Draw $94,600")).toBeInTheDocument();
+    expect(screen.queryByText(/more for Medicare in 2028/)).not.toBeInTheDocument();
+    fireEvent.pointerMove(sizedSurface(), { clientX: 574, pointerId: 1 });
+    expect(screen.getByText("Draw $94,800")).toBeInTheDocument();
+    expect(screen.getByText("$1,273 more for Medicare in 2028")).toBeInTheDocument();
   });
 
   it("sets the draw where the pointer lands", () => {

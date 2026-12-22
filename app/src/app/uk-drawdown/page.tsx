@@ -17,7 +17,7 @@ import {
   type UKDrawdownRun,
   type UKDrawdownYearInput,
 } from "../../lib/api-uk-drawdown";
-import { resultIsStale, sameDraw, turningPoints } from "../../lib/drawdown";
+import { resultIsStale, sameDraw, turningPoints, wideEnough } from "../../lib/drawdown";
 import { citationLabel } from "../../lib/uk-benefits";
 import {
   EXAMPLE_INPUTS,
@@ -25,9 +25,12 @@ import {
   LOCKED_POT_MESSAGE,
   chartTop,
   comparedWithNoDraw,
+  describeBalanceLeft,
   describeNextStep,
+  drawPounds,
   drawStep,
   emptySourceMessage,
+  guaranteeCreditEnds,
   headline,
   inputProblem,
   inputsToSend,
@@ -54,7 +57,8 @@ function longDate(iso: string): string {
 }
 
 function money(value: number): string {
-  return Math.round(value) === 0 ? pounds(0) : `−${pounds(value)}`;
+  const amount = pounds(value);
+  return amount === pounds(0) ? amount : `−${amount}`;
 }
 
 function YearLedger({
@@ -69,7 +73,7 @@ function YearLedger({
   const columns = chosen.draw > 0 ? [none, chosen] : [none];
   const rows: [string, (column: DrawdownOutcome) => string][] = [
     ["Income before you draw", () => pounds(income)],
-    ["Money you draw", (column) => pounds(column.draw)],
+    ["Money you draw", (column) => drawPounds(column.draw)],
     ["Pension Credit", (column) => pounds(column.pension_credit)],
     ["Income tax", (column) => money(column.income_tax)],
     ...(none.employee_ni || chosen.employee_ni
@@ -87,7 +91,7 @@ function YearLedger({
           <td />
           {columns.map((column) => (
             <th key={column.draw} scope="col" className="pb-1 pl-4 font-normal">
-              {column.draw > 0 ? `Draw ${pounds(column.draw)}` : "Draw nothing"}
+              {column.draw > 0 ? `Draw ${drawPounds(column.draw)}` : "Draw nothing"}
             </th>
           ))}
         </tr>
@@ -271,7 +275,7 @@ function TurningPoints({
             {rows.map((row) => (
               <tr key={row.draw} className="border-t border-[var(--color-border)]">
                 <th scope="row" className="py-1 text-left font-normal">
-                  {pounds(row.draw)}
+                  {drawPounds(row.draw)}
                 </th>
                 <td>{pounds(row.money_to_spend)}</td>
                 <td>{pounds(row.income_tax + row.employee_ni)}</td>
@@ -322,7 +326,7 @@ function Results({
     inputs.savings_interest +
     inputs.dividend_income;
   const comparison = comparedWithNoDraw(chosen, none);
-  const creditGone = none.pension_credit >= 1 && chosen.pension_credit < 1;
+  const creditGone = guaranteeCreditEnds(chosen, none);
   const taxCitations = result.income_tax.citations;
   const creditCitations = result.pension_credit.citations;
   const engine = run.sources.find((source) => source.name === "Axiom rules engine");
@@ -350,8 +354,9 @@ function Results({
               size={20}
               className="mt-0.5 shrink-0 text-[var(--color-warning-text)]"
             />
-            You’d lose Pension Credit altogether at this draw. If you get Housing Benefit or Council
-            Tax Reduction, those can fall too, and we leave them out.
+            You’d get no Guarantee Credit, the part of Pension Credit we work out, at this draw. If
+            you get Housing Benefit or Council Tax Reduction, those can fall too, and we leave them
+            out.
           </p>
         )}
         <a
@@ -386,15 +391,14 @@ function Results({
           <YearLedger income={income} chosen={chosen} none={none} />
           {balance > 0 && (
             <p className="mt-2 text-[0.95rem] text-[var(--color-text-muted)]">
-              {pounds(balance - inputs.draw_amount)} stays in this pot after your draw, before any
-              growth.
+              {describeBalanceLeft(inputs)}
             </p>
           )}
         </div>
-        {next && (
+        {wideEnough(next) && (
           <div>
             <h2 className="font-[var(--font-display)] text-2xl">
-              Your next {pounds(next.draw_to - next.draw_from)}
+              Your next {drawPounds(next.draw_to - next.draw_from)}
             </h2>
             <div className="mt-3">
               <PoundSplitBar split={splitPence(next)} />
