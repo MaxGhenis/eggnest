@@ -2683,7 +2683,10 @@ def test_new_yorks_caveats_follow_plans_and_annuities():
     pension = {**you, "pension_income": 10_000.0}
     (annuity,) = found(_inputs(state="NY", you=pension))
     assert "112.3(c)(2)(i)(c)" in annuity and "annuity you bought" in annuity
-    assert found(_inputs(state="NY", you=you)) == []
+    # A pension the state or the federal government pays is exempt anyway.
+    government = {**you, "government_pension_income": 10_000.0}
+    for person in (you, government):
+        assert found(_inputs(state="NY", you=person)) == []
     assert found(_inputs(state="NJ", you=pension, draw_account="workplace_plan")) == []
 
 
@@ -2751,6 +2754,7 @@ def test_the_excise_caveat_says_what_the_lower_rate_takes():
         c for c in caveats_for(inputs, _run(inputs)) if "excise tax of 25%" in c
     ]
     for words in (
+        "drops to 10% if you",
         "take the missed amount from your traditional IRAs and file a return",
         "December 31, 2028",
         "notice of deficiency (26 USC 4974(e))",
