@@ -142,6 +142,11 @@ def _set_calworks_countable_income(
     rounded ones, whose sum can land a cent to either side of the limit. The
     limit is a whole number of dollars. PolicyEngine-US accepts income exactly
     at it, though the law asks for less than it.
+
+    Review this when PolicyEngine-US is updated. This sum leaves out sources
+    that PolicyEngine computes itself, which are zero for these households in
+    2.145.6, and it counts the income of people who get SSI, which 2.239.25
+    doesn't.
     """
     path = "gov.states.ca.cdss.tanf.cash.income"
 
