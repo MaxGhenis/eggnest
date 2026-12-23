@@ -30,6 +30,7 @@ itemized in ``non_refundable_credit_breakdown`` for reference only.
 
 from types import SimpleNamespace
 
+import numpy as np
 from policyengine_us import Simulation
 from pydantic import ValidationError
 
@@ -89,24 +90,31 @@ def _parameter_list(sim: Simulation, path: str, year: int) -> list[str]:
 def _set_calworks_countable_income(sim: Simulation, year: int) -> None:
     """Give each California worker their own CalWORKs earnings disregard.
 
-    The law takes $450 a month from each employed person's earnings (Cal. Welf.
-    & Inst. Code 11450.12(a)(1)). PolicyEngine-US takes one $450 for the whole
-    family if its earnings differ from the sum of its members' earnings. It
-    compares the two exactly, though rounding to 32-bit floats can set them a
-    fraction of a cent apart, so some couples who both work lost the second
-    disregard, and some of those their whole grant: at many whole-dollar wages
-    in 2.145.6, and still at others, such as $18,333.33 and $17,000, in
-    2.239.25. Eggnest enters earnings person by person, so the sum over people
-    is always the right one.
+    The law takes $450 a month ($90 before July 2022) from each employed
+    person's earnings (Cal. Welf. & Inst. Code 11450.12(a)(1)). PolicyEngine-US
+    takes it once for the whole family if its earnings differ from the sum of
+    its members' earnings. It compares the two exactly, though rounding to
+    32-bit floats can set them a fraction of a cent apart, so some couples who
+    both work lost the second disregard, and some of those their whole grant: at
+    many whole-dollar wages in 2.145.6, and still at others, such as $18,333.33
+    and $17,000, in 2.239.25. Eggnest enters earnings person by person, so the
+    sum over people is always the right one.
+
+    A family whose income is exactly the limit qualifies, so a stray fraction of
+    a cent must not put it over. PolicyEngine's yearly total of the monthly
+    earnings can be half a cent out, so the months are added here in 64 bits
+    and the sum is rounded to whole cents.
     """
-    countable = sum(
-        _sum(sim, variable, year)
-        for variable in (
-            "ca_tanf_earned_income_after_disregard_person",
-            "ca_tanf_db_unearned_income",
-            "ca_tanf_other_unearned_income",
-        )
+    earned = sum(
+        sim.calculate(
+            "ca_tanf_earned_income_after_disregard_person", f"{year}-{month:02d}"
+        ).sum(dtype=np.float64)
+        for month in range(1, 13)
     )
+    unearned = _sum(sim, "ca_tanf_db_unearned_income", year) + _sum(
+        sim, "ca_tanf_other_unearned_income", year
+    )
+    countable = round(float(earned) + unearned, 2)
     sim.set_input("ca_tanf_countable_income_applicant", year, [countable])
 
 
