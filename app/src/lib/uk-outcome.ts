@@ -25,19 +25,40 @@ const MINIMUM_PENSION_AGE_RISES = new Date(2028, 3, 6);
  * the API, it takes today as the birthday and draws on each birthday, so the
  * minimum age in force that day decides.
  */
-export function sippShutAges(currentAge: number, today: Date): number[] {
+export function sippShutAges(
+  currentAge: number,
+  today: Date,
+  lastBirthday: Date = today,
+): number[] {
   const shut: number[] = [];
   for (let age = currentAge; age < LATER_MINIMUM_PENSION_AGE; age++) {
-    const birthday = new Date(
-      today.getFullYear() + age - currentAge,
-      today.getMonth(),
-      today.getDate(),
-    );
+    const drawn =
+      age === currentAge
+        ? today
+        : new Date(
+            lastBirthday.getFullYear() + age - currentAge,
+            lastBirthday.getMonth(),
+            lastBirthday.getDate(),
+          );
     const minimum =
-      birthday < MINIMUM_PENSION_AGE_RISES ? MINIMUM_PENSION_AGE : LATER_MINIMUM_PENSION_AGE;
+      drawn < MINIMUM_PENSION_AGE_RISES ? MINIMUM_PENSION_AGE : LATER_MINIMUM_PENSION_AGE;
     if (age < minimum) shut.push(age);
   }
   return shut;
+}
+
+/**
+ * Says that the page takes today as the birthday, when the real one could
+ * change the ages at which the SIPP is shut. The last birthday was at most a
+ * year less a day ago, and an earlier one never shuts the SIPP for longer, so
+ * comparing the two ends is enough.
+ */
+function birthdayNote(currentAge: number, today: Date): string {
+  const earliest = new Date(today.getFullYear() - 1, today.getMonth(), today.getDate() + 1);
+  const shut = sippShutAges(currentAge, today);
+  return shut.join() === sippShutAges(currentAge, today, earliest).join()
+    ? ""
+    : ", taking your birthday to be today";
 }
 
 /** Whether the SIPP opens at 55, then shuts at 56 because the minimum age rises. */
@@ -48,23 +69,32 @@ function sippShutsAgain(currentAge: number, shut: number[]): boolean {
 /** When the SIPP can be drawn, for the hint under its balance. */
 export function sippAccessHint(currentAge: number, today: Date): string {
   const shut = sippShutAges(currentAge, today);
+  const birthday = birthdayNote(currentAge, today);
   if (shut.length === 0) return "you can draw it now";
   if (sippShutsAgain(currentAge, shut)) {
-    return currentAge === 55
-      ? "you can draw it now, not at 56, and again from 57"
-      : "you can draw it at 55, not at 56, and again from 57";
+    const open = currentAge === 55 ? "now" : "at 55";
+    return `you can draw it ${open} and from 57, but can’t start drawing it at 56${birthday}`;
   }
-  return `you can draw it from age ${shut[shut.length - 1] + 1}`;
+  return `you can draw it from age ${shut[shut.length - 1] + 1}${birthday}`;
 }
 
-/** Warns, under the retirement age, that the SIPP is shut for some years after it. */
+/**
+ * Warns, under the retirement age, that the SIPP is shut for some years after
+ * it. The draw at 55 also covers whatever a shut year at 56 would lack, which is
+ * nothing when other money pays for it.
+ */
 export function sippGapHint(
   currentAge: number,
   retirementAge: number,
   today: Date,
 ): string | undefined {
-  const gap = sippShutAges(currentAge, today).filter((age) => age >= retirementAge);
+  const shut = sippShutAges(currentAge, today);
+  const gap = shut.filter((age) => age >= retirementAge);
   if (gap.length === 0) return undefined;
+  const birthday = birthdayNote(currentAge, today);
+  if (sippShutsAgain(currentAge, shut)) {
+    return `You can’t start drawing your SIPP at 56${birthday}, so at 55 we also draw whatever you’d lack then`;
+  }
   const last = gap[gap.length - 1];
   const ages =
     gap.length === 1
@@ -72,7 +102,7 @@ export function sippGapHint(
       : gap.length === 2
         ? `at ${gap[0]} or ${last}`
         : `from ${gap[0]} to ${last}`;
-  return `You can’t draw your SIPP ${ages}, so you’ll need other money then`;
+  return `You can’t draw your SIPP ${ages}${birthday}, so you’ll need other money then`;
 }
 
 export function formatGBP(value: number): string {
@@ -133,6 +163,7 @@ export function summarizeUKOutcome(
     input.current_age,
     sippShutAges(input.current_age, today),
   );
+  const birthday = birthdayNote(input.current_age, today);
   const unmet = scoresUnmetSpending(result);
 
   return {
@@ -183,8 +214,11 @@ export function summarizeUKOutcome(
           `before age ${LATER_MINIMUM_PENSION_AGE} while money is still in the SIPP, which you can't draw yet. ` +
           `The minimum age rises from 55 to 57 on 6 April 2028` +
           (shutsAgain
-            ? `, so you can draw it at 55, not at 56, and again from 57. We don't draw extra at 55 to cover the year at 56. `
-            : `. `) +
+            ? `, so you can draw it at 55 and from 57, but can't start drawing it at 56${birthday}. ` +
+              `We treat each withdrawal as a new lump sum, so at 55 we also draw whatever you'd lack at 56, and hold it as cash. `
+            : birthday
+              ? `, so you wait until 57${birthday}. `
+              : `. `) +
           `A protected pension age or ill health can open a pot sooner, but we don't cover that.`
         : null,
   };

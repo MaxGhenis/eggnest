@@ -74,3 +74,4 @@ def test_core_uk_retirement_states_both_minimum_pension_ages():
     caveats = " ".join(result.caveats)
     assert "57 from 6 April 2028 (Finance Act 2004 s.279(1))" in caveats
     assert "protected pension ages" in caveats
+    assert "draws enough at 55 to cover what the year at 56 will lack" in caveats

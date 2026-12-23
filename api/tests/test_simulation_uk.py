@@ -94,9 +94,9 @@ def test_streaming_variant_emits_progress_then_result(basic_input):
 
 
 def test_pre_mpa_paths_cannot_touch_sipp():
-    """SIPP drawdown is locked until Minimum Pension Age (55 at the
-    earliest), so a person whose only savings are in a SIPP cannot meet spending before then: every
-    path fails, and the failures are reported as SIPP-locked."""
+    """SIPP drawdown is locked until Minimum Pension Age (55 at the earliest),
+    so a person whose only savings are in a SIPP cannot meet spending before
+    then: every path fails, and the failures are reported as SIPP-locked."""
     inp = UKSimulationInput(
         current_age=50,
         max_age=54,  # every year in this run is pre-MPA
@@ -588,36 +588,148 @@ def _sipp_only(current_age: int, max_age: int) -> UKSimulationInput:
 
 
 @pytest.mark.parametrize(
-    ("current_age", "today", "locked_ages"),
+    ("current_age", "today", "shut_ages", "short_ages"),
     [
         # 55 on 5 April 2028, the last day that 55 is enough. Shut out at 56,
-        # on 5 April 2029, and 57 a year later.
-        (54, date(2027, 4, 5), [54, 56]),
+        # on 5 April 2029, but the draw at 55 covers that year.
+        (54, date(2027, 4, 5), [54, 56], [54]),
         # 55 on 6 April 2028, the day the minimum rises.
-        (54, date(2027, 4, 6), [54, 55, 56]),
-        # 55 already, but 56 only on 6 April 2028.
-        (55, date(2027, 4, 6), [56]),
-        # 56 on 5 April 2028, so 57 before the next draw: no locked year.
-        (55, date(2027, 4, 5), []),
-        # 56 on the day it rises, then 57.
-        (56, date(2028, 4, 6), [56]),
-        (56, date(2028, 4, 5), []),
+        (54, date(2027, 4, 6), [54, 55, 56], [54, 55, 56]),
+        # 55 already, but 56 only on 6 April 2028: again, 55 covers 56.
+        (55, date(2027, 4, 6), [56], []),
+        # 56 on 5 April 2028, so 57 before the next draw: no shut year.
+        (55, date(2027, 4, 5), [], []),
+        # 56 on the day it rises, then 57. No earlier draw to cover it.
+        (56, date(2028, 4, 6), [56], [56]),
+        (56, date(2028, 4, 5), [], []),
         # The first runs of 2027: 55 falls after the rise for a 45-year-old.
-        (45, date(2027, 1, 1), list(range(45, 57))),
-        (57, date(2028, 4, 6), []),
-        (65, date(2027, 1, 1), []),
+        (45, date(2027, 1, 1), list(range(45, 57)), list(range(45, 57))),
+        (57, date(2028, 4, 6), [], []),
+        (65, date(2027, 1, 1), [], []),
     ],
 )
-def test_sipp_opens_at_the_minimum_age_in_force(current_age, today, locked_ages):
+def test_sipp_opens_at_the_minimum_age_in_force(
+    current_age, today, shut_ages, short_ages
+):
     """Finance Act 2004 s.279(1): 55 before 6 April 2028 and 57 from then,
-    for a draw on the birthday that starts each simulated year. Locked years
-    draw nothing and count as SIPP-locked failures; open ones are covered."""
+    for a draw on the birthday that starts each simulated year. Shut years
+    draw nothing, and count as SIPP-locked failures unless a draw at 55 could
+    cover them."""
     inp = _sipp_only(current_age, max(current_age, 58))
     for flows in iterate_uk_year_flows(inp, today=today):
-        locked = flows.age in locked_ages
-        assert np.all((flows.withdrawal_sipp == 0) == locked), flows.age
-        assert np.all(flows.failed == locked), flows.age
-        assert np.all(flows.sipp_locked == locked), flows.age
+        shut, short = flows.age in shut_ages, flows.age in short_ages
+        assert np.all((flows.withdrawal_sipp == 0) == shut), flows.age
+        assert np.all(flows.failed == short), flows.age
+        assert np.all(flows.sipp_locked == short), flows.age
+
+
+def _shut_at_56(**changes) -> UKSimulationInput:
+    """Someone with fixed £20,000 spending who, run on 6 April 2027, can draw
+    at 55 but not at 56."""
+    return _sipp_only(55, 58).model_copy(update={"spending_mode": "nominal"} | changes)
+
+
+def _turns_55_on_6_april_2027(**changes) -> list:
+    """That person's yearly flows."""
+    return list(iterate_uk_year_flows(_shut_at_56(**changes), today=date(2027, 4, 6)))
+
+
+def test_the_draw_at_55_covers_the_year_at_56():
+    """£40,000 after tax at 55 is two years' spending. A quarter of the draw D
+    is tax free and the rest is taxed at 20% above the £12,570 allowance, so
+    D - 0.2(0.75D - 12,570) = 40,000 and D is £44,101."""
+    at_55, at_56, at_57, _ = _turns_55_on_6_april_2027()
+    assert np.allclose(at_55.withdrawal_sipp, 37486 / 0.85, atol=1.0)
+    assert np.allclose(at_55.cash_set_aside, 20000, atol=0.01)
+    assert np.allclose(at_55.cash_end, 20000, atol=0.01)
+    assert np.all(at_56.withdrawal_sipp == 0)
+    assert np.allclose(at_56.cash_used, 20000, atol=0.01)
+    assert not at_56.failed.any()
+    # Back to one year at a time: the draw less its tax is one year's spending.
+    assert np.allclose(at_57.withdrawal_sipp - at_57.total_tax, 20000, atol=1.0)
+    assert np.all(at_57.cash_set_aside == 0)
+
+
+def test_published_totals_count_the_cash_held_for_56():
+    """The £44,101 draw leaves £455,899 in the SIPP, which grows 4% to
+    £474,135. With the £20,000 of cash the person ends the year with £494,135
+    and starts the next with it. Each year has £20,000 to live on: the cash
+    counts in the year it's spent, not the year it's drawn."""
+    result = run_uk_simulation(_shut_at_56(), today=date(2027, 4, 6))
+    at_55, at_56, *_ = result.year_breakdown
+    assert at_55.portfolio_end == pytest.approx(494135, abs=1.0)
+    assert result.percentile_paths["p50"][0] == pytest.approx(494135, abs=1.0)
+    assert at_56.portfolio_start == pytest.approx(494135, abs=1.0)
+    # The cash is spent at 56, and the SIPP grows another 4%.
+    assert at_56.portfolio_end == pytest.approx(474135 * 1.04, abs=1.0)
+    # The draw may leave up to 50p more than the target.
+    assert at_55.total_income == pytest.approx(20000, abs=0.51)
+    assert at_56.total_income == pytest.approx(20000, abs=0.01)
+    assert at_55.cash_set_aside == pytest.approx(20000, abs=0.01)
+    assert at_56.cash_used == pytest.approx(20000, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("changes", "set_aside"),
+    [
+        # The £30,000 ISA pays £20,000 at 55 and half of 56.
+        (
+            {"isa_balance": 30000.0, "expected_return": 0.0, "dividend_yield": 0.0},
+            10000,
+        ),
+        # The £10,000 left in the ISA grows 4% to £10,400 first.
+        ({"isa_balance": 30000.0}, 9600),
+        # Pay of £12,000, below tax and National Insurance, less £2,400 saved
+        # leaves £10,400 to find. Half the saving is in the ISA and can pay
+        # £1,200 of it; the half in the SIPP is locked.
+        (
+            {
+                "employment_income": 12000.0,
+                "savings_rate": 0.2,
+                "sipp_contribution_share": 0.5,
+            },
+            9200,
+        ),
+        # The last year of pay, £12,000, covers £11,000 of spending at 55, so
+        # the GIA's £200 of dividends are reinvested. £5,000 x 1.06 + 200 is
+        # £5,500, which pays £220 of dividends at 56: 11,000 - 5,500 - 220.
+        # The rest of the surplus pay is spent, not saved.
+        (
+            {
+                "employment_income": 12000.0,
+                "retirement_age": 56,
+                "savings_rate": 0.0,
+                "annual_spending": 11000.0,
+                "gia_balance": 5000.0,
+                "expected_return": 0.10,
+                "dividend_yield": 0.04,
+            },
+            5280,
+        ),
+    ],
+    ids=["isa", "isa-growth", "pay-and-saving", "reinvested-dividends"],
+)
+def test_the_draw_at_55_counts_other_money_for_56(changes, set_aside):
+    """The SIPP sets aside only what pay, the ISA and the GIA will leave
+    unpaid at 56, so the cash and both accounts are empty after it."""
+    at_55, at_56, *_ = _turns_55_on_6_april_2027(**changes)
+    assert np.allclose(at_55.cash_set_aside, set_aside, atol=0.01)
+    assert np.allclose(at_56.cash_used, set_aside, atol=0.01)
+    assert not at_55.failed.any() and not at_56.failed.any()
+    for left in (at_56.cash_end, at_56.isa_end, at_56.gia_end):
+        assert np.allclose(left, 0, atol=0.01)
+
+
+def test_a_pot_too_small_for_both_years_pays_for_55_first():
+    """All of a £30,000 pot leaves less than two years' spending after tax: 55
+    is met, and 56 falls short with nothing left in the SIPP."""
+    at_55, at_56, *_ = _turns_55_on_6_april_2027(sipp_balance=30000.0)
+    assert not at_55.failed.any()
+    # 30,000 - 0.2(22,500 - 12,570) = 28,014, so £8,014 is left for 56.
+    assert np.allclose(at_55.cash_set_aside, 8014, atol=0.1)
+    assert at_56.failed.all()
+    assert np.allclose(at_56.unmet_spending, 11986, atol=0.1)
+    assert not at_56.sipp_locked.any()
 
 
 def test_stopping_work_at_55_leaves_two_years_without_the_sipp():

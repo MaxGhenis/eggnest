@@ -16,7 +16,9 @@ Each simulated year, per path:
    Minimum Pension Age) the SIPP. SIPP draws are sized against the actual tax
    they trigger. The draw leaves at the start of the year, on the person's
    birthday, so the minimum age in force that day decides whether the SIPP is
-   open: 55 before 6 April 2028, 57 from then.
+   open: 55 before 6 April 2028, 57 from then. Someone who can draw at 55 but
+   not at 56 takes enough at 55 to cover what the year at 56 will lack, and
+   holds it as cash.
 4. Spending the accounts cannot cover is recorded as unmet spending. A path
    fails in the first year it is alive with more than ``UNMET_TOLERANCE`` of
    unmet spending.
@@ -99,6 +101,7 @@ class _PathState:
     gia: np.ndarray
     isa: np.ndarray
     sipp: np.ndarray
+    cash: np.ndarray  # drawn from the SIPP for a year it will be shut
     tfc_used: np.ndarray  # tax-free cash taken so far, capped by LSA_CAP
     # First year a living path had unmet spending, -1 if none.
     failure_year: np.ndarray
@@ -118,18 +121,21 @@ class UKYearFlows:
         gia_end  = (gia_start - withdrawal_gia) * gia_growth + reinvested_dividends
         isa_end  = (isa_start + contribution_isa - withdrawal_isa) * wrapper_growth
         sipp_end = (sipp_start + contribution_sipp - withdrawal_sipp) * wrapper_growth
+        cash_end = cash_start - cash_used + cash_set_aside
 
     and spending is fully accounted for::
 
-        withdrawals - reinvested_dividends + net_income - contributions
-            + unmet_spending - excess_income == spending_target
+        withdrawals + cash_used - cash_set_aside - reinvested_dividends
+            + net_income - contributions + unmet_spending - excess_income
+            == spending_target
 
     where ``withdrawals`` is the gross total taken from all three accounts,
     ``net_income`` is employment income, State Pension and GIA dividends less
     all income tax and employee NI (including the tax on SIPP draws), and
     ``excess_income`` is income above the spending target and contributions
     that is not GIA dividends. Excess income is treated as spent, matching
-    the US simulator.
+    the US simulator. ``cash_set_aside`` is SIPP money drawn, and taxed, at 55
+    for a year at 56 when the SIPP is shut; ``cash_used`` is its spending then.
     """
 
     year_index: int
@@ -143,12 +149,15 @@ class UKYearFlows:
     gia_start: np.ndarray
     isa_start: np.ndarray
     sipp_start: np.ndarray
+    cash_start: np.ndarray
     contribution_isa: np.ndarray
     contribution_sipp: np.ndarray
     withdrawal_gia: np.ndarray
     withdrawal_isa: np.ndarray
     withdrawal_sipp: np.ndarray
     sipp_tax_free_cash: np.ndarray
+    cash_used: np.ndarray
+    cash_set_aside: np.ndarray
     income_tax: np.ndarray
     employee_ni: np.ndarray
     total_tax: np.ndarray
@@ -162,6 +171,7 @@ class UKYearFlows:
     gia_end: np.ndarray
     isa_end: np.ndarray
     sipp_end: np.ndarray
+    cash_end: np.ndarray
 
     @property
     def contributions(self) -> np.ndarray:
@@ -173,11 +183,11 @@ class UKYearFlows:
 
     @property
     def portfolio_start(self) -> np.ndarray:
-        return self.gia_start + self.isa_start + self.sipp_start
+        return self.gia_start + self.isa_start + self.sipp_start + self.cash_start
 
     @property
     def portfolio_end(self) -> np.ndarray:
-        return self.gia_end + self.isa_end + self.sipp_end
+        return self.gia_end + self.isa_end + self.sipp_end + self.cash_end
 
     @property
     def failed(self) -> np.ndarray:
@@ -329,6 +339,38 @@ class _YearTax:
             return self(draw - _tax_free_cash(draw, tfc_available[idx]), idx)
 
         return evaluate
+
+
+@dataclass
+class _YearBudget:
+    """One year's spending, income and tax before any withdrawal."""
+
+    spending_target: np.ndarray
+    employment: np.ndarray
+    state_pension: np.ndarray
+    gia_dividends: np.ndarray
+    contributions: np.ndarray  # SIPP and ISA together
+    contribution_sipp: np.ndarray
+    tax_for: _YearTax
+    base_tax: UKYearResults
+
+    @property
+    def contribution_isa(self) -> np.ndarray:
+        return self.contributions - self.contribution_sipp
+
+    @property
+    def non_wrapper_income(self) -> np.ndarray:
+        return self.employment + self.state_pension + self.gia_dividends
+
+    @property
+    def cash_gap(self) -> np.ndarray:
+        """Cash to find from the accounts before any SIPP draw is taxed;
+        negative when income more than covers the year."""
+        return (
+            self.spending_target
+            - (self.non_wrapper_income - self.base_tax.total_tax)
+            + self.contributions
+        )
 
 
 def _solve_sipp_draw(
@@ -502,31 +544,23 @@ def _iterate_years(
         gia=np.full(n_sims, float(inputs.gia_balance)),
         isa=np.full(n_sims, float(inputs.isa_balance)),
         sipp=np.full(n_sims, float(inputs.sipp_balance)),
+        cash=np.zeros(n_sims),
         tfc_used=np.zeros(n_sims),
         failure_year=np.full(n_sims, -1),
         horizon_failure_year=np.full(n_sims, -1),
         sipp_locked_shortfall=np.zeros(n_sims, dtype=bool),
     )
-    cumulative_inflation = np.ones(n_sims)
+    cumulative_inflation = np.cumprod(1.0 + inflation_paths, axis=1)
     zeros = np.zeros(n_sims)
 
-    for year_idx in range(n_years):
+    def budget_for(year_idx: int, gia: np.ndarray) -> _YearBudget:
+        """The year's budget for paths that open it with ``gia`` in the GIA."""
         age = inputs.current_age + year_idx
-        calendar_year = start_year + year_idx
-        alive = alive_mask[:, year_idx]
-        sipp_open = _sipp_open(birth_date, age)
-
-        cumulative_inflation = cumulative_inflation * (
-            1.0 + inflation_paths[:, year_idx]
-        )
         spending_target = inputs.annual_spending * (
-            cumulative_inflation if inputs.spending_mode == "real" else np.ones(n_sims)
+            cumulative_inflation[:, year_idx]
+            if inputs.spending_mode == "real"
+            else np.ones(n_sims)
         )
-
-        gia_start = state.gia.copy()
-        isa_start = state.isa.copy()
-        sipp_start = state.sipp.copy()
-
         # Employment income per path (zero past retirement_age enforced in
         # sample_earnings_paths). Stochastic trajectories diverge across sims.
         employment = earnings_paths[:, year_idx]
@@ -537,59 +571,110 @@ def _iterate_years(
             else 0.0
         )
         state_pension = np.full(n_sims, sp_val)
-
         # GIA dividends are paid out as taxable cash on the opening balance.
-        gia_dividends = state.gia * div_yield[:, year_idx]
-
+        gia_dividends = gia * div_yield[:, year_idx]
         # Contributions: savings_rate of gross pay goes into the SIPP and
         # ISA. The money comes out of pay, so it is not available to spend.
-        contributions_total = employment * inputs.savings_rate
-        contribution_sipp = contributions_total * inputs.sipp_contribution_share
-        contribution_isa = contributions_total - contribution_sipp
-        state.sipp = state.sipp + contribution_sipp
-        state.isa = state.isa + contribution_isa
-
+        contributions = employment * inputs.savings_rate
         tax_for = _YearTax(
             calculator=tax_calculator,
             age=age,
-            year=calendar_year,
+            year=start_year + year_idx,
             region=inputs.region,
             state_pension=state_pension,
             dividends=gia_dividends,
             employment=employment,
             birth_date=birth_date,
         )
-        base_tax = tax_for(zeros)
-        non_wrapper_income = employment + state_pension + gia_dividends
-        # Cash to find from the accounts before any SIPP draw is taxed.
-        shortfall = np.maximum(
-            spending_target
-            - (non_wrapper_income - base_tax.total_tax)
-            + contributions_total,
-            0.0,
+        return _YearBudget(
+            spending_target=spending_target,
+            employment=employment,
+            state_pension=state_pension,
+            gia_dividends=gia_dividends,
+            contributions=contributions,
+            contribution_sipp=contributions * inputs.sipp_contribution_share,
+            tax_for=tax_for,
+            base_tax=tax_for(zeros),
         )
-        # Withdrawal order: GIA, then ISA, then SIPP — use the most-taxed
-        # money first and preserve tax-sheltered growth.
-        _, per_account = _withdraw(state, shortfall, ("gia", "isa"))
-        still_short = shortfall - per_account["gia"] - per_account["isa"]
+
+    for year_idx in range(n_years):
+        age = inputs.current_age + year_idx
+        alive = alive_mask[:, year_idx]
+        sipp_open = _sipp_open(birth_date, age)
+        shuts_next_year = (
+            sipp_open and year_idx + 1 < n_years and not _sipp_open(birth_date, age + 1)
+        )
+
+        gia_start = state.gia.copy()
+        isa_start = state.isa.copy()
+        sipp_start = state.sipp.copy()
+        cash_start = state.cash.copy()
+
+        budget = budget_for(year_idx, state.gia)
+        spending_target = budget.spending_target
+        gia_dividends = budget.gia_dividends
+        contributions_total = budget.contributions
+        non_wrapper_income = budget.non_wrapper_income
+        base_tax = budget.base_tax
+        state.sipp = state.sipp + budget.contribution_sipp
+        state.isa = state.isa + budget.contribution_isa
+
+        # Growth on the balances left after this year's flows. ISA and SIPP
+        # dividends reinvest inside the wrapper, so they earn the total
+        # return; the GIA's dividends are paid out as cash. A loss can wipe
+        # out a balance but never take it below zero.
+        gia_growth = np.maximum(1.0 + price_growth[:, year_idx], 0.0)
+        wrapper_growth = np.maximum(
+            1.0 + price_growth[:, year_idx] + div_yield[:, year_idx], 0.0
+        )
+
+        shortfall = np.maximum(budget.cash_gap, 0.0)
+        # Cash set aside for this year goes first. Then the withdrawal order
+        # is GIA, ISA, SIPP — use the most-taxed money first and preserve
+        # tax-sheltered growth.
+        cash_used = np.minimum(shortfall, state.cash)
+        state.cash = state.cash - cash_used
+        to_withdraw = shortfall - cash_used
+        _, per_account = _withdraw(state, to_withdraw, ("gia", "isa"))
+        still_short = to_withdraw - per_account["gia"] - per_account["isa"]
+
+        # In the last year before the SIPP shuts, work out what next year will
+        # lack. This knows next year's prices, pay and returns; a real person
+        # would draw a little more to be safe.
+        for_next_year = zeros
+        if shuts_next_year:
+            next_gia = state.gia * gia_growth + np.minimum(
+                np.maximum(-budget.cash_gap, 0.0), gia_dividends
+            )
+            next_isa = state.isa * wrapper_growth
+            ahead = budget_for(year_idx + 1, next_gia)
+            for_next_year = np.maximum(
+                ahead.cash_gap - next_gia - next_isa - ahead.contribution_isa, 0.0
+            )
 
         # Once the person is old enough to draw the SIPP, draw enough that the
         # proceeds after the tax the draw triggers cover the rest.
+        sipp_target = still_short + for_next_year
         sipp_draw = zeros.copy()
         tax_free_cash = zeros.copy()
+        cash_set_aside = zeros.copy()
         tax = base_tax
-        if sipp_open and np.any((still_short > 0) & (state.sipp > 0)):
+        if sipp_open and np.any((sipp_target > 0) & (state.sipp > 0)):
             tfc_available = np.maximum(LSA_CAP - state.tfc_used, 0.0)
             sipp_draw, income_tax, employee_ni = _solve_sipp_draw(
-                still_short,
+                sipp_target,
                 state.sipp,
                 base_tax,
-                tax_for.sipp_draw_evaluator(tfc_available),
+                budget.tax_for.sipp_draw_evaluator(tfc_available),
             )
             tax_free_cash = _tax_free_cash(sipp_draw, tfc_available)
             state.sipp = state.sipp - sipp_draw
             state.tfc_used = state.tfc_used + tax_free_cash
             direct_tax = income_tax + employee_ni
+            # This year's spending comes first when the pot can't cover both.
+            proceeds = sipp_draw - (direct_tax - base_tax.total_tax)
+            cash_set_aside = np.clip(proceeds - still_short, 0.0, for_next_year)
+            state.cash = state.cash + cash_set_aside
             tax = UKYearResults(
                 # Gross income here includes the whole draw, tax-free cash too.
                 net_income=non_wrapper_income + sipp_draw - direct_tax,
@@ -600,7 +685,9 @@ def _iterate_years(
 
         net_income = non_wrapper_income - tax.total_tax
         withdrawals = per_account["gia"] + per_account["isa"] + sipp_draw
-        cash = withdrawals + net_income - contributions_total
+        # Cash there is to live on this year, before contributions.
+        available = net_income + withdrawals + cash_used - cash_set_aside
+        cash = available - contributions_total
         unmet = np.maximum(spending_target - cash, 0.0)
         surplus = np.maximum(cash - spending_target, 0.0)
         # Unspent GIA dividends go back into the GIA; any other surplus
@@ -627,14 +714,6 @@ def _iterate_years(
             sipp_locked & alive
         )
 
-        # Growth on the balances left after this year's flows. ISA and SIPP
-        # dividends reinvest inside the wrapper, so they earn the total
-        # return; the GIA's dividends were paid out above. A loss can wipe
-        # out a balance but never take it below zero.
-        gia_growth = np.maximum(1.0 + price_growth[:, year_idx], 0.0)
-        wrapper_growth = np.maximum(
-            1.0 + price_growth[:, year_idx] + div_yield[:, year_idx], 0.0
-        )
         # Dividends arrive through the year, so the reinvested amount joins
         # the GIA after this year's price growth.
         state.gia = state.gia * gia_growth + reinvested
@@ -647,18 +726,21 @@ def _iterate_years(
             sipp_open=sipp_open,
             alive=alive,
             spending_target=spending_target,
-            employment_income=employment,
-            state_pension=state_pension,
+            employment_income=budget.employment,
+            state_pension=budget.state_pension,
             gia_dividends=gia_dividends,
             gia_start=gia_start,
             isa_start=isa_start,
             sipp_start=sipp_start,
-            contribution_isa=contribution_isa,
-            contribution_sipp=contribution_sipp,
+            cash_start=cash_start,
+            contribution_isa=budget.contribution_isa,
+            contribution_sipp=budget.contribution_sipp,
             withdrawal_gia=per_account["gia"],
             withdrawal_isa=per_account["isa"],
             withdrawal_sipp=sipp_draw,
             sipp_tax_free_cash=tax_free_cash,
+            cash_used=cash_used,
+            cash_set_aside=cash_set_aside,
             income_tax=tax.income_tax,
             employee_ni=tax.employee_ni,
             total_tax=tax.total_tax,
@@ -672,6 +754,7 @@ def _iterate_years(
             gia_end=state.gia.copy(),
             isa_end=state.isa.copy(),
             sipp_end=state.sipp.copy(),
+            cash_end=state.cash.copy(),
         )
 
         # Gross income: the whole SIPP draw, tax-free cash included.
@@ -682,7 +765,7 @@ def _iterate_years(
             portfolio_start=float(np.median(flows.portfolio_start)),
             portfolio_end=float(np.median(flows.portfolio_end)),
             spending_target=float(np.median(spending_target)),
-            total_income=float(np.median(net_income + withdrawals)),
+            total_income=float(np.median(available)),
             net_income=float(np.median(net_income)),
             withdrawal=float(np.median(withdrawals)),
             contributions=float(np.median(contributions_total)),
@@ -690,6 +773,8 @@ def _iterate_years(
             shortfall_share=float(np.mean(failed & alive)),
             sipp_locked_shortfall_share=float(np.mean(sipp_locked & alive)),
             reinvested_dividends=float(np.median(reinvested)),
+            cash_set_aside=float(np.median(cash_set_aside)),
+            cash_used=float(np.median(cash_used)),
             total_tax=float(np.median(tax.total_tax)),
             inflation_rate=float(np.median(inflation_paths[:, year_idx])),
             portfolio_return=float(
@@ -705,8 +790,8 @@ def _iterate_years(
                     )
                 )
             ),
-            state_pension=float(np.median(state_pension)),
-            employment_income=float(np.median(employment)),
+            state_pension=float(np.median(budget.state_pension)),
+            employment_income=float(np.median(budget.employment)),
             sipp_withdrawal=float(np.median(sipp_draw)),
             sipp_taxable_withdrawal=float(np.median(sipp_draw - tax_free_cash)),
             isa_withdrawal=float(np.median(per_account["isa"])),
@@ -940,7 +1025,9 @@ def _assemble_result(
     tax_engine: str = "policyengine-uk-compiled",
     pension_credit=None,
 ) -> UKSimulationResult:
-    final_portfolio = final_state.gia + final_state.isa + final_state.sipp
+    final_portfolio = (
+        final_state.gia + final_state.isa + final_state.sipp + final_state.cash
+    )
     final_quantiles = np.percentile(final_portfolio, _PERCENTILES)
 
     median_inflation_path = float(

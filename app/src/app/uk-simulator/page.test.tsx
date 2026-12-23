@@ -29,6 +29,17 @@ describe("UK simulator page", () => {
     expect(screen.queryByText(/You can’t draw your SIPP/)).not.toBeInTheDocument();
   });
 
+  it("tells a 54-year-old how the year at 56 is paid for, and what birthday it assumes", () => {
+    render(<UKSimulatorPage />);
+    fireEvent.change(slider("Current age"), { target: { value: "54" } });
+    fireEvent.change(slider("Retirement age"), { target: { value: "55" } });
+    expect(
+      screen.getByText(
+        "You can’t start drawing your SIPP at 56, taking your birthday to be today, so at 55 we also draw whatever you’d lack then",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("tells a 45-year-old who stops at 55 that the SIPP opens at 57", () => {
     render(<UKSimulatorPage />);
     fireEvent.change(slider("Current age"), { target: { value: "45" } });
