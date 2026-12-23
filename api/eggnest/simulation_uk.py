@@ -817,7 +817,8 @@ def _pension_credit_screen(
 ):
     """Screen guarantee credit for the sampled paths via the Axiom engine.
 
-    Returns None when the engine is not configured in this environment.
+    Returns None when the engine is not configured in this environment, or
+    fails to start or run: the simulation's own answer never depends on it.
     Each path is screened in every year it is alive from the Pension Credit
     qualifying age (State Pension age, SPC Act 2002 s.1(6)); the credit in
     the year that age is reached is pro rata to the part of the year after
@@ -872,7 +873,7 @@ def _pension_credit_screen(
             weekly_income=np.concatenate([year.weekly_income for year, _ in screened]),
             capital=np.concatenate([year.capital for year, _ in screened]),
         )
-    except (RuntimeError, KeyError, ValueError) as exc:
+    except (OSError, RuntimeError, KeyError, ValueError) as exc:
         logger.warning("Pension Credit screen skipped: %s", exc)
         return None
 

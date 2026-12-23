@@ -268,6 +268,26 @@ def test_credit_is_pro_rata_in_the_qualifying_year(fake_engine):
     assert screen.first_age_indicated == 66
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        PermissionError("engine is not executable"),  # it can't start
+        RuntimeError("Axiom compile failed"),  # it starts, then fails
+    ],
+)
+def test_a_failing_engine_skips_the_screen_not_the_simulation(monkeypatch, error):
+    def broken(**_):
+        raise error
+
+    monkeypatch.setattr(axiom_uk, "available", lambda: True)
+    monkeypatch.setattr(axiom_uk, "pension_credit_screen", broken)
+    result = run_uk_simulation(
+        UKSimulationInput(current_age=70, max_age=70, annual_spending=8_000)
+    )
+    assert result.pension_credit is None
+    assert 0 <= result.success_rate <= 1
+
+
 def test_only_living_paths_count(fake_engine):
     birth = date(1955, 1, 1)
     screen = _pension_credit_screen(

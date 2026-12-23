@@ -20,8 +20,10 @@ uv run pytest tests/ -n 4 --dist loadfile --ignore=tests/test_simulation.py --ig
 uv run pytest tests/test_simulation.py -v  # Single test file
 HYPOTHESIS_PROFILE=thorough uv run pytest tests/test_household_net_income.py  # 400 examples per property
 
-# The Modal image (api/modal_app.py) pins every package it installs to
-# uv.lock; after a lock change, tests/test_modal_image.py prints the new list
+# The Modal image (api/modal_app.py) pins every Python package it installs to
+# uv.lock; if a lock change makes tests/test_modal_image.py fail, its message
+# prints the new list. The image's three Debian packages are not pinned.
+# The image and CI install the UK rules engine with scripts/install_axiom.sh
 
 # Linting
 uv run black .

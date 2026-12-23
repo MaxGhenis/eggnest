@@ -241,7 +241,8 @@ which passports people to both.
 ## Deployment
 
 The calculator has no fallback engine. Without `EGGNEST_AXIOM_ENGINE_BIN` and
-`EGGNEST_RULESPEC_UK_ROOT`, the API answers 503.
+`EGGNEST_RULESPEC_UK_ROOT`, the API answers 503. The Modal image installs both
+(see [the engine's page](uk-axiom-engine.md#deployment-note)).
 
 ## Invariants and tests
 

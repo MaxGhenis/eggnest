@@ -623,7 +623,8 @@ and a caveat say so in Minnesota.
 The calculator needs `policyengine-us`, which `api/pyproject.toml` requires at
 2.145.6 or later and `api/uv.lock` pins at 2.145.6, with policyengine-core
 3.36.1. The Modal image in `api/modal_app.py` runs Python 3.11 and pins every
-package it installs to its `api/uv.lock` version: the project's dependencies
+Python package it installs to its `api/uv.lock` version (the Debian packages it
+adds, curl, git and xz-utils, aren't pinned): the project's dependencies
 and everything they need on that Python, PolicyEngine-US's own
 (policyengine-core, pandas, numpy, microdf-python, spm-calculator, tables,
 h5py) among them, so a deploy runs the versions the tests ran.

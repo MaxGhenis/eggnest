@@ -10,8 +10,10 @@ per-number citations in the API response.
 
 ## Enabling
 
-The backend targets axiom-rules-engine **v0.2.x** (CI pins v0.2.2) and a
-rulespec-uk checkout (CI pins `932390f`):
+The backend targets axiom-rules-engine **v0.2.x** and a rulespec-uk
+checkout. `api/scripts/install_axiom.sh` installs the pinned pair, v0.2.2 and
+`932390f`, on Linux x86_64 and prints the first two variables below. CI and the
+Modal image both run it.
 
 ```bash
 export EGGNEST_AXIOM_ENGINE_BIN=/path/to/axiom-rules-engine   # v0.2.x release binary
@@ -33,10 +35,10 @@ Credit screen, whichever tax backend is selected. The result names the
 backend that computed the tax (`metadata.tax_engine`), and the core
 envelope's `assumptions.tax_engine`, `sources` and
 `reproducibility.tax_engine_versions` list the engines that ran, with the
-Axiom engine release and the rulespec-uk commit when Axiom was used. `.github/workflows/ci.yml`
-installs the pinned engine release (checking its SHA-256) and rulespec-uk
-commit and sets `EGGNEST_REQUIRE_AXIOM=1`, which makes `test_axiom_uk.py`
-fail rather than skip if the engine is missing.
+Axiom engine release and the rulespec-uk commit when Axiom was used. Both API jobs in
+`.github/workflows/ci.yml` run `install_axiom.sh` and set
+`EGGNEST_REQUIRE_AXIOM=1`, which makes `test_axiom_uk.py` fail rather than skip
+if the engine is missing.
 
 ## What the engine computes
 
@@ -156,11 +158,22 @@ wasm-bindgen interface and artifact bundling.
 
 ## Deployment note
 
-Production (eggnest.co and its Modal API) runs the
-`fix/uk-outcome-layout-20260919` line, which has none of this backend, and
-the Modal image has neither the engine nor rulespec-uk. Production
-therefore serves the PolicyEngine tax backend and no `pension_credit`
-field, so the homepage does not mention Pension Credit screening. To serve
-the screen: add the pinned engine binary and a rulespec-uk checkout to the
-API image, set the two environment variables, deploy this code, and then
-name the screen in the homepage's UK line.
+The Modal image in `api/modal_app.py` installs the engine and rulespec-uk with
+the same script and sets the two variables, so an API deployed from it answers
+the UK drawdown calculator and returns the `pension_credit` screen, which the
+UK simulator page then shows. The image leaves `EGGNEST_UK_TAX_ENGINE` unset:
+PolicyEngine still computes the simulator's tax.
+
+The API is deployed by hand, so production can run older code than `main`. To
+see what is live, post a `uk_retirement` scenario that reaches Pension Credit
+age, such as one from age 70 to 71, to `/core/simulate`. Once an image with a
+working engine is live, `pension_credit.status` is `screened` and
+`reproducibility.tax_engine_versions` lists `axiom-rules-engine` and
+`rulespec-uk`. If `pension_credit` is missing, the engine or rulespec-uk is
+missing or doesn't work. The logs say `Pension Credit screen skipped` if the
+engine reports an error while it screens. They say nothing if the engine can't
+start, is a version we don't support, or can't find rulespec-uk. With
+PolicyEngine computing the tax, as deployed, a scenario that ends before that
+age lists neither version, engine or no engine, because nothing was screened.
+Until a working engine is live the homepage must not mention Pension Credit
+screening.
