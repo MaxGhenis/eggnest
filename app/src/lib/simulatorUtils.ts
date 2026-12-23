@@ -221,6 +221,12 @@ export function formatCurrency(value: number): string {
   return `${prefix}${amount.toFixed(0)}`;
 }
 
+/**
+ * The inflation the API assumes when a request names none, as the simulator's
+ * don't (`inflation_rate` in api/eggnest/models.py).
+ */
+export const ASSUMED_INFLATION = 0.025;
+
 export function formatPercent(value: number): string {
   return `${(value * 100).toFixed(1)}%`;
 }

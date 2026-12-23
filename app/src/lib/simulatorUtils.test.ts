@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ApiError, NetworkError, SimulationError, TimeoutError, ValidationError,
@@ -5,7 +6,7 @@ import {
 } from "./api";
 import { DEFAULT_ANNUITY, DEFAULT_PARAMS, DEFAULT_SPOUSE, URL_PARAM_MAP } from "./constants";
 import {
-  buildFullParams, buildUrlParams, formatCurrency, formatPercent, getErrorInfo,
+  ASSUMED_INFLATION, buildFullParams, buildUrlParams, formatCurrency, formatPercent, getErrorInfo,
   getSuccessRateInterpretation, getWithdrawalRateContext, parseUrlParams,
 } from "./simulatorUtils";
 
@@ -255,5 +256,15 @@ describe("buildFullParams", () => {
     expect(buildFullParams(DEFAULT_PARAMS, undefined, annuity, "detailed", [], "roth_first")).toStrictEqual({
       ...DEFAULT_PARAMS, spouse: undefined, annuity: undefined, holdings: undefined, withdrawal_strategy: undefined,
     });
+  });
+});
+
+describe("assumed inflation", () => {
+  it("is the API's own default, which simulator requests leave in place", () => {
+    const models = readFileSync("../api/eggnest/models.py", "utf8");
+    const defaults = [...models.matchAll(/inflation_rate: float = Field\(\s*default=([\d.]+)/g)];
+
+    expect(defaults.map((match) => Number(match[1]))).toEqual([ASSUMED_INFLATION]);
+    expect(DEFAULT_PARAMS).not.toHaveProperty("inflation_rate");
   });
 });

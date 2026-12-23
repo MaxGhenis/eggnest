@@ -413,6 +413,8 @@ export interface SimulationResult {
   median_depletion_year: number | null;
   total_withdrawn_median: number;
   total_taxes_median: number;
+  /** Median of each path's withdrawals minus its taxes. Absent from older APIs, null in results they saved. */
+  net_withdrawn_median?: number | null;
   percentile_paths: PercentileBands;
   year_breakdown: YearBreakdown[];
   initial_withdrawal_rate: number;
