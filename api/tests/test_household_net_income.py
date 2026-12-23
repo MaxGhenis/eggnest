@@ -20,7 +20,7 @@ income must equal PolicyEngine's with health benefits and costs removed:
                  - tax before refundable credits
 
 Health coverage includes the premium tax credit (26 USC 36B), which pays
-toward marketplace premiums. PolicyEngine-US 2.145.6 counts the credit a tax
+toward marketplace premiums. PolicyEngine-US 2.239.25 counts the credit a tax
 unit uses (``premium_tax_credit_in_force``) among
 ``household_refundable_tax_credits``, so household_net_income holds it, and
 the identity takes it out with the health benefits; policyengine-us 2.15.16
@@ -519,10 +519,10 @@ class TestPremiumTaxCredit:
         """A 2026 Texas single aged 40 with $40,000 of wages, no employer
         coverage, Medicaid or Medicare, enrolls in marketplace coverage by
         PolicyEngine-US's default and uses the premium tax credit (26 USC
-        36B). PolicyEngine-US 2.145.6 counts the credit used in
+        36B). PolicyEngine-US 2.239.25 counts the credit used in
         household_net_income (premium_tax_credit_in_force); Eggnest leaves it
         out with health coverage, as its assumptions say, so its net income is
-        PolicyEngine-US's less the credit. Not yet run: when the guard fails,
+        PolicyEngine-US's less the credit. When the guard fails,
         pick a household that uses the credit."""
         household = HouseholdInput(
             state="TX",
@@ -568,7 +568,7 @@ class TestStateElections:
             people=[
                 PersonInput(
                     age=70,
-                    pension_income=40_000,
+                    pension_income=44_000,
                     social_security=24_000,
                     is_tax_unit_head=True,
                 )
@@ -577,7 +577,7 @@ class TestStateElections:
         calc = HouseholdCalculator()
         ref = _reference(calc._build_situation(household), year, WISCONSIN_VARIABLES)
         # Guard: PolicyEngine-US elects the exclusion, and the usual tax it
-        # replaces ($1,072.94 on policyengine-us 2.145.6) is well above it.
+        # replaces is well above it.
         assert ref["wi_retirement_income_exclusion_elected"] == 1
         assert (
             ref["wi_income_tax_before_credits"] - ref["wi_non_refundable_credits"]
@@ -589,19 +589,20 @@ class TestStateElections:
         assert result.state_income_tax - result.benefits.get(
             "household_refundable_state_tax_credits", 0.0
         ) == pytest.approx(ref["state_income_tax"], abs=DOLLAR)
-        # From policyengine-us 2.145.6's 2026 parameters: Wisconsin income is
-        # the $40,000 pension (wi_agi), and the $24,000 exclusion leaves
-        # $16,000. Less the $13,960 single standard deduction (its phase-out
-        # starts at $20,120) and the $700 and $250 exemptions, $1,090 at 3.5%
-        # is $38.15. Re-verify this figure when PolicyEngine-US is upgraded.
-        assert result.state_income_tax == pytest.approx(38.15, abs=DOLLAR)
+        # By hand: the $24,000 exclusion and the 12 x $202.90 = $2,434.80 of
+        # Medicare Part B premiums that Wisconsin subtracts (Wis. Stat.
+        # 71.05(6)(b)38) leave $17,565.20 of the $44,000 pension. Less the
+        # $13,960 single standard deduction (its phase-out starts at $20,120)
+        # and the $700 and $250 exemptions, $2,655.20 at 3.5% is $92.93.
+        # Without the premiums it would be $178.15.
+        assert result.state_income_tax == pytest.approx(92.93, abs=DOLLAR)
         assert_net_income_identity(household, result, ref)
 
     def test_wisconsin_exclusion_bars_the_earned_income_credit(self):
         # Claiming the exclusion bars every credit listed under Wis. Stat.
         # 71.07 (71.05(6)(b)54m.d), the earned income credit (71.07(9e))
-        # among them. PolicyEngine-US 2.145.6 elects it here ($0 tax) over the
-        # usual path ($685.50 before a $17.54 earned income credit), so
+        # among them. PolicyEngine-US 2.239.25 elects it here ($0 tax) over the
+        # usual path ($556.09 before a $17.54 earned income credit), so
         # neither the tax row nor the benefits show the $17.54.
         year = 2026
         household = HouseholdInput(
@@ -751,8 +752,8 @@ class TestMarginalTaxRate:
         # PolicyEngine-US ``marginal_tax_rate`` variable: observed on
         # policyengine-us 2.15.16, that variable returned -4.70 for this
         # household because its branch found $7,475 of Ohio TANF that a fresh
-        # simulation at the same $29,000 of wages did not. Not yet checked on
-        # 2.145.6. Both sides leave out health coverage, the premium tax
+        # simulation at the same $29,000 of wages did not. On 2.239.25 the two
+        # agree, at 52.7%. Both sides leave out health coverage, the premium tax
         # credit among it, as Eggnest's net income does.
         household, situation = _ohio_single_parent()
         year = household.year

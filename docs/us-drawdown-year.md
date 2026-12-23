@@ -118,6 +118,11 @@ pension and annuity goes in `pension_income`.
 | New York | A federal, New York or local pension, or one from the District of Columbia or a US territory (N.Y. Tax Law 612(c)(3)) |
 | Elsewhere | A federal pension, or one from the household's own state or its local governments |
 
+In Alabama the box makes no difference to the tax: PolicyEngine-US 2.239.25
+exempts `pension_income` too, though Alabama exempts defined benefit plans only
+(Ala. Admin. Code 810-3-19-.04). So it shows no tax on an annuity or a defined
+contribution pension that Alabama taxes, and a caveat says so.
+
 The wrong box changes the state tax: another state's $50,000 pension entered as
 a government pension takes New York's tax for a single filer born in 1959 from
 $1,023 to nothing (N.Y. Tax Law 612(c)(3), (3-a)).
@@ -127,11 +132,11 @@ have been checked against their own law: Louisiana, Nebraska, New York and North
 Carolina (`core.us_drawdown_year.CHECKED_PENSION_STATES`, whose comment lists
 the sources). In any other state with an income tax, a caveat tells a household
 with a pension, a traditional withdrawal or a Roth conversion that we haven't
-checked them. One more caveat names exemptions the calculator doesn't apply: North Carolina's
-cover government retirees with five years of service as of August 12, 1989, money
-withdrawn or converted from the state's own 401(k) and 457 plans joined before
-that date, and military retired pay after 20 years of service or a medical
-retirement (N.C. Gen. Stat. 105-153.5(b)(5), (5a)).
+checked them. Another caveat names exemptions the calculator doesn't apply:
+North Carolina's cover government retirees with five years of service as of
+August 12, 1989, money withdrawn or converted from the state's own 401(k) and
+457 plans joined before that date, and military retired pay after 20 years of
+service or a medical retirement (N.C. Gen. Stat. 105-153.5(b)(5), (5a)).
 Louisiana exempts $12,000 a person from age 65, rising with prices from 2026
 (La. R.S. 47:44.1(A)). PolicyEngine-US has $12,324 for 2026 and applies it to
 pensions, IRA and workplace plan withdrawals and Roth conversions alike.
@@ -409,11 +414,11 @@ plus tax-exempt interest. Medicare income on the page reads
 
 This year's premium works the same way: it turns on 2024 income, which the form
 doesn't ask for. PolicyEngine-US deducts it from income in some states, Iowa,
-Idaho, Missouri and Wisconsin among them, so the calculator gives everyone 2026's standard premium
-(`medicare_irmaa_magi_two_years_prior` set to zero for 2026). Left alone,
-PolicyEngine-US would set it from 2026 income, and a larger draw would raise the
-premium and cut state tax. Someone who pays more than the standard premium can
-owe slightly less state tax than the page shows.
+Idaho, Missouri, New Jersey and Wisconsin among them, so the calculator gives
+everyone 2026's standard premium (`medicare_irmaa_magi_two_years_prior` set to
+zero for 2026). Left alone, PolicyEngine-US would set it from 2026 income, and a
+larger draw would raise the premium and cut state tax. Someone who pays more
+than the standard premium can owe slightly less state tax than the page shows.
 
 PolicyEngine-US's IRMAA files end at 2027 on 2.239.25, and PolicyEngine-US
 projects every later year when it loads them (PolicyEngine-US PR #10103), so it
@@ -427,13 +432,14 @@ PolicyEngine-US holds, while the law counts inflation through August 2027:
 PolicyEngine-US gives each month after the last CPI-U figure its release holds
 that figure (`parameters/uprating_extensions.py`). On 2.239.25 the last is
 November 2026's, which stands in for nine of the twelve months, so its lines
-count no inflation after November 2026. The Part B amounts keep CMS's 2027
-multiples of the standard premium and grow with the Medicare Trustees'
-projected premium ($224.50 in 2028). The Part D amounts follow 42 USC
+count no inflation after November 2026. The Part B amounts are CMS's for 2027
+raised as the Medicare Trustees project the standard premium to grow ($209.50 in
+2027 to $224.50 in 2028). The Part D amounts follow 42 USC
 1395w-113(a)(7)(B) on the Trustees' projected $43.81 base beneficiary premium,
 which equals CMS's $41.33 for 2027 raised by the 6% that 1395w-113(a)(8)(A)(v)
 allows at most. On 2.239.25 the 2028 single lines are $115,001, $144,001,
-$180,001, $216,001 and $511,000, and the joint lines JOINT_LINES_2028.
+$180,001, $216,001 and $511,000, and the joint lines $230,001, $288,001,
+$360,001, $432,001 and $766,500.
 `medicare_surcharge.published_year` names the latest year of CMS's figures
 PolicyEngine-US holds, read from its parameter files: 2027 on 2.239.25. While
 that year comes before the premium year, the page and the caveat call the lines
@@ -729,5 +735,7 @@ Each recorded run also holds the engine's year at draws between the sweep's
 rows, where the page reads its figures off a line, and the page's tests check
 it there: within 2.5 cents, or half the step between the rows for benefits,
 which the engine gives in whole dollars, and other taxes, which move in
-whole-dollar steps over part of their range. `TestFrontendFixture` fails when
+whole-dollar steps over part of their range. In the gap beside a band's edge,
+which can hold the change of rate itself, they also allow what a line across
+the change misses by, up to a quarter of the change times the gap. `TestFrontendFixture` fails when
 any part of the recorded runs, those draws included, drifts from the engine.

@@ -96,13 +96,13 @@ DOLLAR = 1.0
 LOCATED = 250.0 / 24 + 0.01
 # PolicyEngine-US's projected 2028 monthly income-related amounts at the first
 # two lines. Part B: CMS's 2027 $83.70 and $209.40 times the Medicare
-# Trustees' projected 2028 standard premium over 2027's ($224.50 / $209.40),
+# Trustees' projected standard premium in 2028 over 2027 ($224.50 / $209.50),
 # to 10 cents. Part D: 42 USC 1395w-113(a)(7)(B), the base beneficiary premium
 # times (35% - 25.5%) / 25.5% and (50% - 25.5%) / 25.5%, to 10 cents.
 # PolicyEngine-US's 2028 base beneficiary premium, $43.81, is the Trustees'
 # estimate, which equals the 2027 $41.33 CMS announced (as its calibration
 # file records) raised by the 6% that 1395w-113(a)(8)(A)(v) allows at most.
-PART_B_FIRST, PART_B_SECOND = 89.70, 224.50
+PART_B_FIRST, PART_B_SECOND = 89.70, 224.40
 PART_D_FIRST, PART_D_SECOND = 16.30, 42.10
 
 
@@ -320,7 +320,7 @@ def test_money_to_spend_ties_to_household_net_income(name):
         assert arrays.state_tax_election is None
     if name == "wisconsin_exclusion_roth":
         # The case takes the exclusion at every draw, and the usual tax it
-        # replaces ($580.14 on policyengine-us 2.145.6) is well above it.
+        # replaces ($474.99 on policyengine-us 2.239.25) is well above it.
         usual = household("wi_income_tax_before_credits") - household(
             "wi_non_refundable_credits"
         )
@@ -440,7 +440,7 @@ def _wisconsin_switch_couple(draw_amount: float) -> USDrawdownYearInput:
     """A Wisconsin couple whose election flips with the draw: you are 69 and
     draw from a traditional IRA, your spouse is 66, and each earns $30,000.
     Your draw is the income the exclusion subtracts, since you are at least
-    67 (Wis. Stat. 71.05(6)(b)54m.b). On policyengine-us 2.145.6 the usual
+    67 (Wis. Stat. 71.05(6)(b)54m.b). On policyengine-us 2.239.25 the usual
     path has $480 of nonrefundable credits, which the exclusion path doesn't
     apply, so at small draws the usual path's tax is lower."""
     return USDrawdownYearInput.model_validate(
@@ -491,8 +491,8 @@ def test_the_wisconsin_switch_takes_the_lower_path_on_each_side():
         - household("wi_non_refundable_credits"),
     )
     exclusion = household("wi_retirement_income_exclusion_tax")
-    # On policyengine-us 2.145.6: the usual tax is $1,449.13 against the
-    # exclusion path's $1,507.51 at $8,000, and $1,554.54 against $1,507.51
+    # On policyengine-us 2.239.25: the usual tax is $1,193.53 against the
+    # exclusion path's $1,251.92 at $8,000, and $1,298.96 against $1,251.92
     # at $10,000.
     assert usual[0] < exclusion[0]
     assert exclusion[1] < usual[1]
@@ -720,7 +720,7 @@ def test_colorado_old_age_pension_counts_a_retirement_withdrawal(
     (9 CCR 2503-5 3.530 C, 3.532 B), so $2,268. A $400 withdrawal adds $33.33
     a month and keeps the floor; $600 adds $50, which ends the grant. The
     withdrawal caveat says so. The figures are from the colorado checker's
-    run of ENGINE.evaluate on these inputs (PolicyEngine-US 2.145.6). When
+    run of ENGINE.evaluate on these inputs, and hold on 2.239.25. When
     this fails with $2,268 at $600, PolicyEngine-US has stopped counting
     withdrawals for the pension: drop the withdrawal caveat and the docs'
     Colorado paragraph."""
@@ -768,7 +768,7 @@ def test_colorado_withdrawal_caveat_follows_the_pension_on_the_engine(
     withdrawals, which reach PolicyEngine-US as taxable_ira_distributions as
     a draw does (us_year_engine._person_inputs), the pension sees the $600
     that ended it in the colorado checker's run of a $600 draw (PolicyEngine-US
-    2.145.6; test_colorado_old_age_pension_counts_a_retirement_withdrawal),
+    2.239.25 agrees; test_colorado_old_age_pension_counts_a_retirement_withdrawal),
     so it pays $0 at every draw while SSI stays $6,168, and the caveat stays:
     Colorado would count a one-time withdrawal in the month it arrives
     (3.520.781 G). The first case's figures are worked from PolicyEngine-US's
@@ -810,7 +810,7 @@ def test_colorado_old_age_pension_counts_the_other_spouses_withdrawals():
     withdrawal deems $468 a month and leaves a $74 grant, raised to the $189
     floor ($2,268); $12,000 deems $968, which ends it. The figures are from
     the colorado researcher's run of these inputs through Eggnest's
-    simulation (PolicyEngine-US 2.145.6). The couple caveat carries the
+    simulation, and hold on 2.239.25. The couple caveat carries the
     deeming sentence. When this fails, PolicyEngine-US has changed how it
     tests or deems a spouse: revisit both Colorado caveats."""
     inputs = USDrawdownYearInput.model_validate(
@@ -916,6 +916,24 @@ def test_interest_ends_the_sole_income_supplements(
     assert _year(sim, program) == pytest.approx(paid, abs=DOLLAR)
 
 
+@pytest.mark.parametrize(
+    ("state", "program", "paid"), [("SD", "sd_ssp", 180.0), ("WY", "wy_ssp", 240.0)]
+)
+def test_a_withdrawal_leaves_the_sole_income_supplements(state, program, paid):
+    """The calculator reads a withdrawal from an account it counts as savings as
+    the savings in another form, not income, so it doesn't stop them."""
+    inputs = USDrawdownYearInput.model_validate(
+        {
+            "state": state,
+            "you": {"birth_year": 1955, "traditional_balance": 1_500.0},
+            "draw_amount": 600.0,
+        }
+    )
+    sim = simulation(inputs, np.array([0.0, 600.0]))
+    assert _year(sim, "ssi") == pytest.approx([11_928.0] * 2, abs=DOLLAR)
+    assert _year(sim, program) == pytest.approx([paid] * 2, abs=DOLLAR)
+
+
 @pytest.mark.parametrize("state", ["MD", "RI"])
 def test_a_workplace_plan_withdrawal_gets_the_state_retirement_subtraction(state):
     """Maryland's pension subtraction (Md. Code Tax-Gen. 10-209) and Rhode
@@ -929,9 +947,9 @@ def test_a_workplace_plan_withdrawal_gets_the_state_retirement_subtraction(state
     The test reads state plus local income tax. Since a release after 2.15.16,
     PolicyEngine-US counts Maryland's county tax as local income tax, not state
     (its changelog moved "NYC and Maryland county taxes from state income tax
-    aggregates into local income tax aggregates"). On 2.145.6 the IRA path's
+    aggregates into local income tax aggregates"). On 2.239.25 the IRA path's
     $536.50 of Maryland state tax goes entirely to the senior tax credit
-    (Md. Code Tax-Gen. 10-754), so its state tax is nil and only the $375.72
+    (Md. Code Tax-Gen. 10-754), so its state tax is nil and only the $396.80
     county tax shows the IRA withdrawal being taxed."""
 
     def state_tax(draw: float, draw_account: str, other: float, kind: str) -> float:
@@ -978,8 +996,8 @@ def test_new_york_taxes_a_one_off_workplace_withdrawal_in_full(account, draw, ta
     (round 2 A3). Single, born 1959, $100,000 balance, no other income. By
     hand, $50,000 less the $8,000 standard deduction leaves $42,000, taxed
     $331.50 + $140.80 + $113.30 + 5.4% of $28,100 = $2,103.00. All three
-    figures are from the round 2 skeptic's run of the same change on
-    2.145.6."""
+    figures are from the round 2 skeptic's run of the same change, and hold on
+    2.239.25."""
     inputs = USDrawdownYearInput.model_validate(
         {
             "state": "NY",
@@ -1027,7 +1045,7 @@ def test_another_states_government_pension_gets_new_yorks_private_exclusion():
         ("ID", 10.00, 990.10),
         ("NE", 0.00, 1_302.18),
         ("MN", 1_008.47, 1_749.45),
-        ("AL", 0.00, 1_817.30),
+        ("AL", 0.00, 0.00),
         ("MA", 0.00, 2_245.00),
         ("NC", 1_486.28, 1_486.28),
     ],
@@ -1037,10 +1055,10 @@ def test_the_pension_box_sets_the_state_tax(state, government, other):
     pensions to government_pension_income because PolicyEngine-US taxes the two
     fields apart (round 2 A2). Single, born 1959, $50,000 pension, $1,000 IRA,
     no draw. Massachusetts's $2,245 is 5% of $50,000 less $5,100 of exemptions,
-    by hand; the rest are from the round 2 skeptic's run on 2.145.6. North
-    Carolina taxes both boxes in full, which is why a caveat names the
-    pensions it exempts. If Nebraska's first figure rises, PolicyEngine-US has
-    taken in PR #11825 and the adapter must set csrs_retirement_pay
+    by hand. PolicyEngine-US 2.239.25 exempts every pension in Alabama, as if
+    each were a defined benefit plan. North Carolina taxes both boxes in full,
+    which is why a caveat names the pensions it exempts. Nebraska's first
+    figure is zero because the adapter sets csrs_retirement_pay
     (us_year_engine._person_inputs)."""
     for field, tax in (
         ("government_pension_income", government),
@@ -1242,10 +1260,7 @@ def test_californias_medicare_savings_program_asset_limit(couple, cash, covered)
 def test_losing_californias_medicare_savings_program_raises_snap():
     """The single above pays the Part B premium at $200,000 of savings and
     not at $120,000, and SNAP's medical deduction makes SNAP larger at
-    $200,000. verify-r1/ca switched California's asset test on in 2.15.16
-    for the $200,000 single and found $912 more SNAP for the year
-    (probe_ca_msp_dollars.log). This pins only the direction, since no run
-    on 2.145.6 has measured the amount."""
+    $200,000: $909 more in 2026 on 2.239.25 ($2,646 against $1,737)."""
 
     def snap(cash: float) -> float:
         arrays = ENGINE.evaluate(_californian(cash), np.zeros(1))
@@ -1256,7 +1271,7 @@ def test_losing_californias_medicare_savings_program_raises_snap():
 
 @pytest.mark.parametrize(
     ("balance", "covered", "snap"),
-    [(120_000.0, True, 1_716.0), (300_000.0, False, 2_628.0)],
+    [(120_000.0, True, 1_737.0), (300_000.0, False, 2_646.0)],
 )
 def test_a_californian_ira_over_the_limit_moves_snap(balance, covered, snap):
     """Why California's note marks SNAP and money to spend (round 2 A4). A
@@ -1264,9 +1279,14 @@ def test_a_californian_ira_over_the_limit_moves_snap(balance, covered, snap):
     else. California leaves an IRA in payout out of savings (ACWDL 02-51), so
     the balance shouldn't matter, but PolicyEngine-US takes the Medicare
     Savings Program away at $300,000 and SNAP then deducts the Part B
-    premium: $912 more. The figures are from the reviewer's and the skeptic's
-    runs on 2.145.6. When the two agree, drop CALIFORNIA_SNAP_SENTENCE and the
-    note's figures (drawdown_us.coverage_notes)."""
+    premium: $909 more. By hand, at $120,000 through September: $1,000 a month
+    less the $209 standard deduction is $791, and the $663 utility allowance is
+    $267.50 more than half of that. $523.50 is left, so $524, 30% of which
+    rounds up to $158, and SNAP is $298 - $158 = $140. From October, with a $217
+    deduction, a $686 allowance and a $306 maximum, it is $306 - $147 = $159.
+    9 x $140 + 3 x $159 = $1,737. When the two agree, drop
+    CALIFORNIA_SNAP_SENTENCE and the note's figures
+    (drawdown_us.coverage_notes)."""
     inputs = USDrawdownYearInput.model_validate(
         {
             "state": "CA",
@@ -1287,7 +1307,7 @@ def test_a_californian_ira_over_the_limit_moves_snap(balance, covered, snap):
 def test_policyengine_us_stops_msp_at_the_federal_limit(state):
     """$22,000 of Social Security less the $240 disregard is $21,760, 136% of
     the 2026 poverty level for one person ($15,960): past the federal 135%,
-    inside each of these states' own limits. PolicyEngine-US 2.145.6 finds no
+    inside each of these states' own limits. PolicyEngine-US 2.239.25 finds no
     Medicare Savings Program in any of them (the round 2 skeptic's run). When
     this fails for a state, PolicyEngine-US has its limits: drop it from
     drawdown_us.MSP_LIMITS."""

@@ -835,6 +835,19 @@ describe("recorded real-engine runs", () => {
       const off = (key: keyof USDrawdownOutcome) =>
         Math.abs((page[key] as number) - (probe[key] as number));
       const halfStep = (from: number, to: number) => Math.abs(to - from) / 2;
+      // A band's edge is the evaluated draw nearest its change of rate, so the
+      // change can fall in the gap beside the edge. A line across that gap
+      // misses by up to a quarter of the change times the gap.
+      const besideEdge = bands.some(
+        (band) => band.draw_to === a.draw || band.draw_from === b.draw,
+      );
+      const [previous, next] = [sweep[above - 2], sweep[above + 1]];
+      const bend = (key: keyof USDrawdownOutcome) => {
+        if (!besideEdge || !previous || !next) return 0;
+        const rate = (from: USDrawdownOutcome, to: USDrawdownOutcome) =>
+          ((to[key] as number) - (from[key] as number)) / (to.draw - from.draw);
+        return (Math.abs(rate(b, next) - rate(previous, a)) * (b.draw - a.draw)) / 4;
+      };
       const benefitsStep = halfStep(a.benefits, b.benefits);
       const otherStep = halfStep(a.other_taxes, b.other_taxes);
       for (const key of [
@@ -845,7 +858,7 @@ describe("recorded real-engine runs", () => {
         "medicare_income",
         "later_medicare_surcharge",
       ] as const) {
-        expect(off(key), key).toBeLessThanOrEqual(0.025);
+        expect(off(key), key).toBeLessThanOrEqual(0.025 + bend(key));
       }
       expect(off("other_taxes")).toBeLessThanOrEqual(0.025 + otherStep);
       expect(off("benefits")).toBeLessThanOrEqual(0.025 + benefitsStep);
@@ -855,7 +868,9 @@ describe("recorded real-engine runs", () => {
           0.025 + step,
         );
       }
-      expect(off("money_to_spend")).toBeLessThanOrEqual(0.025 + benefitsStep + otherStep);
+      expect(off("money_to_spend")).toBeLessThanOrEqual(
+        0.025 + benefitsStep + otherStep + bend("money_to_spend"),
+      );
     }
   });
 
@@ -1124,15 +1139,15 @@ describe("wording", () => {
   it("gives the surcharge for the tier a draw sits in, never a point between two", () => {
     // A5: between the example's rows at $94,000 and $94,601 the page read a
     // surcharge off a straight line. At $94,600 income is $1 under the first
-    // line and nothing is due; at $124,600, $1 under the second, the first
-    // step's $1,273.20 is.
+    // line and nothing is due; at $123,600, $1 under the second, the first
+    // step's $1,272 is.
     const { sweep, bands, markers, medicare_surcharge } = resultOf("example");
     const at = (draw: number) => medicareSurchargeAt(medicare_surcharge.with_no_draw, markers, draw);
     expect(at(94_600)).toBe(0);
-    expect(at(94_601)).toBe(1_273.2);
-    expect(at(124_600)).toBe(1_273.2);
-    expect(describeMedicare(outcomeAt(sweep, 124_600, bands), medicare_surcharge, markers)).toContain(
-      "That reaches the $115,001 income line, so your 2028 Part B and Part D premiums rise by $1,273 for the year.",
+    expect(at(94_601)).toBe(1_272);
+    expect(at(123_600)).toBe(1_272);
+    expect(describeMedicare(outcomeAt(sweep, 123_600, bands), medicare_surcharge, markers)).toContain(
+      "That reaches the $115,001 income line, so your 2028 Part B and Part D premiums rise by $1,272 for the year.",
     );
   });
 

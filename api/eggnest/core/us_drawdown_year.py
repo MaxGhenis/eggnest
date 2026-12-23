@@ -384,6 +384,10 @@ def _state_tax_caveats(inputs: USDrawdownYearInput) -> list[str]:
         caveats.append(
             f"We haven’t checked how PolicyEngine-US taxes pensions, retirement withdrawals and Roth conversions in {INCOME_TAX_STATES[inputs.state]} against the state’s own rules, so your state tax could differ."
         )
+    if inputs.state == "AL" and any(p.pension_income > 0 for _, p in people):
+        caveats.append(
+            "Alabama exempts pensions from defined benefit plans only (Ala. Admin. Code 810-3-19-.04), but PolicyEngine-US exempts every pension and annuity. If you entered an annuity, or a pension from a plan with an account of your own, under Pensions and annuities, you can owe more state tax than we show."
+        )
     if inputs.state == "NC" and (has_pension or from_plan or converts):
         caveats.append(
             "North Carolina doesn’t tax a pension from the federal government, the state or its local governments if the retiree had five years of service as of August 12, 1989, or withdrawals and Roth conversions from the state’s own 401(k) and 457 plans if they signed up before that date (N.C. Gen. Stat. 105-153.5(b)(5)). Nor does it tax military retired pay after 20 years of service or a medical retirement, a Survivor Benefit Plan annuity from someone who retired that way (105-153.5(b)(5a)), or railroad retirement benefits (105-153.5(b)(3)). We tax all of these, so your state tax can be lower than we show."

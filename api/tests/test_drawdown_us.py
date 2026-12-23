@@ -2762,6 +2762,23 @@ def test_north_carolina_carries_its_own_caveat():
     assert "withdrawals and Roth conversions from the state’s own" in moved
 
 
+def test_alabama_says_an_annuity_can_owe_more_tax_than_shown():
+    """Alabama exempts defined benefit plans, not plans with an account for each
+    person (Ala. Admin. Code 810-3-19-.04(1), (2)), but PolicyEngine-US
+    2.239.25 exempts all of pension_income. The field for defined benefit
+    pensions, withdrawals and other states don't carry the caveat."""
+
+    def found(state: str = "AL", draw: float = 0.0, **you) -> list[str]:
+        inputs = _inputs(state=state, you={"birth_year": 1955, **you}, draw_amount=draw)
+        return [c for c in caveats_for(inputs) if "810-3-19-.04" in c]
+
+    (caveat,) = found(pension_income=20_000.0)
+    assert "more state tax than we show" in caveat
+    assert not found(government_pension_income=20_000.0)
+    assert not found(draw=1_000.0, traditional_balance=50_000.0)
+    assert not found(state="GA", pension_income=20_000.0)
+
+
 def test_minnesota_says_military_retired_pay_is_taxed_too_high():
     """Minnesota exempts it (Minn. Stat. 290.0132 subd. 21), and the field it
     goes in gets only the capped subtraction of subd. 34 (round 3)."""
@@ -3033,11 +3050,11 @@ def test_the_excise_caveat_says_what_the_lower_rate_takes():
 
 
 def test_medicare_caveat_names_projections_until_policyengine_us_holds_the_year():
-    """The stand-in, like PolicyEngine-US 2.145.6, holds Medicare's own figures
-    through 2026, so the 2028 caveat calls its lines and amounts projections and
-    says what they rest on. Once PolicyEngine-US holds the premium year's, the
-    caveat names Medicare's. The envelope's medicare_lines_and_amounts
-    assumption follows the same two branches (review-w W5)."""
+    """The stand-in holds Medicare's own figures through 2026, so the 2028
+    caveat calls its lines and amounts projections and says what they rest on.
+    Once PolicyEngine-US holds the premium year's, the caveat names Medicare's.
+    The envelope's medicare_lines_and_amounts assumption follows the same two
+    branches (review-w W5)."""
 
     def lines_and_amounts(result) -> str:
         scenario = build_us_drawdown_year_scenario(inputs)
