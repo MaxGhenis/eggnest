@@ -35,7 +35,7 @@ amount of money comes in rounded to the cent, half a cent up, on the decimal
 it prints as, which is what the page's fields show: 1.005 becomes $1.01 and
 0.125 becomes 13 cents (`api/eggnest/money.py`).
 
-PolicyEngine-US holds amounts as 32-bit floats (policyengine-core 3.37.2 maps
+PolicyEngine-US holds amounts as 32-bit floats (policyengine-core 3.49.43 maps
 float variables to `numpy.float32`), inputs and results alike, so it doesn't
 see every cent. Below $131,072 neighbouring float32 values sit at most 1/128
 of a dollar apart, so each cent reaches it as its own value, within 0.4
@@ -52,7 +52,8 @@ to spend; only what PolicyEngine-US figures from it sees the rounded draw.
 PolicyEngine-US computes every tax and benefit, and Eggnest holds no tax or
 benefit formulas here. It changes two PolicyEngine-US parameters
 (`us_year_engine.rule_changes`): the income New York's pension exclusion covers
-and SSI's unearned income sources, for reasons given below.
+and SSI's unearned income sources, for reasons given below. If a release moves
+either list, the calculator stops until someone reviews the change.
 `api/eggnest/us_year_engine.py` builds one PolicyEngine-US household per draw
 amount in a single simulation and decides what each household's inputs hold.
 `api/eggnest/drawdown_us.py` chooses the draw amounts and reads the results.
@@ -126,13 +127,17 @@ have been checked against their own law: Louisiana, Nebraska, New York and North
 Carolina (`core.us_drawdown_year.CHECKED_PENSION_STATES`, whose comment lists
 the sources). In any other state with an income tax, a caveat tells a household
 with a pension, a traditional withdrawal or a Roth conversion that we haven't
-checked them. Two more caveats name exemptions the calculator doesn't apply. North Carolina's
+checked them. One more caveat names exemptions the calculator doesn't apply: North Carolina's
 cover government retirees with five years of service as of August 12, 1989, money
 withdrawn or converted from the state's own 401(k) and 457 plans joined before
 that date, and military retired pay after 20 years of service or a medical
 retirement (N.C. Gen. Stat. 105-153.5(b)(5), (5a)).
-Louisiana's $12,000 a person from age 65, rising with prices from 2026 (La. R.S.
-47:44.1(A)), covers IRA and workplace plan withdrawals and Roth conversions.
+Louisiana exempts $12,000 a person from age 65, rising with prices from 2026
+(La. R.S. 47:44.1(A)). PolicyEngine-US has $12,324 for 2026 and applies it to
+pensions, IRA and workplace plan withdrawals and Roth conversions alike.
+Nebraska leaves out a federal CSRS annuity (Neb. Rev. Stat. 77-2716(20)), which
+PolicyEngine-US limits to `csrs_retirement_pay`, so for a Nebraska household the
+calculator sets that to `government_pension_income` too.
 
 The calculator counts each draw as spent evenly through the year and holds
 savings at their January 1, 2026 balances for the whole year. So the resource
@@ -232,11 +237,12 @@ counts all the household's cash and investments as resources, so it leaves out
 all the interest and dividends entered. A caveat asks for the savings behind
 them when someone enters interest or dividends with no cash or investments.
 
-PolicyEngine-US leaves retirement accounts out of SSI resources and counts
-`retirement_distributions`, `interest_income` and `dividend_income` as SSI
-unearned income. To follow the rules that go with counting the balances, the
-calculator runs PolicyEngine-US with those three taken out of SSI's unearned
-income sources (`gov.ssa.ssi.income.sources.unearned`) from 2026 on.
+PolicyEngine-US leaves interest and dividends out of SSI's income too, since
+2.185.1. It leaves retirement accounts out of SSI resources and counts
+`retirement_distributions` as SSI unearned income. To follow the rules that go
+with counting the balances, the calculator runs PolicyEngine-US with those
+taken out of SSI's unearned income sources
+(`gov.ssa.ssi.income.sources.unearned`) from 2026 on.
 Everything PolicyEngine-US builds on SSI's income follows that change, whether
 it reads `ssi_unearned_income` itself or SSI's countable income or payment:
 
@@ -254,14 +260,16 @@ it reads `ssi_unearned_income` itself or SSI's countable income or payment:
   state supplement, which here pays a couple but not a single person, whose
   rate needs rent the calculator doesn't ask for (`ct_ssp_shelter_allowance`).
 
-South Dakota's and Wyoming's supplements go only to SSI recipients with no
-other income, and PolicyEngine-US tests that against SSI's sources
-(`sd_ssp_independent`, which pools an eligible couple's income, and
-`wy_ssp_eligible`, which reads each person's own). With the reform, interest
-and dividends no longer stop them. South Dakota ends the payment for other
-income (ARSD 67:12:14:03(2)), and Wyoming requires that SSI be the client's
-sole income (Eligibility Online Manual M1804), so either state may not pay
-it. A caveat says so.
+Some programs that read SSI's income count interest and dividends all the same.
+PolicyEngine-US adds them back (`ssi_gross_unearned_income`) for Connecticut's
+and New Hampshire's supplements and Minnesota Supplemental Aid's gross income
+test, and for Medicaid's senior and disability groups in the states that count
+them (`medicaid_senior_or_disabled_unearned_income`). South Dakota's and
+Wyoming's supplements go only to SSI recipients with no other income (ARSD
+67:12:14:03(2); Eligibility Online Manual M1804), so any interest or dividends
+stop them (`sd_ssp_independent`, which pools an eligible couple's income, and
+`wy_ssp_eligible`, which reads each person's own). A retirement withdrawal
+doesn't, since the calculator doesn't treat it as income.
 
 Other state programs read SSI's income but pay only in a care facility, under
 an approved care plan or placement, or to people PolicyEngine-US takes the
@@ -276,12 +284,8 @@ Virginia's Auxiliary Grant. Two more pay only when an input the calculator
 doesn't set says so: Idaho's Aid to the Aged, Blind and Disabled
 (`id_aabd_living_arrangement`), and Iowa's State Supplementary Assistance,
 whose $1 supplement for Medicare and Medicaid eligibles (441 IAC 52.1(7))
-needs `ia_ssa_category`. Iowa's, Ohio's and Virginia's programs take interest
-and dividends out of `ssi_unearned_income` again
-(`ia_ssa_care_countable_income`, `oh_rss_countable_income`,
-`va_ag_countable_income`), so with the reform their care budgets leave them
-out twice (PolicyEngine-US issue 10079); a test pins that they pay the
-calculator's households nothing.
+needs `ia_ssa_category`. A test pins that Iowa's, Ohio's and Virginia's
+programs pay the calculator's households nothing.
 
 Some supplements don't read SSI's income. Wisconsin's pays a set amount to
 anyone SSI pays, so it moves when the reform changes whether SSI pays, as
@@ -297,8 +301,8 @@ only blind people or people in care facilities, and Colorado's Old Age
 Pension (`co_oap_unearned_income`), which counts retirement withdrawals.
 
 The Old Age Pension's list (`gov.states.co.ssa.oap.income.sources.unearned`,
-from PolicyEngine-US #10176) leaves out interest and dividends, as the reform
-does for SSI (9 CCR 2503-5 3.520.786 K takes in SSI's exclusions, which
+from PolicyEngine-US #10176) leaves out interest and dividends, as SSI
+does (9 CCR 2503-5 3.520.786 K takes in SSI's exclusions, which
 cover interest and dividends on countable resources), but counts retirement
 withdrawals, Roth ones included. Colorado's rules don't
 settle how a withdrawal from your own account counts. They count pension and
@@ -403,32 +407,38 @@ by default and here. For the calculator's households, whose inputs start in
 plus tax-exempt interest. Medicare income on the page reads
 `medicare_irmaa_magi_two_years_prior` directly.
 
-PolicyEngine-US's IRMAA files end at 2026 on 2.145.6, and PolicyEngine-US
-projects every later year when it loads them (PolicyEngine-US PR #10103), 2027
-included, so it projects 2028's lines and amounts until a release adds CMS's
-own. The lines are the $85,000, $107,000, $133,500 and $160,000 of 42 USC
-1395r(i)(3)(C)(i)(III), raised under (i)(5) by average CPI-U for the 12 months
-ending August 2027 over the 12 months ending August 2018, and its $500,000
-raised by the same average over the 12 months ending August 2026
-((i)(5)(C)(ii)), each rounded to the nearest $1,000. The projected lines count
-only the inflation figures PolicyEngine-US holds, while the law counts
-inflation through August 2027: PolicyEngine-US gives each month after the last
-CPI-U figure its release holds that figure
-(`parameters/uprating_extensions.py`). On 2.145.6 the last is October 2026's,
-which stands in for ten of the twelve months, so its lines count no inflation
-after October 2026. The Part B amounts keep CMS's 2026 multiples of the
-standard premium and grow with the Medicare Trustees' projected premium
-($224.50 in 2028). The Part D amounts follow 42 USC 1395w-113(a)(7)(B) on the
-Trustees' projected $43.81 base beneficiary premium, which equals CMS's $41.33
-for 2027 raised by the 6% that 1395w-113(a)(8)(A)(v) allows at most. On
-2.145.6 the 2028 single lines are $115,001, $145,001, $181,001, $217,001 and
-$512,000, and the joint lines $230,001, $290,001, $362,001, $434,001 and
-$768,000.
+This year's premium works the same way: it turns on 2024 income, which the form
+doesn't ask for. PolicyEngine-US deducts it from income in some states, Iowa,
+Idaho, Missouri and Wisconsin among them, so the calculator gives everyone 2026's standard premium
+(`medicare_irmaa_magi_two_years_prior` set to zero for 2026). Left alone,
+PolicyEngine-US would set it from 2026 income, and a larger draw would raise the
+premium and cut state tax. Someone who pays more than the standard premium can
+owe slightly less state tax than the page shows.
+
+PolicyEngine-US's IRMAA files end at 2027 on 2.239.25, and PolicyEngine-US
+projects every later year when it loads them (PolicyEngine-US PR #10103), so it
+projects 2028's lines and amounts until a release adds CMS's own. The lines are
+the $85,000, $107,000, $133,500 and $160,000 of 42 USC 1395r(i)(3)(C)(i)(III),
+raised under (i)(5) by average CPI-U for the 12 months ending August 2027 over
+the 12 months ending August 2018, and its $500,000 raised by the same average
+over the 12 months ending August 2026 ((i)(5)(C)(ii)), each rounded to the
+nearest $1,000. The projected lines count only the inflation figures
+PolicyEngine-US holds, while the law counts inflation through August 2027:
+PolicyEngine-US gives each month after the last CPI-U figure its release holds
+that figure (`parameters/uprating_extensions.py`). On 2.239.25 the last is
+November 2026's, which stands in for nine of the twelve months, so its lines
+count no inflation after November 2026. The Part B amounts keep CMS's 2027
+multiples of the standard premium and grow with the Medicare Trustees'
+projected premium ($224.50 in 2028). The Part D amounts follow 42 USC
+1395w-113(a)(7)(B) on the Trustees' projected $43.81 base beneficiary premium,
+which equals CMS's $41.33 for 2027 raised by the 6% that 1395w-113(a)(8)(A)(v)
+allows at most. On 2.239.25 the 2028 single lines are $115,001, $144,001,
+$180,001, $216,001 and $511,000, and the joint lines JOINT_LINES_2028.
 `medicare_surcharge.published_year` names the latest year of CMS's figures
-PolicyEngine-US holds, read from its parameter files: 2026 on 2.145.6, though
-CMS published 2027's on November 17, 2026. While that year comes before the
-premium year, the page and the caveat call the lines and amounts
-PolicyEngine-US's projections and say Medicare's own figures can differ.
+PolicyEngine-US holds, read from its parameter files: 2027 on 2.239.25. While
+that year comes before the premium year, the page and the caveat call the lines
+and amounts PolicyEngine-US's projections and say Medicare's own figures can
+differ.
 
 Required minimum distributions come from the IRS Uniform Lifetime Table in
 `api/eggnest/rmd.py`. From age 73, a person owes their traditional balance on
@@ -621,8 +631,8 @@ and a caveat say so in Minnesota.
 ## Deployment
 
 The calculator needs `policyengine-us`, which `api/pyproject.toml` requires at
-2.145.6 or later and `api/uv.lock` pins at 2.145.6, with policyengine-core
-3.37.2. The Modal image in `api/modal_app.py` runs Python 3.11 and pins every
+2.239.25 or later and `api/uv.lock` pins at 2.239.25, with policyengine-core
+3.49.43. The Modal image in `api/modal_app.py` runs Python 3.11 and pins every
 Python package it installs to its `api/uv.lock` version (the Debian packages it
 adds, curl, git and xz-utils, aren't pinned): the project's dependencies
 and everything they need on that Python, PolicyEngine-US's own

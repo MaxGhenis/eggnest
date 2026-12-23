@@ -38,19 +38,6 @@ OUTPUT_KEY = "us_drawdown_year_result"
 # the limit for their claim, the couple's when both spouses are aged, as every
 # couple here is.
 COLORADO_OAP_LIMITS = {"single": 2_000.0, "couple": 3_000.0}
-# Supplements that go only to SSI recipients with no other income, which
-# PolicyEngine-US tests against SSI's income sources: state -> (name, law,
-# whether everyone or someone in the household must have no such income).
-# South Dakota pools an eligible couple's income (sd_ssp_independent);
-# Wyoming reads each person's own (wy_ssp_eligible).
-SOLE_INCOME_SUPPLEMENTS = {
-    "SD": ("South Dakota’s state supplement", "ARSD 67:12:14:03(2)", all),
-    "WY": (
-        "Wyoming’s state supplement",
-        "Wyoming’s Eligibility Online Manual M1804",
-        any,
-    ),
-}
 
 
 # States with an income tax, by code, as a caveat names them. Alaska, Florida,
@@ -254,13 +241,11 @@ def _assumptions(
             "SI 01120.210 A.3, B, D.2), and SNAP leaves them out"
         ),
         "policyengine_us_reform": (
-            "retirement_distributions, interest_income and dividend_income "
-            "taken out of SSI's unearned income sources "
+            "retirement_distributions taken out of SSI's unearned income sources "
             "(gov.ssa.ssi.income.sources.unearned): Eggnest reads a withdrawal "
             "from an account counted as a resource as a resource changing form, "
             "not income (20 CFR 416.1103(c), 416.1207(e); POMS SI 01110.600 "
-            "B.4, SI 01120.250 B.2), and SSI excludes interest and dividends on "
-            "countable resources (42 USC 1382a(b)(23); 20 CFR 416.1124(c)(22)); "
+            "B.4, SI 01120.250 B.2); "
             "and taxable_401k_distributions taken out of the income New York's "
             "$20,000 pension exclusion covers "
             "(gov.states.ny.tax.income.agi.subtractions.pension_exclusion.sources), "
@@ -313,25 +298,18 @@ def _sources(versions: dict[str, str]) -> list[ModelSource]:
 def _ssi_income_caveats(
     inputs: USDrawdownYearInput, has_retirement_balance: bool
 ) -> list[str]:
-    """What we leave out of SSI's income that PolicyEngine-US counts, and why."""
+    """What this household has that SSI doesn't count as income, and what we
+    change in PolicyEngine-US for it."""
     reasons = []
-    left_out = []
     if has_retirement_balance:
         reasons.append(
-            "SSI, and the Medicare Savings Programs and Medicaid for people 65 and older that follow SSI’s income rules, don’t count as income what you get for a resource: it is the resource in another form (20 CFR 416.1103(c)). We read a withdrawal from a retirement account the same way. SSA’s rules say so in words only for Trump Accounts, a kind of IRA, and for withdrawals by a spouse not on SSI whose income SSA counts toward yours (POMS SI 01120.250 B.2, SI 01330.120 C.2)."
+            "SSI, and the Medicare Savings Programs and Medicaid for people 65 and older that follow SSI’s income rules, don’t count as income what you get for a resource: it is the resource in another form (20 CFR 416.1103(c)). We read a withdrawal from a retirement account the same way. SSA’s rules say so in words only for Trump Accounts, a kind of IRA, and for withdrawals by a spouse not on SSI whose income SSA counts toward yours (POMS SI 01120.250 B.2, SI 01330.120 C.2). PolicyEngine-US counts withdrawals as SSI income, so we change that when we run it."
         )
-        left_out.append("withdrawals")
     if inputs.taxable_interest + inputs.tax_exempt_interest + inputs.dividends > 0:
         reasons.append(
             "SSI leaves out interest and dividends earned on savings it counts (42 USC 1382a(b)(23))."
         )
-        left_out.append("interest and dividends")
-    if not reasons:
-        return []
-    reasons.append(
-        f"PolicyEngine-US counts {' and '.join(left_out)} as SSI income, so we change that when we run it."
-    )
-    return [" ".join(reasons)]
+    return [" ".join(reasons)] if reasons else []
 
 
 def _ssi_caveats(
@@ -377,21 +355,6 @@ def _ssi_caveats(
         )
     if inputs.state == "CO":
         caveats.extend(_colorado_caveats(inputs, savings, result))
-    if inputs.state in SOLE_INCOME_SUPPLEMENTS and investment_income > 0:
-        name, law, who_must = SOLE_INCOME_SUPPLEMENTS[inputs.state]
-        # Income from SSI's sources that the reform leaves in.
-        without_income = [
-            person.social_security
-            + person.pension_income
-            + person.government_pension_income
-            + person.earnings
-            <= 0
-            for _, person in people
-        ]
-        if who_must(without_income) and (result is None or _pays(result, "ssi")):
-            caveats.append(
-                f"{name} goes only to SSI recipients with no other income ({law}). PolicyEngine-US tests that against SSI’s income sources, so when we take interest and dividends out of SSI income, the test leaves them out too, and the page can show the supplement though you have interest or dividends. The state may not pay it."
-            )
     return caveats
 
 
@@ -420,10 +383,6 @@ def _state_tax_caveats(inputs: USDrawdownYearInput) -> list[str]:
     ):
         caveats.append(
             f"We haven’t checked how PolicyEngine-US taxes pensions, retirement withdrawals and Roth conversions in {INCOME_TAX_STATES[inputs.state]} against the state’s own rules, so your state tax could differ."
-        )
-    if inputs.state == "LA" and (withdraws or converts):
-        caveats.append(
-            "Louisiana leaves out $12,000 of each person’s retirement income from age 65, rising with prices from 2026 (La. R.S. 47:44.1(A)), and its tax form counts IRA and workplace plan withdrawals and Roth conversions. PolicyEngine-US leaves it out of pensions only, so your state tax can be lower than we show."
         )
     if inputs.state == "NC" and (has_pension or from_plan or converts):
         caveats.append(

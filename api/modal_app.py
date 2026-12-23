@@ -25,7 +25,6 @@ IMAGE_PACKAGES = (
     "click==8.3.1",
     "decorator==5.2.1",
     "defusedxml==0.7.1",
-    "dpath==2.2.0",
     "et-xmlfile==2.0.0",
     "executing==2.2.1",
     "fastapi==0.123.10",
@@ -67,9 +66,9 @@ IMAGE_PACKAGES = (
     "pexpect==4.9.0",
     "plotly==5.24.1",
     "pluggy==1.6.0",
-    "policyengine-core==3.37.2",
+    "policyengine-core==3.49.43",
     "policyengine-uk-compiled==0.20.0",
-    "policyengine-us==2.145.6",
+    "policyengine-us==2.239.25",
     "prompt-toolkit==3.0.52",
     "psutil==6.1.1",
     "ptyprocess==0.7.0",
@@ -92,7 +91,6 @@ IMAGE_PACKAGES = (
     "sortedcontainers==2.4.0",
     "spm-calculator==1.1.0",
     "stack-data==0.6.3",
-    "standard-imghdr==3.13.0",
     "starlette==0.50.0",
     "tables==3.11.1",
     "tenacity==9.1.2",
@@ -109,7 +107,6 @@ IMAGE_PACKAGES = (
     "watchfiles==1.1.1",
     "wcwidth==0.2.14",
     "websockets==15.0.1",
-    "wheel==0.45.1",
 )
 
 # The Axiom rules engine and rulespec-uk, at the versions CI tests: the UK

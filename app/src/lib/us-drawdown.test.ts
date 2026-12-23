@@ -1076,13 +1076,13 @@ describe("wording", () => {
     ]);
   });
 
-  // PolicyEngine-US 2.145.6 holds CMS's figures through 2026 and projects
+  // PolicyEngine-US 2.239.25 holds CMS's figures through 2027 and projects
   // 2028's lines.
   const SURCHARGE: USMedicareSurcharge = {
     premium_year: 2028,
-    published_year: 2026,
+    published_year: 2027,
     people_on_medicare: 1,
-    lines: [115_001, 145_001, 181_001, 217_001, 512_000],
+    lines: [115_001, 144_001, 180_001, 216_001, 511_000],
     at_chosen_draw: 0,
     with_no_draw: 0,
   };
