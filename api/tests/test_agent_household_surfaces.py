@@ -359,7 +359,7 @@ def test_household_income_is_capped_in_total(path):
     response = client.post(path, json=body)
 
     assert response.status_code == 422
-    assert "cannot total more than $10,000,000 a year" in response.text
+    assert "cannot total more than $100,000,000 a year" in response.text
 
 
 @pytest.mark.parametrize(
@@ -368,10 +368,10 @@ def test_household_income_is_capped_in_total(path):
         # At $10 billion, $1 of wages used to report a $543 cliff.
         (
             {"income_min": 9_999_999_488, "income_max": 9_999_999_489, "step": 1},
-            "less than or equal to 10000000",
+            "less than or equal to 100000000",
         ),
         (
-            {"income_min": 9_999_998, "income_max": 9_999_999, "step": 1},
+            {"income_min": 99_999_998, "income_max": 99_999_999, "step": 1},
             "at least $1,000.00 apart",
         ),
         # The last row, not the step, is what is too close.
@@ -391,10 +391,10 @@ def test_earnings_grid_rejects_levels_too_close_to_compare(grid, message):
     assert message in response.text
 
 
-@pytest.mark.parametrize("top", [30_000, 1_000_000, MAX_ANNUAL_AMOUNT])
+@pytest.mark.parametrize("top", [100_000, 1_000_000, MAX_ANNUAL_AMOUNT])
 def test_the_finest_accepted_grid_reports_no_false_cliff(top):
     """Wages alone in Texas, far from any program: more pay is more to keep."""
-    step = top / 10_000
+    step = top / 100_000
     response = client.post(
         "/compare-earnings-grid",
         json={
@@ -407,7 +407,7 @@ def test_the_finest_accepted_grid_reports_no_false_cliff(top):
 
     assert response.status_code == 200
     rates = [row["effective_marginal_rate"] for row in response.json()["rows"][1:]]
-    expected = {30_000: 0.1965, 1_000_000: 0.3935, MAX_ANNUAL_AMOUNT: 0.3935}[top]
+    expected = {100_000: 0.2965, 1_000_000: 0.3935, MAX_ANNUAL_AMOUNT: 0.3935}[top]
     assert rates == pytest.approx([expected] * 4, abs=0.01)
     assert response.json()["cliffs"] == []
 
