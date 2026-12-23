@@ -749,7 +749,8 @@ class HistoricalCohortComparisonResult(BaseModel):
 # comparing two nearby incomes can report rounding as a tax cliff. When they are
 # at least 1/100,000 of the household's total income apart, rounding moved the
 # marginal rate by 0.6 of a percentage point at most in 192 measured cases. An
-# income within a few cents of a threshold can still fall on its wrong side.
+# income just past a threshold can still fall on its wrong side: by a cent or
+# two near $400,000, and by up to $1 at the cap.
 # Eggnest's own marginal rate compares incomes $1,000 apart (MARGINAL_RATE_DELTA
 # in household.py), so a household's total is capped too. Above $33.5 million
 # (2**25) these floats are $4 or more apart. From $67.1 million (2**26) of capital
@@ -832,15 +833,16 @@ def _with_head(people: list[PersonInput]) -> list[PersonInput]:
 
     The first who is neither a dependent nor a spouse; failing that, the first
     spouse. If everyone is a dependent, as everyone under 19 is by default, the
-    oldest, then the one who earns most: an 18-year-old, not their baby.
+    oldest, then the one who earns most, then the one with most income: an
+    18-year-old, not their baby.
     """
 
-    def order(i: int) -> tuple[bool, bool, int, float]:
+    def order(i: int) -> tuple[bool, bool, int, float, float]:
         person = people[i]
         if not person.is_tax_unit_dependent:
-            return (False, person.is_tax_unit_spouse, 0, 0)
+            return (False, person.is_tax_unit_spouse, 0, 0, 0)
         earnings = person.employment_income + person.self_employment_income
-        return (True, False, -person.age, -earnings)
+        return (True, False, -person.age, -earnings, -person.total_income)
 
     index = min(range(len(people)), key=order)
     head = people[index].model_copy(
