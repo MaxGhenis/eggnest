@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["uk-age--c5-lint", "uk-age--c5-mut-all", "uk-age--c5-mut-props", "uk-age--c5-new-tests", "uk-age--c5-suite-1", "uk-age--c5-suite-2", "uk-age--c5-suite-h0", "uk-age--c5-suite-h1", "uk-age--c5-suite-h2", "us-update--speed"]
+        req: ["uk-allowance--scot-mut"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
