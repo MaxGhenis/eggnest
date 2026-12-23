@@ -20,8 +20,8 @@ uv run pytest tests/ -n 4 --dist loadfile --ignore=tests/test_simulation.py --ig
 uv run pytest tests/test_simulation.py -v  # Single test file
 HYPOTHESIS_PROFILE=thorough uv run pytest tests/test_household_net_income.py  # 400 examples per property
 
-# The Modal image installs its own package list (api/modal_app.py); keep it
-# in step with pyproject.toml
+# The Modal image (api/modal_app.py) pins every package it installs to
+# uv.lock; after a lock change, tests/test_modal_image.py prints the new list
 
 # Linting
 uv run black .
@@ -54,6 +54,10 @@ eggnest/
 │       ├── simulation_uk.py # UK Monte Carlo simulator
 │       ├── tax.py           # PolicyEngine-US integration
 │       ├── tax_uk.py        # PolicyEngine UK compiled integration
+│       ├── axiom_uk.py      # UK tax and Pension Credit via the Axiom rules engine
+│       ├── drawdown_uk.py   # One-year UK drawdown calculator
+│       ├── drawdown_us.py   # One-year US drawdown calculator
+│       ├── us_year_engine.py # PolicyEngine-US households for each US draw amount
 │       ├── mortality.py     # SSA mortality tables
 │       └── models.py        # Pydantic request/response models
 ├── app/                     # Next.js frontend (unified)
@@ -62,7 +66,9 @@ eggnest/
 │       │   ├── (marketing)/ # Landing page & thesis (route group)
 │       │   ├── simulator/   # US Monte Carlo simulator
 │       │   ├── life-event/  # Tax & benefits calculator
-│       │   └── uk-simulator/# UK simulator
+│       │   ├── uk-simulator/# UK simulator
+│       │   ├── uk-drawdown/ # One-year UK drawdown calculator
+│       │   └── us-drawdown/ # One-year US drawdown calculator
 │       ├── lib/api.ts       # US API client with SSE streaming
 │       ├── lib/api-uk.ts    # UK API client
 │       ├── hooks/           # Custom React hooks
@@ -92,7 +98,7 @@ eggnest/
 
 ### API Endpoints
 - `GET /programs` - List agent-callable programs, primary outputs, caveats, and CLI entry points
-- `POST /core/simulate` - Run a versioned core scenario envelope (`us_household_resources`, `us_retirement`, `uk_retirement`)
+- `POST /core/simulate` - Run a versioned core scenario envelope (`us_household_resources`, `us_retirement`, `uk_retirement`, `uk_drawdown_year`, `us_drawdown_year`)
 - `POST /simulate` - Run US simulation, returns legacy result shape via the core engine
 - `POST /simulate/stream` - SSE streaming with progress events
 - `GET /mortality/{gender}` - Mortality rates and survival curves
