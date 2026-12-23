@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["together--look-uk", "together--look-us"]
+        req: ["together--hi-new", "together--hi-old"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
