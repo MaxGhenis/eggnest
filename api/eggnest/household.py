@@ -17,7 +17,7 @@ The rows follow PolicyEngine-US ``household_net_income``:
 
 The premium tax credit (26 USC 36B) pays toward marketplace premiums, so it
 counts here as health coverage and net income leaves it out. PolicyEngine-US
-2.145.6 counts the credit a household uses in ``household_net_income``
+2.239.25 counts the credit a household uses in ``household_net_income``
 (``household_refundable_tax_credits`` adds ``premium_tax_credit_in_force``), so
 for such a household net income is PolicyEngine-US's less that credit.
 
@@ -134,20 +134,23 @@ def _set_calworks_countable_income(
     takes it once for the whole family if its earnings differ from the sum of
     its members' earnings. It compares the two exactly, though rounding to
     32-bit floats can set them a fraction of a cent apart, so some couples who
-    both work lost the second disregard, and some of those their whole grant: at
-    many whole-dollar wages in 2.145.6, and still at others, such as $18,333.33
-    and $17,000, in 2.239.25.
+    both work lose the second disregard, and some of those their whole grant:
+    in 2.239.25, at wages such as $18,333.33 and $17,000 (PolicyEngine-US issue
+    12811).
 
     The income here comes from the amounts entered, not from PolicyEngine's
     rounded ones, whose sum can land a cent to either side of the limit. The
     limit is a whole number of dollars. PolicyEngine-US accepts income exactly
     at it, though the law asks for less than it.
 
-    Review this when PolicyEngine-US is updated. This sum leaves out sources
-    that PolicyEngine computes itself, which are zero for these households in
-    2.145.6, and it counts the income of people who get SSI, which 2.239.25
-    doesn't.
+    CalWORKs leaves out the income of someone who gets SSI or California's
+    supplement to it (CDSS Manual of Policies and Procedures 44-133.21).
+
+    Review this when PolicyEngine-US is updated, and drop it once issue 12811 is
+    fixed. This sum leaves out sources that PolicyEngine computes itself, which
+    are zero for these households in 2.239.25.
     """
+    in_family = sim.calculate("ca_tanf_is_assistance_unit_member", year)
     path = "gov.states.ca.cdss.tanf.cash.income"
 
     def fields(kind: str) -> list[str]:
@@ -156,7 +159,7 @@ def _set_calworks_countable_income(
 
     parameters = sim.tax_benefit_system.parameters
     countable = _calworks_countable_income(
-        household.people,
+        [p for p, counted in zip(household.people, in_family, strict=True) if counted],
         earned=fields("earned"),
         unearned=fields("db_unearned") + fields("other_unearned"),
         disregards=[

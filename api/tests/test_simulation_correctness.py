@@ -44,8 +44,8 @@ def _flat_market_input(**overrides) -> SimulationInput:
     return SimulationInput(**base)
 
 
-def _run_with_gain_taxes(simulator, federal_rate=0.0, state_rate=0.0):
-    """Use deterministic taxes on realized gains only, zero by default."""
+def _run_with_gain_taxes(simulator, federal_rate=0.0, state_rate=0.0, wage_rate=0.0):
+    """Use flat taxes on gains and on ordinary income, zero by default."""
 
     def calculate_batch_taxes(
         capital_gains_array,
@@ -56,7 +56,9 @@ def _run_with_gain_taxes(simulator, federal_rate=0.0, state_rate=0.0):
         employment_income_array=None,
         year=None,
     ):
-        federal = capital_gains_array * federal_rate
+        federal = (
+            capital_gains_array * federal_rate + employment_income_array * wage_rate
+        )
         state = capital_gains_array * state_rate
         return {
             "federal_income_tax": federal,
@@ -195,7 +197,7 @@ class TestPairedMedians:
         # The median and the share of paths ahead must describe the same
         # totals: a guarantee between the two figures splits them.
         comparison = compare_to_annuity(
-            result, 632.0, 1, 1, simulator._total_withdrawn, simulator._total_taxes
+            result, 632.0, 1, 1, net_withdrawn=simulator._net_withdrawn
         )
         assert comparison["annuity_total_guaranteed"] == 7_584
         assert comparison["simulation_median_total_income"] == pytest.approx(7_600)
@@ -277,6 +279,346 @@ class TestPairedMedians:
         # Gains on what stays invested: 25% of $160, $0 and $3,845.50.
         assert second.portfolio_return == pytest.approx(40 / 9_360)
         assert result.net_withdrawn_median == pytest.approx(8_000 + 6_830)
+
+
+class TestLifetimeTax:
+    """Lifetime tax counts every living path, with a balance or without one."""
+
+    # $10,000 invested, $20,000 of spending, $12,000 of wages taxed at 10%.
+    WAGES = {
+        "initial_capital": 10_000,
+        "annual_spending": 20_000,
+        "employment_income": 12_000,
+        "employment_growth_rate": 0.0,
+        "retirement_age": 100,
+        "max_age": 67,
+    }
+
+    def _growth(self):
+        growth = np.zeros((100, 2))
+        growth[:60, 0] = -0.5  # $5,000 can't cover the $8,000 gap.
+        growth[60:, 0] = 1.0
+        return growth, np.zeros_like(growth)
+
+    def test_wage_tax_counts_after_the_portfolio_runs_out(self):
+        simulator = MonteCarloSimulator(
+            _flat_market_input(**self.WAGES), return_paths=self._growth()
+        )
+        result = _run_with_gain_taxes(simulator, wage_rate=0.10)
+
+        assert [row.total_tax for row in result.year_breakdown] == [1_200, 1_200]
+        np.testing.assert_allclose(simulator._total_taxes, 2_400)
+        assert result.total_taxes_median == pytest.approx(2_400)
+
+        # The 60 paths draw $5,000 once, and $1,200 of it covers that year's
+        # tax. Wages pay the second year's tax, so it isn't taken off again.
+        # The others draw $8,000 for spending and $1,200 for tax, twice.
+        np.testing.assert_allclose(
+            simulator._net_withdrawn, [3_800] * 60 + [16_000] * 40
+        )
+        assert result.net_withdrawn_median == pytest.approx(3_800)
+
+        # The annuity comparison uses the same totals.
+        comparison = compare_to_annuity(
+            result, 300, 1, 2, net_withdrawn=simulator._net_withdrawn
+        )
+        assert comparison["simulation_median_total_income"] == pytest.approx(3_800)
+        assert comparison["probability_simulation_beats_annuity"] == 1.0
+
+    def test_no_tax_after_death(self, monkeypatch):
+        alive = np.ones((100, 3), dtype=bool)
+        alive[:60, 1:] = False
+        monkeypatch.setattr(
+            "eggnest.simulation.generate_alive_mask", lambda *args: alive
+        )
+        simulator = MonteCarloSimulator(
+            _flat_market_input(**self.WAGES, include_mortality=True),
+            return_paths=self._growth(),
+        )
+        _run_with_gain_taxes(simulator, wage_rate=0.10)
+        np.testing.assert_allclose(simulator._total_taxes, [1_200] * 60 + [2_400] * 40)
+
+    @settings(max_examples=25)
+    @given(
+        capital=st.integers(1, 100_000),
+        spending=st.integers(1, 40_000),
+        wages=st.integers(0, 40_000),
+        years=st.integers(1, 5),
+        wage_rate=st.sampled_from([0.0, 0.1, 0.4]),
+        gain_rate=st.sampled_from([0.0, 0.15]),
+        account=st.sampled_from([None, "taxable", "roth_ira"]),
+    )
+    def test_lifetime_totals_add_up_the_years(
+        self, capital, spending, wages, years, wage_rate, gain_rate, account
+    ):
+        overrides = {
+            "initial_capital": capital,
+            "annual_spending": spending,
+            "employment_income": wages,
+            "max_age": 65 + years,
+        }
+        if account:
+            overrides["holdings"] = [
+                Holding(account_type=account, fund="vt", balance=capital)
+            ]
+        params = _flat_market_input(**{**self.WAGES, **overrides})
+        simulator = MonteCarloSimulator(params)
+        if account:
+            for holding in simulator.tracker.holdings:
+                holding.price_growth = np.zeros_like(holding.price_growth)
+                holding.div_yields = np.zeros_like(holding.div_yields)
+        result = _run_with_gain_taxes(
+            simulator, federal_rate=gain_rate, wage_rate=wage_rate
+        )
+
+        # Nothing varies between paths, so every median is every path's figure.
+        rows = result.year_breakdown
+        assert all(row.total_tax >= wages * wage_rate - 1e-6 for row in rows)
+        assert result.total_taxes_median == pytest.approx(
+            sum(row.total_tax for row in rows)
+        )
+        assert result.total_withdrawn_median == pytest.approx(
+            sum(row.withdrawal for row in rows)
+        )
+        # What withdrawals leave to spend, worked out from the other side:
+        # the year's net income less what other income leaves after the tax
+        # that withdrawals couldn't pay.
+        left = sum(
+            row.net_income - (wages - max(0.0, row.total_tax - row.withdrawal))
+            for row in rows
+        )
+        assert result.net_withdrawn_median == pytest.approx(left, abs=1e-6)
+        assert -1e-6 <= result.net_withdrawn_median
+        assert result.net_withdrawn_median <= result.total_withdrawn_median + 1e-6
+
+
+class TestEffectiveTaxRate:
+    """Tax over all the cash that came in: income plus withdrawals."""
+
+    @staticmethod
+    def _portfolio(holdings):
+        if not holdings:
+            return {"initial_capital": 1_000_000}
+        return {
+            "holdings": [
+                Holding(account_type="traditional_ira", fund="vt", balance=1_000_000)
+            ]
+        }
+
+    @pytest.mark.parametrize("holdings", [False, True])
+    @pytest.mark.parametrize(
+        ("benefit", "spending", "expected"),
+        [
+            # $70,000 gap, $7,000 of tax, $77,000 drawn, on $30,000 of benefits.
+            (2_500, 100_000, 7_000 / 107_000),
+            # No other income: $5,000 of tax on $55,000 drawn.
+            (0, 50_000, 5_000 / 55_000),
+        ],
+    )
+    def test_counts_withdrawals(self, holdings, benefit, spending, expected):
+        params = _flat_market_input(
+            **self._portfolio(holdings),
+            annual_spending=spending,
+            social_security_monthly=benefit,
+            social_security_start_age=65,
+            max_age=66,
+        )
+        row = _run_with_gain_taxes(
+            MonteCarloSimulator(params), federal_rate=0.10, wage_rate=0.10
+        ).year_breakdown[0]
+        assert row.effective_tax_rate == pytest.approx(expected)
+
+    def test_is_zero_when_nothing_comes_in(self):
+        params = _flat_market_input(initial_capital=1_000, max_age=67)
+        second = _run_with_gain_taxes(
+            MonteCarloSimulator(params), federal_rate=0.10
+        ).year_breakdown[1]
+        assert second.total_income == second.withdrawal == 0
+        assert second.effective_tax_rate == 0
+
+    def test_is_a_median_of_each_paths_own_rate(self):
+        # $12,000 of wages taxed at 10%, and gains at 15%. The $16,000 gap is
+        # funded as far as the balance allows, then tax takes what is left.
+        #   40 paths, $8,000 left:  $2,400 of tax on $20,000, 12.0%
+        #   30 paths, $17,000 left: $3,600 of tax on $29,000, 12.4%
+        #   30 paths, $20,000 left: $3,600 of tax on $31,600, 11.4%
+        # Median tax over median cash is $3,600 on $29,000, so it gives 12.4%.
+        growth = np.zeros((100, 1))
+        growth[:40, 0] = -0.2
+        growth[40:70, 0] = 0.7
+        growth[70:, 0] = 1.0
+        params = _flat_market_input(
+            initial_capital=10_000,
+            annual_spending=28_000,
+            employment_income=12_000,
+            retirement_age=100,
+            max_age=66,
+        )
+        simulator = MonteCarloSimulator(
+            params, return_paths=(growth, np.zeros_like(growth))
+        )
+        row = _run_with_gain_taxes(
+            simulator, federal_rate=0.15, wage_rate=0.10
+        ).year_breakdown[0]
+        assert row.total_tax == pytest.approx(3_600)
+        assert row.effective_tax_rate == pytest.approx(2_400 / 20_000)
+
+    @pytest.mark.parametrize("holdings", [False, True])
+    def test_policyengine_rate_stays_below_the_top_of_the_scale(self, holdings):
+        """$30,000 of benefits and $100,000 of spending: the rate on benefits
+        alone was 35.6% with holdings, above any federal rate this case pays."""
+        params = _flat_market_input(
+            **self._portfolio(holdings),
+            annual_spending=100_000,
+            social_security_monthly=2_500,
+            social_security_start_age=65,
+            max_age=66,
+        )
+        row = MonteCarloSimulator(params).run().year_breakdown[0]
+        assert row.total_tax > 0
+        assert row.effective_tax_rate == pytest.approx(
+            row.total_tax / (30_000 + 70_000 + row.total_tax)
+        )
+        assert row.effective_tax_rate < 0.15
+
+
+class TestRepeatedRuns:
+    HOLDINGS = [
+        Holding(account_type="traditional_ira", fund="vt", balance=300_000),
+        Holding(account_type="taxable", fund="bnd", balance=100_000),
+    ]
+
+    @pytest.mark.parametrize("portfolio", ["holdings", "initial_capital"])
+    @pytest.mark.parametrize("seed", [42, None])
+    def test_each_run_starts_over(self, portfolio, seed):
+        params = _flat_market_input(
+            initial_capital=400_000,
+            holdings=self.HOLDINGS if portfolio == "holdings" else None,
+            return_model="bootstrap",
+            include_mortality=True,
+            random_seed=seed,
+        )
+        simulator = MonteCarloSimulator(params)
+        first = _run_with_gain_taxes(simulator, federal_rate=0.10, wage_rate=0.10)
+        # A client that stops listening leaves a run half done.
+        progress = simulator.run_with_progress()
+        for _ in range(8):
+            next(progress)
+        second = _run_with_gain_taxes(simulator, federal_rate=0.10, wage_rate=0.10)
+
+        assert first.percentile_paths["p50"][0] == 400_000
+        assert second == first
+        if seed is not None:
+            fresh = MonteCarloSimulator(params)
+            assert (
+                _run_with_gain_taxes(fresh, federal_rate=0.10, wage_rate=0.10) == first
+            )
+
+
+class TestEmptyPortfolio:
+    """No savings gives the same answer as next to none."""
+
+    @staticmethod
+    def _run(balance, wage_rate=0.0, **overrides):
+        params = _flat_market_input(
+            **{"initial_capital": None, **overrides},
+            holdings=[
+                Holding(account_type="taxable", fund="vt", balance=balance),
+                Holding(account_type="roth_ira", fund="bnd", balance=0),
+            ],
+        )
+        simulator = MonteCarloSimulator(params)
+        return simulator, _run_with_gain_taxes(simulator, wage_rate=wage_rate)
+
+    def test_pension_that_cannot_cover_spending_fails(self):
+        for balance in (0, 0.01):
+            simulator, result = self._run(balance, pension_annual=30_000)
+            assert result.success_rate == 0
+            assert result.prob_10_year_failure == 1
+            assert result.median_depletion_age == 66
+            for row in result.year_breakdown:
+                assert row.pension == 30_000
+                assert row.net_income == pytest.approx(30_000, abs=0.02)
+
+    def test_pension_that_covers_spending_succeeds(self):
+        for balance in (0, 0.01):
+            _, result = self._run(balance, pension_annual=40_000)
+            assert result.success_rate == 1
+            assert result.median_depletion_age is None
+
+    def test_two_cents_short_fails(self):
+        for balance in (0, 0.01):
+            simulator, _ = self._run(balance, pension_annual=39_999.98)
+            np.testing.assert_array_equal(simulator._failure_year, 1)
+
+    @settings(max_examples=15)
+    @example(benefit=2_000, spouse_benefit=1_000)
+    @example(benefit=1_700, spouse_benefit=800)
+    @given(benefit=st.integers(500, 3_500), spouse_benefit=st.integers(500, 3_500))
+    def test_benefits_that_add_up_to_spending_succeed(self, benefit, spouse_benefit):
+        # Each figure grows with inflation, so their sum can round differently.
+        for balance in (0, 0.01):
+            _, result = self._run(
+                balance,
+                current_age=67,
+                max_age=77,
+                annual_spending=12 * (benefit + spouse_benefit),
+                inflation_rate=0.025,
+                filing_status="married_filing_jointly",
+                social_security_monthly=benefit,
+                has_spouse=True,
+                spouse=SpouseInput(age=67, social_security_monthly=spouse_benefit),
+            )
+            assert result.success_rate == 1
+            assert result.median_depletion_age is None
+
+    def test_fails_in_the_year_inflation_opens_a_gap(self):
+        # Spending passes a flat $41,000 pension in year two, at $42,000.
+        for balance in (0, 0.01):
+            simulator, _ = self._run(
+                balance, pension_annual=41_000, inflation_rate=0.05
+            )
+            np.testing.assert_array_equal(simulator._failure_year, 2)
+
+    @settings(max_examples=25)
+    @given(
+        pension=st.integers(0, 60_000),
+        wages=st.integers(0, 60_000),
+        inflation=st.sampled_from([0.0, 0.03, 0.1]),
+        wage_rate=st.sampled_from([0.0, 0.2]),
+    )
+    def test_matches_a_one_cent_balance(self, pension, wages, inflation, wage_rate):
+        cases = [
+            self._run(
+                balance,
+                wage_rate=wage_rate,
+                pension_annual=pension,
+                employment_income=wages,
+                retirement_age=68,
+                inflation_rate=inflation,
+                max_age=71,
+            )
+            for balance in (0, 0.01)
+        ]
+        (empty, none), (cent, some) = cases
+        np.testing.assert_array_equal(empty._failure_year, cent._failure_year)
+        for left, right in zip(none.year_breakdown, some.year_breakdown, strict=True):
+            # The rate and return of a single cent mean nothing.
+            for field in type(left).model_fields:
+                if field != "portfolio_return":
+                    assert getattr(left, field) == pytest.approx(
+                        getattr(right, field), abs=0.05
+                    ), field
+        assert none.total_taxes_median == pytest.approx(some.total_taxes_median)
+
+
+def test_income_continues_after_every_portfolio_runs_out():
+    params = _flat_market_input(
+        initial_capital=5_000, pension_annual=30_000, max_age=68
+    )
+    result = _run_with_gain_taxes(MonteCarloSimulator(params))
+    assert [row.pension for row in result.year_breakdown] == [30_000] * 3
+    assert [row.net_income for row in result.year_breakdown] == [35_000, 30_000, 30_000]
 
 
 class TestInitialWithdrawalRate:

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from threading import Lock
+from threading import Event, Lock, Thread
 from typing import Protocol
 from uuid import uuid4
 
@@ -33,6 +34,17 @@ logger = logging.getLogger(__name__)
 # Shared-store sweeps list the whole store (every job's snapshot), so each
 # manager sweeps at most this often rather than on every 1-3 s poll.
 SNAPSHOT_SWEEP_INTERVAL_SECONDS = 60.0
+
+# An outside worker rewrites its job's updated_at this often, so a slow step
+# doesn't look like a dead worker.
+WORKER_HEARTBEAT_SECONDS = 20.0
+# Silence after which a worker counts as dead: several missed heartbeats, and
+# room for a preempted worker to restart elsewhere.
+WORKER_SILENCE_LIMIT_SECONDS = 120.0
+# A job no worker has picked up in this long will not be waited for.
+QUEUE_LIMIT_SECONDS = 900.0
+
+FINISHED_STATES = frozenset({"succeeded", "failed"})
 
 
 def _now_iso() -> str:
@@ -61,6 +73,30 @@ class JobSnapshotStore(Protocol):
     def delete(self, key: str) -> None: ...
 
     def items(self) -> list[tuple[str, dict]]: ...
+
+
+class InMemorySnapshotStore:
+    """Job store for one process, used when no shared store is configured."""
+
+    def __init__(self) -> None:
+        self._data: dict[str, dict] = {}
+        self._lock = Lock()
+
+    def put(self, key: str, value: dict) -> None:
+        with self._lock:
+            self._data[key] = value
+
+    def get(self, key: str) -> dict | None:
+        with self._lock:
+            return self._data.get(key)
+
+    def delete(self, key: str) -> None:
+        with self._lock:
+            self._data.pop(key, None)
+
+    def items(self) -> list[tuple[str, dict]]:
+        with self._lock:
+            return list(self._data.items())
 
 
 @dataclass
@@ -183,6 +219,10 @@ class SimulationJobManager:
 
         return record.snapshot()
 
+    def sweep(self) -> None:
+        """Delete expired jobs without submitting or reading one."""
+        self._cleanup()
+
     def get(self, job_id: str) -> SimulationJobStatus | None:
         self._cleanup()
         snapshot = self._get_snapshot(job_id)
@@ -268,7 +308,12 @@ class SimulationJobManager:
     def _get_snapshot(self, job_id: str) -> SimulationJobStatus | None:
         if self._snapshot_store is None:
             return None
-        data = self._snapshot_store.get(self._snapshot_key(job_id))
+        key = self._snapshot_key(job_id)
+        data = self._snapshot_store.get(key)
+        # Only outside workers send heartbeats, and only they can die without
+        # taking this process with them.
+        if data and self._external_runner is not None:
+            data = _end_lost_job(self._snapshot_store, key, data)
         return SimulationJobStatus.model_validate(data) if data else None
 
     def _cleanup(self) -> None:
@@ -566,7 +611,12 @@ class CoreJobManager:
     def _get_snapshot(self, job_id: str) -> EngineJobStatus | None:
         if self._snapshot_store is None:
             return None
-        data = self._snapshot_store.get(self._snapshot_key(job_id))
+        key = self._snapshot_key(job_id)
+        data = self._snapshot_store.get(key)
+        # Only outside workers send heartbeats, and only they can die without
+        # taking this process with them.
+        if data and self._external_runner is not None:
+            data = _end_lost_job(self._snapshot_store, key, data)
         return EngineJobStatus.model_validate(data) if data else None
 
     def _cleanup(self) -> None:
@@ -701,17 +751,106 @@ def _sweep_snapshots(
             store.delete(key)
 
 
-def _merge_snapshot(
-    store: JobSnapshotStore,
-    key: str,
-    model_cls,
-    fallback: dict,
-    updates: dict,
-) -> None:
-    current = store.get(key) or fallback
-    payload = model_cls.model_validate(current).model_dump(mode="json")
-    payload.update(updates)
-    store.put(key, payload)
+def _lost_job_error(snapshot: dict, now: datetime) -> str | None:
+    """Why a job run by an outside worker will never finish, if it won't."""
+    updated = _parse_timestamp(snapshot.get("updated_at"))
+    if updated is None:
+        return None
+    silence = (now - updated).total_seconds()
+    status = snapshot.get("status")
+    if status == "running" and silence > WORKER_SILENCE_LIMIT_SECONDS:
+        return (
+            "The calculation stopped before it finished. The server stops any "
+            "that runs for 15 minutes. Please try again, with a shorter plan if "
+            "this keeps happening."
+        )
+    if status == "queued" and silence > QUEUE_LIMIT_SECONDS:
+        return (
+            "The calculation waited too long to start because the service is "
+            "busy. Please try again in a few minutes."
+        )
+    return None
+
+
+def _end_lost_job(store: JobSnapshotStore, key: str, snapshot: dict) -> dict:
+    """Record a job whose worker died as failed, and return its snapshot.
+
+    The failure is stored, not just reported, so that every container gives
+    the same answer and a worker that turns up late sees its job has ended.
+    """
+    if _lost_job_error(snapshot, datetime.now(UTC)) is None:
+        return snapshot
+    # The worker may have written since. The store has no compare-and-set, so
+    # this narrows the race rather than closing it.
+    snapshot = store.get(key) or snapshot
+    error = _lost_job_error(snapshot, datetime.now(UTC))
+    if error is None:
+        return snapshot
+    now = _now_iso()
+    ended = {
+        **snapshot,
+        "status": "failed",
+        "message": "Failed",
+        "error": error,
+        "updated_at": now,
+        "completed_at": now,
+    }
+    store.put(key, ended)
+    return ended
+
+
+class _JobEnded(Exception):
+    """The job already has its final state, so this worker should stop."""
+
+
+@contextmanager
+def _worker_job(
+    store: JobSnapshotStore, key: str, model_cls, fallback: dict
+) -> Iterator[Callable[..., None]]:
+    """Report one job from an outside worker, and yield the update function.
+
+    Sends heartbeats until the block ends, records an error raised in it as
+    the job's failure, and stops the block quietly if the job has ended
+    already. An interrupt (preemption, or the time limit) is not recorded:
+    after a preemption the same input restarts in another worker.
+    """
+    lock = Lock()
+    stopped = Event()
+
+    def update(**updates: object) -> None:
+        # The heartbeat and the simulation both read, change and write.
+        with lock:
+            current = store.get(key) or fallback
+            if current.get("status") in FINISHED_STATES:
+                raise _JobEnded
+            payload = model_cls.model_validate(current).model_dump(mode="json")
+            store.put(key, {**payload, **updates, "updated_at": _now_iso()})
+
+    def beat() -> None:
+        while not stopped.wait(WORKER_HEARTBEAT_SECONDS):
+            try:
+                update()
+            except _JobEnded:
+                return
+            except Exception:
+                logger.exception("Job heartbeat failed")
+
+    heartbeat = Thread(target=beat, name="job-heartbeat", daemon=True)
+    try:
+        heartbeat.start()
+        yield update
+    except _JobEnded:
+        logger.warning("Job %s had already ended; its worker stopped", key)
+    except Exception as exc:
+        with suppress(_JobEnded):
+            update(
+                status="failed",
+                message="Failed",
+                error=_safe_error(exc),
+                completed_at=_now_iso(),
+            )
+    finally:
+        stopped.set()
 
 
 def run_simulation_job_to_store(
@@ -719,8 +858,13 @@ def run_simulation_job_to_store(
     params: SimulationInput,
     snapshot_store: JobSnapshotStore,
     snapshot_prefix: str = "simulation:",
+    summary_only: bool = False,
 ) -> None:
-    """Execute a legacy simulation job and persist status to a shared store."""
+    """Execute a legacy simulation job and persist status to a shared store.
+
+    ``summary_only`` leaves the yearly paths and the year table out of the
+    stored result, for callers that read only its totals.
+    """
     key = f"{snapshot_prefix}{job_id}"
     now = _now_iso()
     fallback = SimulationJobStatus(
@@ -735,17 +879,8 @@ def run_simulation_job_to_store(
         updated_at=now,
     ).model_dump(mode="json")
 
-    def update(**updates: object) -> None:
-        _merge_snapshot(
-            snapshot_store,
-            key,
-            SimulationJobStatus,
-            fallback,
-            {**updates, "updated_at": _now_iso()},
-        )
-
-    update(status="running", message="Starting simulation")
-    try:
+    with _worker_job(snapshot_store, key, SimulationJobStatus, fallback) as update:
+        update(status="running", message="Starting simulation")
         simulator = MonteCarloSimulator(params)
         for event in simulator.run_with_progress():
             if event["type"] == "progress":
@@ -759,25 +894,20 @@ def run_simulation_job_to_store(
                 )
             elif event["type"] == "complete":
                 result = SimulationResult.model_validate(event["result"])
-                completed_at = _now_iso()
+                if summary_only:
+                    result = result.model_copy(
+                        update={"percentile_paths": {}, "year_breakdown": []}
+                    )
                 update(
                     status="succeeded",
                     current_year=params.max_age - params.current_age,
                     progress=1,
                     message="Complete",
                     result=result.model_dump(mode="json"),
-                    completed_at=completed_at,
+                    completed_at=_now_iso(),
                 )
                 return
         raise RuntimeError("Simulation job did not produce a result")
-    except Exception as exc:
-        completed_at = _now_iso()
-        update(
-            status="failed",
-            message="Failed",
-            error=_safe_error(exc),
-            completed_at=completed_at,
-        )
 
 
 def run_core_job_to_store(
@@ -807,17 +937,8 @@ def run_core_job_to_store(
         updated_at=now,
     ).model_dump(mode="json")
 
-    def update(**updates: object) -> None:
-        _merge_snapshot(
-            snapshot_store,
-            key,
-            EngineJobStatus,
-            fallback,
-            {**updates, "updated_at": _now_iso()},
-        )
-
-    update(status="running", progress=0.01, message="Starting core engine")
-    try:
+    with _worker_job(snapshot_store, key, EngineJobStatus, fallback) as update:
+        update(status="running", progress=0.01, message="Starting core engine")
         if scenario.engine == "us_retirement":
             from eggnest.core.us_retirement import build_us_retirement_result
 
@@ -838,14 +959,13 @@ def run_core_job_to_store(
                     result = build_us_retirement_result(
                         scenario, params, simulation_result
                     )
-                    completed_at = _now_iso()
                     update(
                         status="succeeded",
                         progress=1,
                         current_year=params.max_age - params.current_age,
                         message="Complete",
                         result=result.model_dump(mode="json"),
-                        completed_at=completed_at,
+                        completed_at=_now_iso(),
                     )
                     return
             raise RuntimeError("Core job did not produce a result")
@@ -854,19 +974,10 @@ def run_core_job_to_store(
 
         update(status="running", progress=0.25, message="Running core engine")
         result = run_core_scenario(scenario)
-        completed_at = _now_iso()
         update(
             status="succeeded",
             progress=1,
             message="Complete",
             result=result.model_dump(mode="json"),
-            completed_at=completed_at,
-        )
-    except Exception as exc:
-        completed_at = _now_iso()
-        update(
-            status="failed",
-            message="Failed",
-            error=_safe_error(exc),
-            completed_at=completed_at,
+            completed_at=_now_iso(),
         )

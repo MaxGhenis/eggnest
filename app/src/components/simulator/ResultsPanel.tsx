@@ -38,6 +38,8 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
 
   const result = simulation.result!;
   const hasTenYearHorizon = result.percentile_paths.p50.length > 10;
+  // A share of nothing has no meaning; the API sends 0.
+  const hasStartingPortfolio = result.percentile_paths.p50[0] !== 0;
   const { annuityResult, selectedYearIndex, setSelectedYearIndex } = simulation;
 
   const interpretation = useMemo(() => getSuccessRateInterpretation(result.success_rate), [result.success_rate]);
@@ -89,8 +91,8 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
         </div>
         <div className="metric-card">
           <div className="text-[0.65rem] font-semibold uppercase tracking-wider text-[var(--color-text-light)]">Withdrawal rate</div>
-          <div className="mt-1.5 text-2xl font-bold tabular-nums text-[var(--color-text)]">{result.initial_withdrawal_rate.toFixed(1)}%</div>
-          <div className="mt-1 text-xs text-[var(--color-text-muted)]">From portfolio in year 1</div>
+          <div className="mt-1.5 text-2xl font-bold tabular-nums text-[var(--color-text)]">{hasStartingPortfolio ? `${result.initial_withdrawal_rate.toFixed(1)}%` : "—"}</div>
+          <div className="mt-1 text-xs text-[var(--color-text-muted)]">{hasStartingPortfolio ? "From portfolio in year 1" : "No starting portfolio"}</div>
         </div>
         <div className="metric-card">
           <div className="text-[0.65rem] font-semibold uppercase tracking-wider text-[var(--color-text-light)]">Median final</div>
@@ -131,14 +133,17 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
       <StateComparison params={params} stateComparisonResult={comparisons.stateComparisonResult}
         isComparingStates={comparisons.isComparingStates} selectedCompareStates={comparisons.selectedCompareStates}
         onCompareStates={comparisons.handleCompareStates} onToggleCompareState={comparisons.toggleCompareState}
-        onResetComparison={() => { comparisons.setStateComparisonResult(null); comparisons.setSelectedCompareStates([]); }} />
+        options={comparisons.stateComparisonOptions} error={comparisons.stateComparisonError}
+        onResetComparison={() => { comparisons.resetStateComparison(); comparisons.setSelectedCompareStates([]); }} />
 
       <SSTimingComparison ssTimingResult={comparisons.ssTimingResult} isComparingSSTiming={comparisons.isComparingSSTiming}
         birthYear={comparisons.birthYear} setBirthYear={comparisons.setBirthYear} piaMonthly={comparisons.piaMonthly} setPiaMonthly={comparisons.setPiaMonthly}
-        onCompare={comparisons.handleCompareSSTimings} onReset={() => comparisons.setSSTimingResult(null)} />
+        options={comparisons.ssTimingOptions} error={comparisons.ssTimingError}
+        onCompare={comparisons.handleCompareSSTimings} onReset={comparisons.resetSSTiming} />
 
       <AllocationComparison allocationResult={comparisons.allocationResult} isComparingAllocations={comparisons.isComparingAllocations}
-        onCompare={comparisons.handleCompareAllocations} onReset={() => comparisons.setAllocationResult(null)} />
+        options={comparisons.allocationOptions} error={comparisons.allocationError}
+        onCompare={comparisons.handleCompareAllocations} onReset={comparisons.resetAllocations} />
 
       {result.median_depletion_age && (
         <div className="flex gap-3 rounded-[var(--radius-md)] border border-[var(--color-warning)] bg-[var(--color-warning-light)] p-4 text-sm">
@@ -219,7 +224,7 @@ function DetailRow({ label, value, highlight }: { label: string; value: string; 
   );
 }
 
-function YearDetailPanel({ year, selectedYearIndex, totalYears, onClose, onPrevious, onNext }: {
+export function YearDetailPanel({ year, selectedYearIndex, totalYears, onClose, onPrevious, onNext }: {
   year: SimulationResult["year_breakdown"][0]; selectedYearIndex: number; totalYears: number;
   onClose: () => void; onPrevious: () => void; onNext: () => void;
 }) {
@@ -254,7 +259,8 @@ function YearDetailPanel({ year, selectedYearIndex, totalYears, onClose, onPrevi
           <DetailRow label="Federal tax" value={formatCurrency(year.federal_tax)} />
           <DetailRow label="State tax" value={formatCurrency(year.state_tax)} />
           <DetailRow label="Total tax" value={formatCurrency(year.total_tax)} highlight />
-          <DetailRow label="Effective rate" value={`${(year.effective_tax_rate * 100).toFixed(1)}%`} />
+          <DetailRow label="Tax rate" value={`${(year.effective_tax_rate * 100).toFixed(1)}%`} />
+          <p className="mt-1 text-xs text-[var(--color-text-light)]">Tax as a share of income plus withdrawals</p>
         </div>
       </div>
       <div className="mt-4 flex justify-between">
@@ -308,6 +314,11 @@ export function TaxSummary({ result, state }: { result: SimulationResult; state:
           </div>
         ))}
       </div>
+      {result.net_withdrawn_median != null && (
+        <p className="mt-3 text-xs text-[var(--color-text-light)]">
+          Each year&apos;s tax comes out of that year&apos;s withdrawals first. Wages and other income pay any tax the withdrawals can&apos;t.
+        </p>
+      )}
       <p className="mt-3 text-xs text-[var(--color-text-light)]">
         Tax calculations powered by PolicyEngine-US for accurate federal and {state} state taxes.
       </p>
@@ -315,7 +326,7 @@ export function TaxSummary({ result, state }: { result: SimulationResult; state:
   );
 }
 
-function YearBreakdownTable({ result }: { result: SimulationResult }) {
+export function YearBreakdownTable({ result }: { result: SimulationResult }) {
   return (
     <div className={sectionCls}>
       <details>
@@ -325,7 +336,7 @@ function YearBreakdownTable({ result }: { result: SimulationResult }) {
         </summary>
         <div className="mt-4 overflow-x-auto">
           <table className="w-full table-auto-style">
-            <thead><tr><th>Age</th><th>Start</th><th>Income</th><th>Withdrawal</th><th>Taxes</th><th>Rate</th><th>End</th></tr></thead>
+            <thead><tr><th>Age</th><th>Start</th><th>Income</th><th>Withdrawal</th><th>Taxes</th><th>Tax rate</th><th>End</th></tr></thead>
             <tbody>
               {result.year_breakdown.map((year) => (
                 <tr key={year.year_index}>
@@ -341,6 +352,9 @@ function YearBreakdownTable({ result }: { result: SimulationResult }) {
             </tbody>
           </table>
         </div>
+        <p className="mt-3 text-xs text-[var(--color-text-light)]">
+          Tax rate is tax as a share of income plus withdrawals.
+        </p>
       </details>
     </div>
   );

@@ -25,7 +25,6 @@ IMAGE_PACKAGES = (
     "click==8.3.1",
     "decorator==5.2.1",
     "defusedxml==0.7.1",
-    "dpath==2.2.0",
     "et-xmlfile==2.0.0",
     "executing==2.2.1",
     "fastapi==0.123.10",
@@ -67,9 +66,9 @@ IMAGE_PACKAGES = (
     "pexpect==4.9.0",
     "plotly==5.24.1",
     "pluggy==1.6.0",
-    "policyengine-core==3.37.2",
+    "policyengine-core==3.49.43",
     "policyengine-uk-compiled==0.20.0",
-    "policyengine-us==2.145.6",
+    "policyengine-us==2.239.25",
     "prompt-toolkit==3.0.52",
     "psutil==6.1.1",
     "ptyprocess==0.7.0",
@@ -92,7 +91,6 @@ IMAGE_PACKAGES = (
     "sortedcontainers==2.4.0",
     "spm-calculator==1.1.0",
     "stack-data==0.6.3",
-    "standard-imghdr==3.13.0",
     "starlette==0.50.0",
     "tables==3.11.1",
     "tenacity==9.1.2",
@@ -109,7 +107,6 @@ IMAGE_PACKAGES = (
     "watchfiles==1.1.1",
     "wcwidth==0.2.14",
     "websockets==15.0.1",
-    "wheel==0.45.1",
 )
 
 # The Axiom rules engine and rulespec-uk, at the versions CI tests: the UK
@@ -188,6 +185,32 @@ def run_simulation_job_worker(job_id: str, params_payload: dict):
     )
 
 
+# Comparisons start a worker per option. Their own container cap bounds what
+# they can cost and keeps them from holding up run_simulation_job_worker.
+@app.function(
+    image=image,
+    cpu=4.0,
+    memory=8192,
+    timeout=900,
+    max_containers=20,
+    scaledown_window=60,
+)
+def run_comparison_option_worker(job_id: str, params_payload: dict):
+    _prepare_imports()
+
+    from eggnest.comparison_jobs import OPTION_PREFIX
+    from eggnest.models import SimulationInput
+    from eggnest.simulation_jobs import run_simulation_job_to_store
+
+    run_simulation_job_to_store(
+        job_id,
+        SimulationInput.model_validate(params_payload),
+        ModalDictJobSnapshotStore(job_statuses),
+        snapshot_prefix=OPTION_PREFIX,
+        summary_only=True,
+    )
+
+
 @app.function(
     image=image,
     cpu=4.0,
@@ -233,6 +256,10 @@ def fastapi_app():
         core_runner=lambda job_id, scenario: run_core_job_worker.spawn(
             job_id,
             scenario.model_dump(mode="json"),
+        ),
+        comparison_runner=lambda job_id, params: run_comparison_option_worker.spawn(
+            job_id,
+            params.model_dump(mode="json"),
         ),
     )
 

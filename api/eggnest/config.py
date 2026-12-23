@@ -28,6 +28,12 @@ class Settings(BaseSettings):
     simulation_job_ttl_seconds: int = 3_600
     simulation_job_max_records: int = 100
 
+    # Background comparisons run one job per option. Each finished option
+    # keeps only its totals, so many can be stored.
+    comparison_option_max_records: int = 1_000
+    comparison_max_active_per_caller: int = 4
+    comparison_max_active_options: int = 60
+
     # CORS — production origins only; localhost is handled via regex in main.py
     cors_origins: list[str] = [
         "https://app.eggnest.co",

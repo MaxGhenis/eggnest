@@ -12,6 +12,8 @@ Invariants, on continuous piecewise-linear series:
   tolerance and stop short of the break at their far end, so two changes of
   rate less than three intervals apart (one inside the other's span) still
   each get their own edge.
+- A tolerance can differ by draw, so rounding that grows with the draw hides
+  no change of rate at small draws.
 
 pin_changes, on a series rounded to the cent (the UK income tax's shape),
 with three more evaluations at most:
@@ -175,6 +177,35 @@ def test_kinks_of_a_second_series_are_placed_too(case, tolerance):
         draws, [(0.2 * draws, 2.0), (_line(draws, kinks, rates), tolerance)]
     )
     _assert_each_kink_has_an_edge(edges, real)
+
+
+@given(kinked(), st.sampled_from([0.5, 2.0, 60.0]))
+def test_one_tolerance_a_draw_does_what_one_for_all_does(case, tolerance):
+    draws, kinks, rates = case
+    values = _line(draws, kinks, rates)
+    middle = len(draws) // 2
+    jumps = [(float(draws[middle]), float(draws[middle + 1]))]
+    each = np.full(len(draws), tolerance)
+    for cut in ([], jumps):
+        assert edges_between_jumps(
+            draws, [(values, each)], cut, 1.0
+        ) == edges_between_jumps(draws, [(values, tolerance)], cut, 1.0)
+
+
+def test_a_coarse_tolerance_at_large_draws_leaves_small_draws_exact():
+    """A tax with four small changes of rate below $15,000, rounded at each
+    draw to four times the spacing of 32-bit floats there. The rounding looks
+    like changes of rate to a $2 tolerance, and an $8 one misses the changes."""
+    draws = _grid(40_000.0, 250.0, 25_000_000.0, 100_000.0)
+    kinks = [10_100.0, 11_350.0, 12_600.0, 13_850.0]
+    spacing = np.spacing(draws.astype(np.float32)).astype(float)
+    tax = _line(draws, kinks, [0.27, 0.28, 0.29, 0.30, 0.31])
+    tax = np.where(spacing >= 1.0, np.round(tax / (4 * spacing)) * 4 * spacing, tax)
+
+    right = pytest.approx([0.0, *kinks, 25_000_000.0], abs=1.0)
+    assert band_edges(draws, [(tax, np.maximum(2.0, 4 * spacing))]) == right
+    assert len(band_edges(draws, [(tax, 2.0)])) > 6
+    assert len(band_edges(draws, [(tax, 8.0)])) < 6
 
 
 def _cents(values: np.ndarray) -> np.ndarray:
