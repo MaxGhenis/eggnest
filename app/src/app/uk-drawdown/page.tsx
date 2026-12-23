@@ -3,12 +3,13 @@
 import { IconAlertTriangle, IconInfoCircle } from "@tabler/icons-react";
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { ResultAnnouncement } from "../../components/drawdown/ResultAnnouncement";
+import { useDrawdownRun } from "../../components/drawdown/useDrawdownRun";
 import { DrawdownCurve } from "../../components/uk/DrawdownCurve";
 import { DrawdownForm } from "../../components/uk/DrawdownForm";
 import { PoundLadder } from "../../components/uk/PoundLadder";
 import { PoundSplitBar, PoundSplitLegend } from "../../components/uk/PoundSplitBar";
-import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 import {
   runUKDrawdownYear,
   type DrawdownCitation,
@@ -16,6 +17,7 @@ import {
   type UKDrawdownRun,
   type UKDrawdownYearInput,
 } from "../../lib/api-uk-drawdown";
+import { resultIsStale, sameDraw, turningPoints, wideEnough } from "../../lib/drawdown";
 import { citationLabel } from "../../lib/uk-benefits";
 import {
   EXAMPLE_INPUTS,
@@ -23,10 +25,12 @@ import {
   LOCKED_POT_MESSAGE,
   chartTop,
   comparedWithNoDraw,
+  describeBalanceLeft,
   describeNextStep,
+  drawPounds,
   drawStep,
   emptySourceMessage,
-  failureMessage,
+  guaranteeCreditEnds,
   headline,
   inputProblem,
   inputsToSend,
@@ -53,7 +57,8 @@ function longDate(iso: string): string {
 }
 
 function money(value: number): string {
-  return Math.round(value) === 0 ? pounds(0) : `−${pounds(value)}`;
+  const amount = pounds(value);
+  return amount === pounds(0) ? amount : `−${amount}`;
 }
 
 function YearLedger({
@@ -68,7 +73,7 @@ function YearLedger({
   const columns = chosen.draw > 0 ? [none, chosen] : [none];
   const rows: [string, (column: DrawdownOutcome) => string][] = [
     ["Income before you draw", () => pounds(income)],
-    ["Money you draw", (column) => pounds(column.draw)],
+    ["Money you draw", (column) => drawPounds(column.draw)],
     ["Pension Credit", (column) => pounds(column.pension_credit)],
     ["Income tax", (column) => money(column.income_tax)],
     ...(none.employee_ni || chosen.employee_ni
@@ -86,7 +91,7 @@ function YearLedger({
           <td />
           {columns.map((column) => (
             <th key={column.draw} scope="col" className="pb-1 pl-4 font-normal">
-              {column.draw > 0 ? `Draw ${pounds(column.draw)}` : "Draw nothing"}
+              {column.draw > 0 ? `Draw ${drawPounds(column.draw)}` : "Draw nothing"}
             </th>
           ))}
         </tr>
@@ -121,7 +126,8 @@ function YearLedger({
   );
 }
 
-function PensionCreditWorking({ run, deferred }: { run: UKDrawdownRun; deferred: boolean }) {
+/** The weekly working DWP's Pension Credit rests on, at the draw the API answered for. */
+function PensionCreditWorking({ run, inputs }: { run: UKDrawdownRun; inputs: UKDrawdownYearInput }) {
   const working = run.result.pension_credit_working;
   if (working.status === "under_qualifying_age") {
     if (reachesPensionCreditAgeAfterTaxYear(working.qualifying_date)) {
@@ -142,12 +148,20 @@ function PensionCreditWorking({ run, deferred }: { run: UKDrawdownRun; deferred:
     );
   }
   const rows: [string, number][] = [
-    [deferred ? "State Pension you could claim" : "State Pension", working.state_pension],
+    [
+      inputs.state_pension_deferred ? "State Pension you could claim" : "State Pension",
+      working.state_pension,
+    ],
     ["Other pensions and annuities", working.other_pension_income],
-    ["Earnings above £5 a week", working.earnings_counted],
+    [
+      inputs.employment_ends
+        ? "Earnings in the first week we count, after their tax, less £5"
+        : "Earnings after their tax, less £5 a week",
+      working.earnings_counted,
+    ],
     ["Regular withdrawals from your pot", working.regular_pot_income],
     ["Income DWP assumes your pot could also pay", working.notional_pot_income],
-    ["Less tax on that income", -working.tax_deducted],
+    ["Less tax on your pensions", -working.tax_deducted],
   ];
   const yieldUsed = run.result.assumptions.gilt_yield_percent_used;
   return (
@@ -155,8 +169,7 @@ function PensionCreditWorking({ run, deferred }: { run: UKDrawdownRun; deferred:
       {working.eligible_weeks < 52 && (
         <p className="mb-3">
           You reach Pension Credit age on {longDate(working.qualifying_date)}, so we count{" "}
-          {working.eligible_weeks} of the year’s 52 weeks. DWP pays from your first full benefit
-          week, which turns on your payday, so its count can be a week more or less.
+          {working.eligible_weeks} of the year’s 52 weeks.
         </p>
       )}
       <table className="w-full max-w-md border-collapse tabular-nums">
@@ -203,6 +216,13 @@ function PensionCreditWorking({ run, deferred }: { run: UKDrawdownRun; deferred:
           </tr>
         </tbody>
       </table>
+      {inputs.employment_ends && working.earnings_counted > 0 && (
+        <p className="mt-3">
+          We count your pay by the days you work in each week, up to{" "}
+          {longDate(inputs.employment_ends)}. So your last week can count less than the first, and
+          the weeks after it count none.
+        </p>
+      )}
       {working.annual_annuity_income > 0 && working.annuity_income_per_1000 !== null && (
         <p className="mt-3">
           DWP assumes an untouched pot pays the annuity it could buy. For your pot that comes to{" "}
@@ -235,6 +255,7 @@ function CitationList({ citations }: { citations: DrawdownCitation[] }) {
   );
 }
 
+/** The API's own rows at each band edge and at the draw, never a figure read off a line. */
 function TurningPoints({
   run,
   draw,
@@ -242,9 +263,7 @@ function TurningPoints({
   run: UKDrawdownRun;
   draw: number;
 }) {
-  const amounts = [
-    ...new Set([...run.result.bands.flatMap((band) => [band.draw_from, band.draw_to]), draw]),
-  ].sort((a, b) => a - b);
+  const rows = turningPoints(run.result.sweep, run.result.bands, draw);
   return (
     <details>
       <summary className="cursor-pointer font-medium">See the turning points as a table</summary>
@@ -267,19 +286,16 @@ function TurningPoints({
             </tr>
           </thead>
           <tbody>
-            {amounts.map((amount) => {
-              const row = outcomeAt(run.result.sweep, amount);
-              return (
-                <tr key={amount} className="border-t border-[var(--color-border)]">
-                  <th scope="row" className="py-1 text-left font-normal">
-                    {pounds(row.draw)}
-                  </th>
-                  <td>{pounds(row.money_to_spend)}</td>
-                  <td>{pounds(row.income_tax + row.employee_ni)}</td>
-                  <td>{pounds(row.pension_credit)}</td>
-                </tr>
-              );
-            })}
+            {rows.map((row) => (
+              <tr key={row.draw} className="border-t border-[var(--color-border)]">
+                <th scope="row" className="py-1 text-left font-normal">
+                  {drawPounds(row.draw)}
+                </th>
+                <td>{pounds(row.money_to_spend)}</td>
+                <td>{pounds(row.income_tax + row.employee_ni)}</td>
+                <td>{pounds(row.pension_credit)}</td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
@@ -304,7 +320,7 @@ function Results({
   const balance = sourceBalance(inputs);
   const sweepTop = result.sweep[result.sweep.length - 1].draw;
   const top = chartTop(sweepTop, balance, inputs.draw_amount);
-  const chosen = outcomeAt(result.sweep, inputs.draw_amount);
+  const chosen = outcomeAt(result.sweep, inputs.draw_amount, result.bands);
   const none = result.with_no_draw;
   const next = locked
     ? null
@@ -312,7 +328,11 @@ function Results({
         result.sweep,
         inputs.draw_amount,
         Math.min(inputs.draw_amount + NEXT_STEP, balance),
+        result.bands,
       );
+  // The weekly working is the API's at the draw it answered for, so it waits
+  // for the answer at a new draw.
+  const workingStale = stale || !sameDraw(result.at_chosen_draw.draw, inputs.draw_amount);
   const income =
     result.state_pension_paid +
     inputs.other_pension_income +
@@ -320,7 +340,7 @@ function Results({
     inputs.savings_interest +
     inputs.dividend_income;
   const comparison = comparedWithNoDraw(chosen, none);
-  const creditGone = none.pension_credit >= 1 && chosen.pension_credit < 1;
+  const creditGone = guaranteeCreditEnds(chosen, none);
   const taxCitations = result.income_tax.citations;
   const creditCitations = result.pension_credit.citations;
   const engine = run.sources.find((source) => source.name === "Axiom rules engine");
@@ -328,7 +348,15 @@ function Results({
 
   return (
     <div className={`min-w-0 space-y-10 ${stale ? "opacity-60" : ""}`} aria-busy={stale}>
-      <section aria-live="polite">
+      <ResultAnnouncement
+        text={headline(
+          result.draw_source,
+          result.at_chosen_draw.draw,
+          result.at_chosen_draw.money_to_spend,
+          result.tax_year_label,
+        )}
+      />
+      <section>
         <p className="font-[var(--font-display)] text-[clamp(1.85rem,1.3rem+1.9vw,2.85rem)] leading-[1.12]">
           {headline(inputs.draw_source, inputs.draw_amount, chosen.money_to_spend, result.tax_year_label)}
         </p>
@@ -340,8 +368,9 @@ function Results({
               size={20}
               className="mt-0.5 shrink-0 text-[var(--color-warning-text)]"
             />
-            You’d lose Pension Credit altogether at this draw. If you get Housing Benefit or Council
-            Tax Reduction, those can fall too, and we leave them out.
+            You’d get no Guarantee Credit, the part of Pension Credit we work out, at this draw. If
+            you get Housing Benefit or Council Tax Reduction, those can fall too, and we leave them
+            out.
           </p>
         )}
         <a
@@ -358,6 +387,7 @@ function Results({
         <div>
           <DrawdownCurve
             sweep={result.sweep}
+            bands={result.bands}
             draw={Math.min(inputs.draw_amount, top)}
             top={top}
             step={drawStep(top)}
@@ -375,15 +405,14 @@ function Results({
           <YearLedger income={income} chosen={chosen} none={none} />
           {balance > 0 && (
             <p className="mt-2 text-[0.95rem] text-[var(--color-text-muted)]">
-              {pounds(balance - inputs.draw_amount)} stays in this pot after your draw, before any
-              growth.
+              {describeBalanceLeft(inputs)}
             </p>
           )}
         </div>
-        {next && (
+        {wideEnough(next) && (
           <div>
             <h2 className="font-[var(--font-display)] text-2xl">
-              Your next {pounds(next.draw_to - next.draw_from)}
+              Your next {drawPounds(next.draw_to - next.draw_from)}
             </h2>
             <div className="mt-3">
               <PoundSplitBar split={splitPence(next)} />
@@ -397,15 +426,24 @@ function Results({
       </section>
 
       {!locked && result.bands.length > 0 && (
-        <PoundLadder bands={result.bands} draw={inputs.draw_amount} balance={balance} />
+        <PoundLadder
+          bands={result.bands}
+          sweep={result.sweep}
+          draw={inputs.draw_amount}
+          balance={balance}
+        />
       )}
 
-      <section aria-labelledby="working-heading">
+      <section
+        aria-labelledby="working-heading"
+        aria-busy={workingStale}
+        className={workingStale && !stale ? "opacity-60" : undefined}
+      >
         <h2 id="working-heading" className="font-[var(--font-display)] text-2xl">
           What DWP counts each week
         </h2>
         <div className="mt-3">
-          <PensionCreditWorking run={run} deferred={inputs.state_pension_deferred} />
+          <PensionCreditWorking run={run} inputs={inputs} />
         </div>
       </section>
 
@@ -462,30 +500,9 @@ function Results({
 
 export default function UKDrawdownPage() {
   const [form, setForm] = useState<UKDrawdownYearInput>(EXAMPLE_INPUTS);
-  const [run, setRun] = useState<{ baseKey: string; data: UKDrawdownRun } | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
-
   const inputs = useMemo(() => inputsToSend(form), [form]);
   const problem = inputProblem(inputs);
-  const key = JSON.stringify(inputs);
-  const baseKey = JSON.stringify({ ...inputs, draw_amount: 0 });
-  const debouncedKey = useDebouncedValue(key, 300);
-
-  useEffect(() => {
-    if (problem || debouncedKey !== key) return;
-    const controller = new AbortController();
-    const sent = JSON.parse(debouncedKey) as UKDrawdownYearInput;
-    runUKDrawdownYear(sent, controller.signal)
-      .then((data) => {
-        setRun({ baseKey: JSON.stringify({ ...sent, draw_amount: 0 }), data });
-        setFailure(null);
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) setFailure(failureMessage(error));
-      });
-    return () => controller.abort();
-  }, [debouncedKey, key, problem, attempt]);
+  const { run, failure, baseKey, retry } = useDrawdownRun(inputs, problem, runUKDrawdownYear);
 
   const update = (change: Partial<UKDrawdownYearInput>) =>
     setForm((current) => ({ ...current, ...change }));
@@ -533,7 +550,7 @@ export default function UKDrawdownPage() {
                 <button
                   type="button"
                   className="mt-3 rounded-[var(--radius-sm)] bg-[var(--color-primary-dark)] px-4 py-2 font-medium text-white"
-                  onClick={() => setAttempt((count) => count + 1)}
+                  onClick={retry}
                 >
                   Try again
                 </button>
@@ -542,11 +559,19 @@ export default function UKDrawdownPage() {
               <Results
                 run={run.data}
                 inputs={inputs}
-                stale={run.baseKey !== baseKey}
+                stale={resultIsStale(
+                  run.baseKey,
+                  baseKey,
+                  run.data.result.sweep,
+                  inputs.draw_amount,
+                  run.data.result.bands,
+                )}
                 onDraw={(draw_amount) => update({ draw_amount })}
               />
             ) : (
-              <p className="text-lg text-[var(--color-text-muted)]">Working out your year</p>
+              <p role="status" className="text-lg text-[var(--color-text-muted)]">
+                Working out your year
+              </p>
             )}
           </div>
         </div>

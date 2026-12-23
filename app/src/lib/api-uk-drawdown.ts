@@ -16,6 +16,8 @@ export interface UKDrawdownYearInput {
   state_pension_deferred: boolean;
   other_pension_income: number;
   employment_income: number;
+  /** The last day of work, inside the tax year; null for a job that runs all year. */
+  employment_ends: string | null;
   savings_interest: number;
   dividend_income: number;
   sipp_balance: number;
@@ -60,6 +62,16 @@ export interface DrawdownSlice {
   to_pension_credit: number;
 }
 
+export interface DrawdownBand extends DrawdownSlice {
+  /**
+   * The one penny where income tax changes all at once, as when a draw takes
+   * income into the higher or additional rate and the Personal Savings
+   * Allowance falls (ITA 2007 s.12B); its rates spread the jump over that
+   * penny.
+   */
+  jump: boolean;
+}
+
 export interface DrawdownMarker {
   kind: DrawMarkerKind;
   draw: number;
@@ -77,9 +89,11 @@ export interface DrawdownPensionCreditWorking {
   /** The weekly rate DWP counts, claimed or deferred. */
   state_pension: number;
   other_pension_income: number;
+  /** In the first eligible week: earnings less the tax they add, less £5; never below 0. */
   earnings_counted: number;
   regular_pot_income: number;
   notional_pot_income: number;
+  /** Income tax on the other income counted: non-savings tax with no earnings. */
   tax_deducted: number;
   deemed_income_first_week: number;
   deemed_income_last_week: number;
@@ -94,8 +108,10 @@ export interface UKDrawdownYearResult {
   pot_left: number;
   /** State Pension paid in the tax year: the rate from State Pension age. */
   state_pension_paid: number;
-  state_pension_age_date: string;
-  minimum_pension_age_date: string;
+  /** Null for anyone born before 6 December 1953, whose State Pension age turned on their sex, which we don't ask. */
+  state_pension_age_date: string | null;
+  /** Null for anyone born before 6 April 1955, who turned 55 before it was the minimum age. */
+  minimum_pension_age_date: string | null;
   income_tax: DrawdownFigure;
   employee_ni: DrawdownFigure;
   pension_credit: DrawdownFigure;
@@ -105,7 +121,7 @@ export interface UKDrawdownYearResult {
   next_1000: DrawdownSlice | null;
   pension_credit_working: DrawdownPensionCreditWorking;
   sweep: DrawdownOutcome[];
-  bands: DrawdownSlice[];
+  bands: DrawdownBand[];
   markers: DrawdownMarker[];
   assumptions: {
     tax_free_fraction_applied: number;

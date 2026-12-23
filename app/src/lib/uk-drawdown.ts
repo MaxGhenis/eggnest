@@ -5,11 +5,26 @@
 
 import type {
   DrawSource,
+  DrawdownBand,
   DrawdownOutcome,
   DrawdownSlice,
   UKDrawdownYearInput,
 } from "./api-uk-drawdown";
-import { ApiError, NetworkError, TimeoutError } from "./api";
+import {
+  bandRangeIn,
+  drawLimitNote as drawLimitNoteIn,
+  joined,
+  ladderRangeIn,
+  ladderRowsOf,
+  moneyIn,
+  pennies,
+  rowAt,
+  stepWords,
+  sweepNoteIn,
+  type MarkedSpan,
+} from "./drawdown";
+
+export { chartTop, drawStep, failureMessage, niceTicks } from "./drawdown";
 
 const wholePounds = new Intl.NumberFormat("en-GB", {
   style: "currency",
@@ -24,13 +39,15 @@ const exactPounds = new Intl.NumberFormat("en-GB", {
   maximumFractionDigits: 2,
 });
 
-export function pounds(value: number): string {
-  return wholePounds.format(Math.round(value) || 0);
-}
-
 export function poundsAndPence(value: number): string {
   return exactPounds.format(value || 0);
 }
+
+/** A result (pounds) and a draw, balance or limit (drawPounds), as moneyIn prints each. */
+export const { result: pounds, draw: drawPounds } = moneyIn(
+  (value) => wholePounds.format(Math.round(value) || 0),
+  poundsAndPence,
+);
 
 /** An axis label: £900, £10k, £1.5m. */
 export function compactPounds(value: number): string {
@@ -40,32 +57,17 @@ export function compactPounds(value: number): string {
   return `£${Math.round(value)}`;
 }
 
-/** The result at any draw, read along the straight line between sweep rows. */
-export function outcomeAt(sweep: DrawdownOutcome[], draw: number): DrawdownOutcome {
-  const first = sweep[0];
-  const last = sweep[sweep.length - 1];
-  if (draw <= first.draw) return first;
-  if (draw >= last.draw) return last;
-  let low = 0;
-  let high = sweep.length - 1;
-  while (high - low > 1) {
-    const middle = (low + high) >> 1;
-    if (sweep[middle].draw <= draw) low = middle;
-    else high = middle;
-  }
-  const a = sweep[low];
-  const b = sweep[high];
-  if (a.draw === draw) return a;
-  const share = (draw - a.draw) / (b.draw - a.draw);
-  const mix = (field: keyof DrawdownOutcome) => a[field] + share * (b[field] - a[field]);
-  return {
-    draw,
-    taxable_draw: mix("taxable_draw"),
-    income_tax: mix("income_tax"),
-    employee_ni: mix("employee_ni"),
-    pension_credit: mix("pension_credit"),
-    money_to_spend: mix("money_to_spend"),
-  };
+/**
+ * The result at any draw, read along the straight line between sweep rows,
+ * or, inside a band the API marks as a jump, on the nearer row's side of it
+ * (rowAt). Either way its figures add up as the API's rows do.
+ */
+export function outcomeAt(
+  sweep: DrawdownOutcome[],
+  draw: number,
+  bands: readonly MarkedSpan[] = [],
+): DrawdownOutcome {
+  return rowAt(sweep, draw, bands);
 }
 
 /** Where the pounds between two draw amounts go. */
@@ -73,9 +75,10 @@ export function sliceBetween(
   sweep: DrawdownOutcome[],
   from: number,
   to: number,
+  bands: readonly MarkedSpan[] = [],
 ): DrawdownSlice | null {
-  const a = outcomeAt(sweep, from);
-  const b = outcomeAt(sweep, to);
+  const a = outcomeAt(sweep, from, bands);
+  const b = outcomeAt(sweep, to, bands);
   const width = b.draw - a.draw;
   if (width <= 0) return null;
   return {
@@ -101,12 +104,6 @@ export function splitPence(slice: DrawdownSlice): PoundSplit {
   return { kept: 100 - tax - lost, tax, lost };
 }
 
-function joined(parts: string[]): string {
-  return parts.length < 2
-    ? (parts[0] ?? "")
-    : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
-}
-
 /** What happens to each extra pound of draw. */
 export function describePound(slice: DrawdownSlice): string {
   const { kept, tax, lost } = splitPence(slice);
@@ -128,19 +125,21 @@ export function describePound(slice: DrawdownSlice): string {
 /** The next step of draw, in pounds. */
 export function describeNextStep(slice: DrawdownSlice): string {
   const width = slice.draw_to - slice.draw_from;
-  const keep = pounds(slice.kept * width);
-  const tax = pounds(slice.to_tax * width);
+  const { money, shows } = stepWords(width, pounds, poundsAndPence);
+  const kept = slice.kept * width;
+  const tax = slice.to_tax * width;
   const change = slice.to_pension_credit * width;
   const parts = [
-    ...(Math.round(slice.to_tax * width) > 0 ? [`pay ${tax} in tax`] : []),
-    ...(Math.round(change) > 0 ? [`lose ${pounds(change)} of Pension Credit`] : []),
-    ...(Math.round(change) < 0 ? [`gain ${pounds(-change)} of Pension Credit`] : []),
+    ...(shows(tax) && tax > 0 ? [`pay ${money(tax)} in tax`] : []),
+    ...(shows(change) && change > 0 ? [`lose ${money(change)} of Pension Credit`] : []),
+    ...(shows(change) && change < 0 ? [`gain ${money(-change)} of Pension Credit`] : []),
   ];
-  const opening = `Draw another ${pounds(width)} and you`;
-  if (slice.kept * width < 0.5) return `${opening} keep nothing: you ${joined(parts)}.`;
-  return parts.length
-    ? `${opening} keep ${keep}: you ${joined(parts)}.`
-    : `${opening} keep all of it.`;
+  const opening = `Draw another ${drawPounds(width)} and you`;
+  if (!parts.length) return `${opening} keep all of it.`;
+  if (!shows(kept)) return `${opening} keep nothing: you ${joined(parts)}.`;
+  return kept > 0
+    ? `${opening} keep ${money(kept)}: you ${joined(parts)}.`
+    : `${opening}’d have ${money(-kept)} less to spend: you ${joined(parts)}.`;
 }
 
 const SOURCE_NAMES: Record<DrawSource, string> = {
@@ -157,7 +156,7 @@ export function headline(
   taxYear: string,
 ): string {
   return draw > 0
-    ? `Draw ${pounds(draw)} from ${SOURCE_NAMES[source]} in ${taxYear} and you’ll have ${pounds(moneyToSpend)} to spend.`
+    ? `Draw ${drawPounds(draw)} from ${SOURCE_NAMES[source]} in ${taxYear} and you’ll have ${pounds(moneyToSpend)} to spend.`
     : `Draw nothing in ${taxYear} and you’ll have ${pounds(moneyToSpend)} to spend.`;
 }
 
@@ -172,56 +171,83 @@ export function comparedWithNoDraw(
   const tax =
     chosen.income_tax + chosen.employee_ni - none.income_tax - none.employee_ni;
   const costs = [
-    ...(Math.round(lost) > 0 ? [`losing ${pounds(lost)} of Pension Credit`] : []),
-    ...(Math.round(lost) < 0 ? [`gaining ${pounds(-lost)} of Pension Credit`] : []),
-    ...(Math.round(tax) > 0 ? [`paying ${pounds(tax)} more in tax`] : []),
+    ...(pennies(lost) > 0 ? [`losing ${pounds(lost)} of Pension Credit`] : []),
+    ...(pennies(lost) < 0 ? [`gaining ${pounds(-lost)} of Pension Credit`] : []),
+    ...(pennies(tax) > 0 ? [`paying ${pounds(tax)} more in tax`] : []),
   ];
   const direction = gain >= 0 ? "more" : "less";
   const lead = `You’d have ${pounds(Math.abs(gain))} ${direction} to spend than if you drew nothing`;
   return costs.length ? `${lead}, after ${joined(costs)}.` : `${lead}.`;
 }
 
+/** Whether the draw ends the Guarantee Credit someone would have with no draw. */
+export function guaranteeCreditEnds(chosen: DrawdownOutcome, none: DrawdownOutcome): boolean {
+  return pennies(none.pension_credit) > 0 && pennies(chosen.pension_credit) === 0;
+}
+
+/** The source as the balance fields count it: one balance for all of someone's pension pots. */
+function balanceName(source: DrawSource): string {
+  return source === "sipp" ? "your pension pots" : SOURCE_NAMES[source];
+}
+
+/** What stays in the source once the draw is out. */
+export function describeBalanceLeft(inputs: UKDrawdownYearInput): string {
+  const left = drawPounds(sourceBalance(inputs) - inputs.draw_amount);
+  return `${left} stays in ${balanceName(inputs.draw_source)} after your draw, before any growth.`;
+}
+
 /** What to do when the chosen source holds nothing to draw. */
 export function emptySourceMessage(source: DrawSource): string {
-  return `Enter how much you have in ${SOURCE_NAMES[source]} to see what you’d keep.`;
+  return `Enter how much you have in ${balanceName(source)} to see what you’d keep.`;
 }
 
-/** A band's draw amounts, in words. The sweep can stop short of a large pot. */
-export function bandRange(bands: DrawdownSlice[], index: number, balance: number): string {
-  const band = bands[index];
-  if (index === 0) return `Up to ${pounds(band.draw_to)}`;
-  if (index === bands.length - 1 && band.draw_to < balance) {
-    return `Above ${pounds(band.draw_from)}`;
-  }
-  return `${pounds(band.draw_from)} to ${pounds(band.draw_to)}`;
+/** A band's draw amounts, in words. */
+export function bandRange(bands: DrawdownSlice[], index: number): string {
+  return bandRangeIn(drawPounds, bands, index);
 }
 
-/** Most draws of interest sit below this, whatever the size of the pot. */
-const CHART_VIEW = 100_000;
-
-export function chartTop(sweepTop: number, balance: number, draw: number): number {
-  return Math.min(sweepTop, Math.max(Math.min(balance, CHART_VIEW), draw * 1.1));
+/** Said under the ladder when the sweep stops short of the balance. */
+export function sweepNote(sweepTop: number, balance: number): string | null {
+  return sweepNoteIn(drawPounds, sweepTop, balance);
 }
 
-export function drawStep(top: number): number {
-  if (top <= 30_000) return 50;
-  if (top <= 120_000) return 100;
-  return 500;
+export type PoundLadderRow = DrawdownBand & {
+  /** A jump the API placed: income tax changes all at once at this penny. */
+  step: boolean;
+};
+
+function sameInPence(a: DrawdownSlice, b: DrawdownSlice): boolean {
+  const x = splitPence(a);
+  const y = splitPence(b);
+  return x.tax === y.tax && x.lost === y.lost;
 }
 
-/** Round axis values across a range; always at least the two ends' worth. */
-export function niceTicks(low: number, high: number, count: number): number[] {
-  if (!(high > low)) return [low];
-  const rough = (high - low) / Math.max(count, 1);
-  const magnitude = 10 ** Math.floor(Math.log10(rough));
-  const step =
-    [1, 2, 2.5, 5, 10].map((m) => m * magnitude).find((candidate) => candidate >= rough) ??
-    10 * magnitude;
-  const ticks: number[] = [];
-  for (let tick = Math.ceil(low / step) * step; tick <= high + step * 1e-9; tick += step) {
-    ticks.push(Math.round(tick * 1e6) / 1e6);
-  }
-  return ticks;
+/**
+ * The API's bands for the ladder: each band the API marks as a jump stands
+ * alone as a step, and neighbours that read the same in whole pence join.
+ */
+export function ladderRows(bands: readonly DrawdownBand[]): PoundLadderRow[] {
+  return ladderRowsOf(bands, sameInPence);
+}
+
+/** A ladder row's draw amounts, in words; a jump by where it falls, to the penny. */
+export function ladderRange(rows: readonly PoundLadderRow[], index: number): string {
+  return ladderRangeIn(drawPounds, rows, index);
+}
+
+/** What changes all at once across a jump. */
+export function describeStep(from: DrawdownOutcome, to: DrawdownOutcome): string {
+  const tax = to.income_tax + to.employee_ni - from.income_tax - from.employee_ni;
+  const credit = to.pension_credit - from.pension_credit;
+  const parts = [
+    ...(Math.round(tax) > 0 ? [`your tax rises by ${pounds(tax)}`] : []),
+    ...(Math.round(tax) < 0 ? [`your tax falls by ${pounds(-tax)}`] : []),
+    ...(Math.round(credit) < 0 ? [`your Pension Credit falls by ${pounds(-credit)}`] : []),
+    ...(Math.round(credit) > 0 ? [`your Pension Credit rises by ${pounds(credit)}`] : []),
+  ];
+  if (!parts.length) return "Your tax changes all at once here.";
+  const sentence = joined(parts);
+  return `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)} all at once.`;
 }
 
 export const FULL_NEW_STATE_PENSION = 12_547.6;
@@ -239,6 +265,7 @@ export const EXAMPLE_INPUTS: UKDrawdownYearInput = {
   state_pension_deferred: false,
   other_pension_income: 0,
   employment_income: 0,
+  employment_ends: null,
   savings_interest: 0,
   dividend_income: 0,
   sipp_balance: 10_000,
@@ -297,8 +324,9 @@ export function potLockedAllYear(inputs: UKDrawdownYearInput): boolean {
   return inputs.draw_source === "sipp" && inputs.birth_date > LAST_BIRTH_FOR_POT;
 }
 
-/** The last day of the 2026/27 tax year. */
-const TAX_YEAR_END = "2027-04-05";
+/** The first and last days of the 2026/27 tax year. */
+export const TAX_YEAR_START = "2026-04-06";
+export const TAX_YEAR_END = "2027-04-05";
 /**
  * The API counts Pension Credit in the 52 weeks from 6 April 2026 that start on
  * or after the qualifying date. The last of them starts on this day.
@@ -316,7 +344,7 @@ export function reachesPensionCreditAgeAfterTaxYear(qualifyingDate: string): boo
 
 /** What the page shows in place of the curve for a pot locked all year. */
 export const LOCKED_POT_MESSAGE =
-  "You turn 55 after this tax year ends on 5 April 2027, so your pension pot can’t pay you a pension or lump sum in 2026/27. Take money from your savings instead to see what you’d keep.";
+  "You don’t reach the usual minimum age for drawing a pension pot by 5 April 2027, when this tax year ends. A protected pension age or ill health can open a pot sooner, but we don’t cover that. Take money from your savings instead to see what you’d keep.";
 
 /** What stops the calculation running, in words someone can act on. */
 export function inputProblem(inputs: UKDrawdownYearInput): string | null {
@@ -326,7 +354,11 @@ export function inputProblem(inputs: UKDrawdownYearInput): string | null {
     return "Enter a date of birth for someone aged 18 to 120 on 6 April 2026.";
   }
   if (inputs.draw_amount > 0 && potLockedAllYear(inputs)) {
-    return "You can’t draw from a pension pot before age 55, and you turn 55 after this tax year ends on 5 April 2027. Draw from your savings, or set the draw to £0.";
+    return "You don’t reach the usual minimum age for drawing a pension pot by 5 April 2027, when this tax year ends. A protected pension age or ill health can open a pot sooner, but we don’t cover that. Draw from your savings, or set the draw to £0.";
+  }
+  const ends = inputs.employment_ends;
+  if (ends !== null && (ends < TAX_YEAR_START || ends > TAX_YEAR_END)) {
+    return "Enter a last day of work from 6 April 2026 to 5 April 2027, or leave it blank.";
   }
   const amounts = [
     inputs.state_pension,
@@ -345,6 +377,16 @@ export function inputProblem(inputs: UKDrawdownYearInput): string | null {
     return "Enter annuity income of £1,000 or less per £1,000 of pot.";
   }
   return null;
+}
+
+/** What the draw field says when it holds more than the chosen source. */
+export function drawLimitNote(inputs: UKDrawdownYearInput): string | null {
+  return drawLimitNoteIn(
+    drawPounds,
+    inputs.draw_amount,
+    sourceBalance(inputs),
+    balanceName(inputs.draw_source),
+  );
 }
 
 /** Keeps the draw inside what the chosen source holds. */
@@ -367,24 +409,8 @@ export function withTaxFreeChoiceInBounds(inputs: UKDrawdownYearInput): UKDrawdo
     : inputs;
 }
 
-/** What the page sends: the draw within the balance and a tax-free choice that applies. */
+/** What the page sends: the draw within the balance, and only choices that apply. */
 export function inputsToSend(inputs: UKDrawdownYearInput): UKDrawdownYearInput {
-  return withDrawInBounds(withTaxFreeChoiceInBounds(inputs));
-}
-
-/** Why a run failed, in words that say what to do next. */
-export function failureMessage(error: unknown): string {
-  if (error instanceof NetworkError) {
-    return "We couldn’t reach the calculator. Check your connection and try again.";
-  }
-  if (error instanceof TimeoutError) {
-    return "The calculator took too long to answer. Try again.";
-  }
-  if (error instanceof ApiError && error.statusCode === 503) {
-    return "The calculator isn’t running right now. Try again later.";
-  }
-  if (error instanceof ApiError && error.statusCode !== undefined) {
-    return "The calculator couldn’t work out this year. Try again, or change a figure.";
-  }
-  return "We couldn’t work this out. Try again.";
+  const sent = withDrawInBounds(withTaxFreeChoiceInBounds(inputs));
+  return sent.employment_income > 0 ? sent : { ...sent, employment_ends: null };
 }

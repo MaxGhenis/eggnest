@@ -15,10 +15,14 @@ import {
   chartTop,
   comparedWithNoDraw,
   compactPounds,
+  describeBalanceLeft,
   describeNextStep,
   describePound,
+  drawLimitNote,
+  drawPounds,
   emptySourceMessage,
   failureMessage,
+  guaranteeCreditEnds,
   headline,
   inputProblem,
   inputsToSend,
@@ -44,8 +48,19 @@ import { ApiError, NetworkError, SimulationError, TimeoutError } from "./api";
 //   whole-pence split adds up to exactly 100p.
 // - The chart always contains the chosen draw, up to the top of the sweep.
 // - The draw never exceeds what the chosen source holds.
+// - The words for a step under £100 give every penny of it a place: what you
+//   keep, pay and lose add up to the step (U7).
+// - The page says Guarantee Credit ends exactly at the draws where the credit
+//   it prints is £0 (U4).
 // Differential: the page reads amounts off the sweep, the API computes them
-// directly; on recorded real-engine runs the two agree.
+// directly; on recorded real-engine runs the two agree at the API's rows. The
+// recorder also asked the engine for the year at draws between rows
+// ("probes"), where the page reads a straight line (uk-page-10). There each
+// figure is within 2p of the engine's, except two that move in steps no band
+// marks, where the line misses by at most half a step: income tax, where the
+// tapered Personal Allowance rounds up to the pound so tax rises in 40p steps
+// (ITA 2007 s.35(3)), and Pension Credit for a draw from savings, whose tariff
+// income rises £1 a week for each £500 or part (SPC Regs 2002 reg 15(6)).
 
 const OTHER_INCOME = 9_360;
 
@@ -201,6 +216,7 @@ describe("recorded real-engine runs", () => {
     {
       inputs: UKDrawdownYearInput;
       envelope: { outputs: { uk_drawdown_year_result: UKDrawdownYearResult }; caveats: string[] };
+      probes: DrawdownOutcome[];
     },
   ][];
 
@@ -240,6 +256,40 @@ describe("recorded real-engine runs", () => {
     expect(read.kept).toBeCloseTo(next!.kept, 5);
     expect(read.to_tax).toBeCloseTo(next!.to_tax, 5);
     expect(read.to_pension_credit).toBeCloseTo(next!.to_pension_credit, 5);
+  });
+
+  it.each(runs.filter(([, run]) => run.probes.length > 0))(
+    "%s: between rows, the page's figures are the engine's",
+    (_name, { inputs, envelope, probes }) => {
+      const { sweep, bands } = envelope.outputs.uk_drawdown_year_result;
+      for (const probe of probes) {
+        const above = sweep.findIndex((row) => row.draw > probe.draw);
+        const [a, b] = [sweep[above - 1], sweep[above]];
+        expect(a.draw).toBeLessThan(probe.draw);
+        const page = outcomeAt(sweep, probe.draw, bands);
+        const off = (key: keyof DrawdownOutcome) => Math.abs(page[key] - probe[key]);
+        const halfStep = (key: keyof DrawdownOutcome) => Math.abs(b[key] - a[key]) / 2;
+        const taxStep = 0.2;
+        const creditStep = inputs.draw_source === "sipp" ? 0 : halfStep("pension_credit");
+        expect(page.draw).toBe(probe.draw);
+        expect(off("taxable_draw")).toBeLessThanOrEqual(0.02);
+        expect(off("employee_ni")).toBeLessThanOrEqual(0.02);
+        expect(off("income_tax")).toBeLessThanOrEqual(0.02 + taxStep);
+        expect(off("pension_credit")).toBeLessThanOrEqual(0.02 + creditStep);
+        expect(off("money_to_spend")).toBeLessThanOrEqual(0.02 + taxStep + creditStep);
+      }
+    },
+  );
+
+  it("holds the Personal Savings Allowance's jumps, and probes for every sweep", () => {
+    const steps = recorded.savings_allowance_steps.envelope.outputs.uk_drawdown_year_result;
+    expect(steps.bands.filter((band) => band.jump).map((band) => band.draw_from)).toEqual([
+      770, 75_640,
+    ]);
+    for (const [name, run] of runs) {
+      const rows = run.envelope.outputs.uk_drawdown_year_result.sweep.length;
+      expect(run.probes.length > 0, name).toBe(rows > 1);
+    }
   });
 
   it.each(runs)("%s: bands agree with the sweep", (_name, { envelope }) => {
@@ -380,24 +430,67 @@ describe("bandRange", () => {
   ];
 
   it("names the first band by its top and the others as ranges", () => {
-    expect(bands.map((_, index) => bandRange(bands, index, 10_000))).toEqual([
+    expect(bands.map((_, index) => bandRange(bands, index))).toEqual([
       "Up to £800",
       "£800 to £3,016",
       "£3,016 to £4,280",
       "£4,280 to £10,000",
     ]);
   });
+});
 
-  it("leaves the last band open when the sweep stops short of the pot", () => {
-    expect(bandRange(bands, 2, 400_000)).toBe("£3,016 to £4,280");
-    expect(bandRange(bands, 3, 400_000)).toBe("Above £4,280");
+describe("guaranteeCreditEnds", () => {
+  // The example draws from a pot month by month. DWP counts £800 a year of
+  // notional pot income already, so each pound past £800 takes a pound of the
+  // £2,216 of credit: it ends at £3,016, and at £3,015.48 pays 52p.
+  const { sweep, with_no_draw } = recorded.example.envelope.outputs.uk_drawdown_year_result;
+  const at = (draw: number) => outcomeAt(sweep, draw);
+
+  it("waits for the last penny of credit to go", () => {
+    expect(at(3_015.48).pension_credit).toBeCloseTo(0.52, 6);
+    expect(pounds(at(3_015.48).pension_credit)).toBe("£0.52");
+    expect(guaranteeCreditEnds(at(3_015.48), with_no_draw)).toBe(false);
+    expect(guaranteeCreditEnds(at(3_016), with_no_draw)).toBe(true);
+  });
+
+  it("says so exactly where the page prints £0 of credit", () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 300_000, max: 303_000 }), (pence) => {
+        const chosen = at(pence / 100);
+        expect(guaranteeCreditEnds(chosen, with_no_draw)).toBe(pounds(chosen.pension_credit) === "£0");
+        expect(guaranteeCreditEnds(chosen, with_no_draw)).toBe(pence >= 301_600);
+      }),
+    );
+  });
+
+  it("has nothing to end for someone with no credit at no draw", () => {
+    const none = { ...with_no_draw, pension_credit: 0 };
+    expect(guaranteeCreditEnds({ ...at(5_000) }, none)).toBe(false);
+  });
+});
+
+describe("what stays in the source", () => {
+  it("speaks of every pension pot, since the form asks for one balance", () => {
+    expect(describeBalanceLeft(EXAMPLE_INPUTS)).toBe(
+      "£7,500 stays in your pension pots after your draw, before any growth.",
+    );
+    expect(
+      describeBalanceLeft({ ...EXAMPLE_INPUTS, draw_source: "isa", isa_balance: 5_000, draw_amount: 770.01 }),
+    ).toBe("£4,229.99 stays in your ISAs after your draw, before any growth.");
+    expect(drawLimitNote({ ...EXAMPLE_INPUTS, draw_amount: 50_000 })).toBe(
+      "You can draw up to £10,000 from your pension pots, so we use £10,000.",
+    );
   });
 });
 
 describe("wording", () => {
   it("formats pounds", () => {
     expect(pounds(12_375.6)).toBe("£12,376");
-    expect(pounds(-0.2)).toBe("£0");
+    expect(pounds(0.52)).toBe("£0.52");
+    expect(pounds(-0.2)).toBe("-£0.20");
+    expect(pounds(-0.002)).toBe("£0");
+    expect(drawPounds(770.01)).toBe("£770.01");
+    expect(drawPounds(2_500)).toBe("£2,500");
     expect(poundsAndPence(9.9)).toBe("£9.90");
     expect(compactPounds(900)).toBe("£900");
     expect(compactPounds(12_500)).toBe("£12.5k");
@@ -434,11 +527,55 @@ describe("wording", () => {
     expect(describeNextStep(slice({ draw_to: 500, kept: 0.85, to_tax: 0.15 }))).toBe(
       "Draw another £500 and you keep £425: you pay £75 in tax.",
     );
+    // 52p of the last credit goes inside a £1,000 step.
+    expect(describeNextStep(slice({ kept: 0.99948, to_pension_credit: 0.00052 }))).toBe(
+      "Draw another £1,000 and you keep £999: you lose £0.52 of Pension Credit.",
+    );
+    // The Personal Savings Allowance falls inside the step (ITA 2007 s.12B).
+    expect(describeNextStep(slice({ draw_to: 100, kept: -0.2, to_tax: 1.2 }))).toBe(
+      "Draw another £100 and you’d have £20 less to spend: you pay £120 in tax.",
+    );
+  });
+
+  it("describes the last pounds of a pot to the penny", () => {
+    // U7: from £9,998.60 of £10,000 at 15p in the pound (20% of the taxable
+    // three quarters), £1.40 splits into £1.19 and 21p. The page read "keep
+    // £1: you ." with nothing after "you".
+    expect(describeNextStep(slice({ draw_from: 9_998.6, draw_to: 10_000, kept: 0.85, to_tax: 0.15 }))).toBe(
+      "Draw another £1.40 and you keep £1.19: you pay £0.21 in tax.",
+    );
+  });
+
+  it("accounts for every penny of a step under £100, and never trails off", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 100, max: 9_999 }),
+        fc.double({ min: 0, max: 1, noNaN: true }),
+        fc.double({ min: 0, max: 1, noNaN: true }),
+        (pence, a, b) => {
+          const width = pence / 100;
+          const [to_tax, to_pension_credit] = [a * b, a * (1 - b)];
+          const words = describeNextStep(
+            slice({ draw_to: width, kept: 1 - a, to_tax, to_pension_credit }),
+          );
+          expect(words).not.toMatch(/you \./);
+          if (words.endsWith("keep all of it.")) return;
+          const [step, ...parts] = [...words.matchAll(/£([\d.]+)/g)].map(([, amount]) => Number(amount));
+          expect(step).toBeCloseTo(width, 6);
+          // Up to three parts, each rounded to the penny.
+          expect(Math.abs(parts.reduce((sum, part) => sum + part, 0) - width)).toBeLessThanOrEqual(0.0151);
+        },
+      ),
+    );
   });
 
   it("writes the headline for a draw and for no draw", () => {
     expect(headline("sipp", 2_500, 12_376, "2026/27")).toBe(
       "Draw £2,500 from your pension pot in 2026/27 and you’ll have £12,376 to spend.",
+    );
+    // U5: income tax jumps £100 at £770.01, not at £770.
+    expect(headline("sipp", 770.01, 42_830, "2026/27")).toBe(
+      "Draw £770.01 from your pension pot in 2026/27 and you’ll have £42,830 to spend.",
     );
     expect(headline("cash", 0, 11_576, "2026/27")).toBe(
       "Draw nothing in 2026/27 and you’ll have £11,576 to spend.",
@@ -476,6 +613,9 @@ describe("wording", () => {
 
   it("asks for a balance when the source holds nothing", () => {
     expect(emptySourceMessage("isa")).toBe("Enter how much you have in your ISAs to see what you’d keep.");
+    expect(emptySourceMessage("sipp")).toBe(
+      "Enter how much you have in your pension pots to see what you’d keep.",
+    );
   });
 });
 
@@ -511,17 +651,44 @@ describe("inputProblem", () => {
     [{ birth_date: "1900-01-01" }, "Enter a date of birth for someone aged 18 to 120 on 6 April 2026."],
     [
       { birth_date: "1975-01-01" },
-      "You can’t draw from a pension pot before age 55, and you turn 55 after this tax year ends on 5 April 2027. Draw from your savings, or set the draw to £0.",
+      "You don’t reach the usual minimum age for drawing a pension pot by 5 April 2027, when this tax year ends. A protected pension age or ill health can open a pot sooner, but we don’t cover that. Draw from your savings, or set the draw to £0.",
     ],
     [
       { birth_date: "1972-04-06" },
-      "You can’t draw from a pension pot before age 55, and you turn 55 after this tax year ends on 5 April 2027. Draw from your savings, or set the draw to £0.",
+      "You don’t reach the usual minimum age for drawing a pension pot by 5 April 2027, when this tax year ends. A protected pension age or ill health can open a pot sooner, but we don’t cover that. Draw from your savings, or set the draw to £0.",
     ],
     [{ cash_savings: 100_000_001 }, "Enter amounts up to £100 million."],
     [{ gilt_yield_percent: 21 }, "Enter a gilt yield of 20% or less."],
     [{ annuity_income_per_1000: 1_001 }, "Enter annuity income of £1,000 or less per £1,000 of pot."],
   ] as [Partial<UKDrawdownYearInput>, string][])("explains %j", (change, message) => {
     expect(inputProblem({ ...EXAMPLE_INPUTS, ...change })).toBe(message);
+  });
+
+  it("takes a last day of work inside the tax year, as the API does", () => {
+    // U2: the API refuses employment_ends outside 6 April 2026 to 5 April 2027.
+    const problem = "Enter a last day of work from 6 April 2026 to 5 April 2027, or leave it blank.";
+    const worked = { ...EXAMPLE_INPUTS, employment_income: 4_800 };
+    for (const [employment_ends, said] of [
+      [null, null],
+      ["2026-04-06", null],
+      ["2026-09-30", null],
+      ["2027-04-05", null],
+      ["2026-04-05", problem],
+      ["2027-04-06", problem],
+    ] as const) {
+      expect(inputProblem({ ...worked, employment_ends })).toBe(said);
+    }
+  });
+
+  it("sends a last day of work only with earnings", () => {
+    const worked = { ...EXAMPLE_INPUTS, employment_income: 4_800, employment_ends: "2026-09-30" };
+    expect(inputsToSend(worked)).toEqual(worked);
+    // The page hides the field at no earnings, so a day left in it can't stop
+    // the calculation or hold a household apart from the example.
+    const none = inputsToSend({ ...worked, employment_income: 0, employment_ends: "2030-01-01" });
+    expect(none.employment_ends).toBeNull();
+    expect(inputProblem(none)).toBeNull();
+    expect(isExamplePerson(none)).toBe(true);
   });
 
   it("lets someone who turns 55 during the tax year draw from a pot", () => {

@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from eggnest import __version__, axiom_uk
 from eggnest.citations import Citation
-from eggnest.drawdown_uk import run_uk_drawdown_year
+from eggnest.drawdown_uk import WEEKS_IN_YEAR, run_uk_drawdown_year
 from eggnest.models_uk_drawdown import (
+    LATER_MINIMUM_PENSION_AGE,
+    MINIMUM_PENSION_AGE_RISES,
     UKDrawdownYearInput,
     UKDrawdownYearResult,
     minimum_pension_age_date,
     pot_locked_all_year,
 )
-from eggnest.state_pension_age import state_pension_age_date
+from eggnest.state_pension_age import (
+    anniversary,
+    pension_credit_qualifying_date,
+    state_pension_age_date,
+)
 from eggnest.tax_uk import AXIOM_UK_TAX_ENGINE
 
 from .schemas import (
@@ -160,9 +166,11 @@ def _sources(versions: dict[str, str]) -> list[ModelSource]:
                 "credit from rulespec-uk encodings. Eggnest applies by hand the "
                 "rules those encodings don't yet cover: which money counts as "
                 "income or capital for Pension Credit, notional income from an "
-                "undrawn pot, the £5 earnings disregard, tax off counted income, "
-                "the State Pension paid from State Pension age, tax-free cash "
-                "and the minimum pension age."
+                "undrawn pot, the £5 earnings disregard, the day a job ends, tax "
+                "off counted income, the State Pension paid from State Pension "
+                "age, tax-free cash and the minimum pension age. It also picks "
+                "the order of the Personal Allowance that gives the least tax "
+                "(ITA 2007 s.25(2))."
             ),
         ),
         ModelSource(
@@ -186,7 +194,8 @@ def caveats_for(inputs: UKDrawdownYearInput) -> list[str]:
     """What this result leaves out, specific to these inputs where it can be."""
     caveats = [
         "We give educational estimates, not financial, tax or legal advice or a benefits decision.",
-        "We cover one person living alone, and leave out couples, additional amounts for severe disability or caring, and Savings Credit.",
+        "We cover one person living alone, and leave out couples, Savings Credit, and the extra amounts Pension Credit adds for severe disability, caring and some housing costs, such as ground rent and service charges. If you’d get any of these, Pension Credit here is too low, and a draw can cost you more of it than we show.",
+        "We count only the income and savings this page asks for. If you have rent, self-employed profits or other taxable income, your tax can be higher than we show. If you give through Gift Aid or pay into a pension, it can be lower (ITA 2007 s.10(6)).",
         _local_help_caveat(inputs),
         "We don’t cover Scottish taxpayers, who pay the income tax rates the Scottish Parliament sets.",
         _pension_credit_timing_caveat(inputs),
@@ -195,23 +204,19 @@ def caveats_for(inputs: UKDrawdownYearInput) -> list[str]:
         "We count all of a regular withdrawal as income, its tax-free part included, reading DMG 85456 and 85476 that way. DMG 85472 treats a lump sum of up to 25% taken when income starts as capital; if DWP treats your tax-free part that way, Pension Credit here may be too low.",
         "We take the tax payable on counted income off that income (SI 2002/1792 reg 17(10)) and take no tax off income DWP only assumes a pot produces.",
     ]
+    caveats += _spread_income_caveats(inputs)
+    caveats += _national_insurance_caveats(inputs)
+    caveats += _earnings_disregard_caveats(inputs)
+    caveats += _other_pension_caveats(inputs)
     caveats += _state_pension_caveats(inputs)
     if inputs.draw_source == "sipp":
-        turns_55 = minimum_pension_age_date(inputs.birth_date)
-        if pot_locked_all_year(inputs):
-            caveats.append(
-                f"You turn 55 on {_day(turns_55)}, after this tax year ends, and pension rules let a pot pay you a pension or lump sum only from then (Finance Act 2004 s.165 pension rule 1, Sch 29 paras 1(1)(d) and 4A(1)(c), and s.279), so we show no draw from your pot this year."
-            )
-        elif turns_55 > date(inputs.tax_year, 4, 6):
-            caveats.append(
-                f"You turn 55 on {_day(turns_55)}, and pension rules let a pot pay you only from then (Finance Act 2004 s.165 pension rule 1 and s.279), so take this draw on or after that day."
-            )
+        caveats += _minimum_pension_age_caveats(inputs)
     if inputs.draw_source == "gia" or inputs.gia_balance > 0:
         caveats.append(
             "We leave out Capital Gains Tax on selling investments outside ISAs."
         )
         caveats.append(
-            "We count investments outside an ISA at full value. DWP takes 10% off shares for the cost of selling them (SI 2002/1792 reg 19; DMG 84763), though not off unit trusts (DMG 84772), so if you hold shares, Pension Credit here may be too low."
+            "We count investments outside an ISA at full value. DWP takes 10% off shares for the cost of selling them (SI 2002/1792 reg 19; DMG 84763), though not off unit trusts (DMG 84772), so if you hold shares, Pension Credit here may be too low. It ignores what a life insurance policy would pay if you cashed it in, so leave that out."
         )
     # Women born before 6 April 1953 reached State Pension age before 6 April
     # 2016; men born before 6 April 1951 did. The page doesn't ask sex, so the
@@ -225,6 +230,93 @@ def caveats_for(inputs: UKDrawdownYearInput) -> list[str]:
             "We apply Great Britain’s Pension Credit regulations; Northern Ireland has its own (SR 2003 No. 28)."
         )
     return caveats
+
+
+def _spread_income_caveats(inputs: UKDrawdownYearInput) -> list[str]:
+    """How we spread income that Pension Credit counts, where there is any."""
+    if not (
+        inputs.employment_income > 0
+        or inputs.other_pension_income > 0
+        or (
+            inputs.draw_source == "sipp"
+            and inputs.sipp_draw_pattern == "regular"
+            and inputs.draw_amount > 0
+        )
+    ):
+        return []
+    if inputs.employment_income > 0 and inputs.employment_ends is not None:
+        spread = f"We count your earnings as paid evenly from {_day(date(inputs.tax_year, 4, 6))} to {_day(inputs.employment_ends)}, and other pensions and regular pot withdrawals as paid evenly through the year. If one starts or stops on another date"
+    else:
+        spread = "We count your earnings, other pensions and regular pot withdrawals as paid evenly through the year. If one starts or stops during the year"
+    caveats = [
+        f"{spread}, Pension Credit here, and National Insurance on earnings, can be too low or too high."
+    ]
+    reached = state_pension_age_date(inputs.birth_date, "female")
+    if inputs.employment_income > 0 and (
+        date(inputs.tax_year, 4, 6) < reached < date(inputs.tax_year + 1, 4, 6)
+    ):
+        caveats.append(
+            f"You pay no National Insurance on earnings you’re paid after you reach State Pension age, on {_day(reached)} (SSCBA 1992 s.6(3)). We don’t ask when you’re paid, so we charge it on your pay for the days before then. If some of that pay reaches you after you get there, your National Insurance can be lower than we show. If you’re paid before that day for work after it, it can be higher."
+        )
+    return caveats
+
+
+def _counted_weeks(inputs: UKDrawdownYearInput) -> list[date]:
+    """The first day of each week Pension Credit counts."""
+    first_day = date(inputs.tax_year, 4, 6)
+    qualifies = pension_credit_qualifying_date(inputs.birth_date)
+    weeks = (first_day + timedelta(days=7 * week) for week in range(WEEKS_IN_YEAR))
+    return [week for week in weeks if week >= qualifies]
+
+
+def _national_insurance_caveats(inputs: UKDrawdownYearInput) -> list[str]:
+    """Whose National Insurance differs from one employee's in one job, where
+    any is due."""
+    reached = state_pension_age_date(inputs.birth_date, "female")
+    if inputs.employment_income <= 0 or reached <= date(inputs.tax_year, 4, 6):
+        return []
+    return [
+        "We work out National Insurance as if one employer pays all your earnings. Each job has its own threshold (SSCBA 1992 s.6(5)), so with two or more jobs you can owe less than we show. If you’re self-employed, you pay different contributions, which we don’t work out."
+    ]
+
+
+def _other_pension_caveats(inputs: UKDrawdownYearInput) -> list[str]:
+    """How Pension Credit counts income the page doesn't ask about, and pensions
+    other than the State Pension, where it counts a week."""
+    if not _counted_weeks(inputs):
+        return []
+    caveats = [
+        "DWP also counts self-employed profits, rent from part of your home, most other benefits, foreign state pensions, maintenance (SI 2002/1792 reg 15) and property you own but don’t live in. We don’t ask about these, so if you have any, Pension Credit here can be too high.",
+        "DWP also counts a workplace pension that pays a set income, such as a final salary pension, if you could draw it but have put it off (SI 2002/1792 reg 18(1D)). We don’t ask about one, so if you have one, Pension Credit here can be too high. We already count the pots you enter.",
+    ]
+    if inputs.other_pension_income > 0:
+        caveats.append(
+            "We count other pensions in full. DWP ignores the first £10 a week of a war disablement, war widow’s or war widower’s pension and all of a War Widow’s Supplementary Pension (DWP’s Pension Credit technical guide), so if you entered one, Pension Credit here may be too low."
+        )
+    # Indefinite periods went only to people 75 or over, and none was set from
+    # 6 April 2016 (DWP's technical guide; SI 2002/1792 reg 10).
+    if inputs.birth_date <= date(1941, 4, 6):
+        caveats.append(
+            "If DWP set you an indefinite assessed income period before 6 April 2016 and it still runs, DWP ignores any increase in your savings, and any in your private pensions beyond normal yearly rises, until it ends. A draw may then cost you no Pension Credit where we show a loss. The Pension Service can tell you whether you have one."
+        )
+    return caveats
+
+
+def _earnings_disregard_caveats(inputs: UKDrawdownYearInput) -> list[str]:
+    """Who gets a larger earnings disregard than the £5 we apply, where some
+    week counts earnings.
+
+    Sch VI paras 1 to 4 take £20 off for lone parents, a few part-time
+    emergency jobs, carers, and people on the disability benefits para 4 lists.
+    None of these is an input.
+    """
+    last_day = inputs.employment_ends or date(inputs.tax_year + 1, 4, 5)
+    counted = any(week <= last_day for week in _counted_weeks(inputs))
+    if inputs.employment_income <= 0 or not counted:
+        return []
+    return [
+        "We take £5 a week off your earnings before Pension Credit counts them. DWP takes off £20 for some people, such as carers who qualify for the carer’s addition and people who get Attendance Allowance, Personal Independence Payment or Disability Living Allowance (SI 2002/1792 Sch VI paras 1 to 5), so for them Pension Credit here may be too low. It also takes off half of what you pay into a pension (reg 17A(4A)). We don’t ask about that, so if you pay in, Pension Credit here may be too low too."
+    ]
 
 
 def _pension_credit_timing_caveat(inputs: UKDrawdownYearInput) -> str:
@@ -244,8 +336,39 @@ def _pension_credit_timing_caveat(inputs: UKDrawdownYearInput) -> str:
         f"We count Pension Credit in 52 weeks from {starts:%A} {_day(starts)}, starting with the first week that begins on or after the day you reach Pension Credit age. "
         "DWP pays from your first full benefit week, which turns on your payday, unless you move straight from Universal Credit, Income Support, income-based Jobseeker’s Allowance or income-related Employment and Support Allowance (SI 1987/1968 reg 16A). "
         "If your State Pension age falls on or after 6 April 2010, DWP pays in arrears, weekly, fortnightly or every four weeks, on a day your National Insurance number sets unless it arranges another (reg 26BA). "
-        f"The tax year also has 52 weeks and a day, so the credit you get for {year} can be about a week’s worth more or less than we show, some of it can arrive after {_day(ends)}, and a claim that starts later pays less."
+        f"The tax year also has 52 weeks and a day, so the credit you get for {year} can be about a week’s worth more or less than we show, some of it can arrive after {_day(ends)}, and a claim that starts later pays less. "
+        "We don’t round weekly amounts to whole pence, so the credit we show can also be up to about £3.50 a year lower than DWP pays (SI 2002/1792 reg 24A)."
     )
+
+
+def _minimum_pension_age_caveats(inputs: UKDrawdownYearInput) -> list[str]:
+    """When a pot opens to someone who turns 55 during the tax year or later.
+
+    Finance Act 2004 s.279(1) sets the age at 55, and at 57 from 6 April 2028.
+    So anyone who turns 55 from then waits until 57, and anyone aged 55 or 56 on
+    that day has a gap in which they can't start drawing a pot. Schemes with a
+    protected pension age (Sch 36 paras 21-23ZC) and ill health (s.165 pension
+    rule 1) are not inputs, so the caveats name them.
+    """
+    opens = minimum_pension_age_date(inputs.birth_date)
+    if opens is None or opens <= date(inputs.tax_year, 4, 6):
+        return []
+    rises = _day(MINIMUM_PENSION_AGE_RISES)
+    if opens >= MINIMUM_PENSION_AGE_RISES:
+        return [
+            f"The minimum age for drawing a pension pot rises from 55 to 57 on {rises}, so you reach it on {_day(opens)} unless your scheme gives you a protected pension age (Finance Act 2004 s.279 and Sch 36 paras 21-23ZC). We show no draw from your pot this year, and leave out schemes that pay sooner because of ill health (s.165 pension rule 1). The minimum age stays 55 for armed forces, police and fire service pension schemes, including schemes set up only for their members’ additional voluntary contributions (Finance Act 2004 s.279(1), (4))."
+        ]
+    exceptions = (
+        "unless your scheme gives you a protected pension age or you’re in ill health"
+    )
+    if pot_locked_all_year(inputs):
+        caveat = f"You turn 55 on {_day(opens)}, after this tax year ends, and pension rules let a pot pay you a pension or lump sum only from then, {exceptions} (Finance Act 2004 s.165 pension rule 1, s.279, Sch 29 paras 1(1)(d) and 4A(1)(c), and Sch 36 paras 21-23ZC), so we show no draw from your pot this year."
+    else:
+        caveat = f"You turn 55 on {_day(opens)}, and pension rules let a pot pay you only from then, {exceptions} (Finance Act 2004 s.165 pension rule 1, s.279 and Sch 36 paras 21-23ZC), so take this draw on or after that day."
+    turns_57 = anniversary(inputs.birth_date, LATER_MINIMUM_PENSION_AGE)
+    return [
+        f"{caveat} The minimum age rises to 57 on {rises}, so from then until you turn 57 on {_day(turns_57)} you can’t start drawing a pot without one of those exceptions. The minimum age stays 55 for armed forces, police and fire service pension schemes, including schemes set up only for their members’ additional voluntary contributions (Finance Act 2004 s.279(1), (4))."
+    ]
 
 
 def _local_help_caveat(inputs: UKDrawdownYearInput) -> str:
@@ -278,9 +401,20 @@ def _state_pension_caveats(inputs: UKDrawdownYearInput) -> list[str]:
         # The page doesn't ask sex, so the women's later date decides.
         if reached < SAVINGS_CREDIT_CUTOFF:
             deferred += " For an older State Pension (State Pension age before 6 April 2016) deferred 12 months or more, DWP counts the weekly pension you would get if you chose the lump sum for deferring, which leaves out the extra pension deferring earns (reg 18(1B); DMG 85445-85446), so enter that rate."
+        # Men born from 6 April 1951 reached 65 from 6 April 2016, so they get
+        # the new State Pension though the women's date is earlier.
+        if (
+            SAVINGS_CREDIT_CUTOFF <= state_pension_age_date(inputs.birth_date, "male")
+            and reached < starts
+        ):
+            deferred += " For a new State Pension (State Pension age on or after 6 April 2016), DWP counts what you’d get if you claimed now, including any extra you’ve earned by waiting (reg 18(1)), so enter that rate."
         caveats.append(deferred)
     elif reached > starts:
         caveats.append(
             f"You reach State Pension age on {_day(reached)}. We count your State Pension from that day: a share of the yearly rate for tax and money to spend, and the weekly rate in each week Pension Credit covers."
+        )
+    else:
+        caveats.append(
+            "If you started your State Pension on or after 6 April 2010, HMRC taxes a full year of it as one week at the rate before April’s rise and 51 weeks at the new rate. We tax all 52 weeks at the rate you enter, so your tax can be a few pounds too high."
         )
     return caveats

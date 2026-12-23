@@ -1,13 +1,33 @@
 """Tests for agent-facing household resource surfaces."""
 
 import json
+import types
+import typing
 
+import pytest
 from click.testing import CliRunner
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
 
 from eggnest.cli import main as cli_main
+from eggnest.core import (
+    uk_drawdown_year,
+    uk_retirement,
+    us_drawdown_year,
+    us_household_resources,
+    us_retirement,
+)
 from eggnest.household import compare_earnings_grid, validate_household_payload
-from eggnest.models import EarningsGridInput, HouseholdInput, PersonInput
+from eggnest.models import (
+    EarningsGridInput,
+    HouseholdInput,
+    HouseholdResult,
+    PersonInput,
+    SimulationResult,
+)
+from eggnest.models_uk import UKSimulationResult
+from eggnest.models_uk_drawdown import UKDrawdownYearResult
+from eggnest.models_us_drawdown import USDrawdownYearResult
 from eggnest.programs import list_programs
 from main import app
 
@@ -46,34 +66,79 @@ def test_program_catalog_exposes_household_resources():
     assert household.primary_output == "household_resources_result.net_income"
 
 
-def test_program_outputs_name_fields_of_their_engine_results():
-    """Agents read the outputs `GET /programs` names, so each must be a field
-    of the result its engine returns, under that engine's output key."""
-    from eggnest.core import (
-        uk_drawdown_year,
-        uk_retirement,
-        us_household_resources,
-        us_retirement,
-    )
-    from eggnest.models import HouseholdResult, SimulationResult
-    from eggnest.models_uk import UKSimulationResult
-    from eggnest.models_uk_drawdown import UKDrawdownYearResult
+# Each engine's output key and the model of the result it returns under it.
+RESULTS = {
+    "us_household_resources": (us_household_resources.OUTPUT_KEY, HouseholdResult),
+    "us_retirement": (us_retirement.OUTPUT_KEY, SimulationResult),
+    "uk_retirement": (uk_retirement.OUTPUT_KEY, UKSimulationResult),
+    "uk_drawdown_year": (uk_drawdown_year.OUTPUT_KEY, UKDrawdownYearResult),
+    "us_drawdown_year": (us_drawdown_year.OUTPUT_KEY, USDrawdownYearResult),
+}
 
-    results = {
-        "us_household_resources": (us_household_resources.OUTPUT_KEY, HouseholdResult),
-        "us_retirement": (us_retirement.OUTPUT_KEY, SimulationResult),
-        "uk_retirement": (uk_retirement.OUTPUT_KEY, UKSimulationResult),
-        "uk_drawdown_year": (uk_drawdown_year.OUTPUT_KEY, UKDrawdownYearResult),
+
+def _is_model(annotation) -> bool:
+    return isinstance(annotation, type) and issubclass(annotation, BaseModel)
+
+
+def _kind(annotation) -> str:
+    """The catalog kind of a result field's JSON, null aside."""
+    if typing.get_origin(annotation) in (typing.Union, types.UnionType):
+        (annotation,) = [
+            part for part in typing.get_args(annotation) if part is not type(None)
+        ]
+    origin = typing.get_origin(annotation) or annotation
+    if origin in (int, float):
+        return "scalar"
+    if origin is list:
+        return "series"
+    if origin is dict or _is_model(origin):
+        return "object"
+    raise AssertionError(f"no kind for {annotation}")
+
+
+def test_the_catalog_lists_every_engine():
+    assert {program.engine for program in list_programs()} == set(RESULTS)
+
+
+@pytest.mark.parametrize("program", list_programs(), ids=lambda program: program.id)
+def test_program_outputs_describe_fields_of_their_engine_results(program):
+    """Agents read the outputs `GET /programs` names, so each must be a field
+    of the result its engine returns, under that engine's output key, and its
+    kind must be that field's type (round 2 S1: UK pension_credit and US
+    benefits said scalar for an object holding the amount, the engine and its
+    citations). An object that holds an `amount` says so, and the primary
+    output is a number."""
+    output_key, model = RESULTS[program.engine]
+    key, _, primary = program.primary_output.partition(".")
+    assert key == output_key
+    fields = {
+        output.name: model.model_fields[output.name] for output in program.outputs
     }
-    programs = list_programs()
-    assert {program.engine for program in programs} == set(results)
-    for program in programs:
-        output_key, model = results[program.engine]
-        key, _, primary = program.primary_output.partition(".")
-        assert key == output_key, program.id
-        names = [output.name for output in program.outputs]
-        assert primary in names, program.id
-        assert set(names) <= set(model.model_fields), (program.id, names)
+    declared = {output.name: output.kind for output in program.outputs}
+    assert declared == {n: _kind(field.annotation) for n, field in fields.items()}
+    assert declared[primary] == "scalar"
+    for output in program.outputs:
+        annotation = fields[output.name].annotation
+        if _is_model(annotation) and "amount" in annotation.model_fields:
+            assert "`amount`" in output.description, output.name
+
+
+def test_no_drawdown_scope_claims_every_draw():
+    """round 2 A6: the US sweep stops at the larger of $250,000 and 1.25 times
+    the draw (docs/us-drawdown-year.md), the UK's at £180,000 or 1.25 times it,
+    so neither scope says it covers every draw the account allows."""
+    scopes = {program.id: program.scope for program in list_programs()}
+    for program, top, limit in (
+        (
+            "us_drawdown_year",
+            "$250,000 and 1.25 times",
+            "within what the account holds",
+        ),
+        ("uk_drawdown_year", "£180,000 or 1.25 times", "within the balance"),
+    ):
+        assert "every draw" not in scopes[program]
+        assert top in scopes[program]
+        assert limit in scopes[program]
 
 
 def test_programs_endpoint_exposes_catalog():

@@ -53,6 +53,10 @@ _NO_IMPUTED_STATE_PENSION = Parameters(
 _INCOME_TOLERANCE = 0.01
 
 
+# A tax year's pay by the week is a 52nd of it, whatever day or two are left.
+DAYS_IN_52_WEEKS = 52 * 7
+
+
 @dataclass
 class UKYearInputs:
     """Per-path inputs for a single UK simulation year."""
@@ -73,6 +77,13 @@ class UKYearInputs:
     # age, for a caller whose year is not birthday to birthday (a single tax
     # year, say). Takes precedence over the birthday-based calculation.
     share_of_year_over_spa: float | None = None
+    # Days from the start of the year that the earnings are paid for, evenly,
+    # when a job ends part way through it. NI is charged by the week, so the
+    # same pay in fewer weeks bears more, and a last part week bears it on its
+    # own days' pay. None for a job through the year, paid over 52 weeks; the
+    # only case policyengine-uk-compiled takes. A job of exactly 52 weeks ends
+    # a day before the year does, so 364 days is not the same as None.
+    days_worked: int | None = None
 
 
 @dataclass
@@ -86,9 +97,11 @@ class UKYearResults:
     income_tax: np.ndarray  # £
     employee_ni: np.ndarray  # £
     # The part of income_tax charged on non-savings income (employment,
-    # pensions), which sits below savings and dividends (ITA 2007 s.16) and
-    # takes the allowance first (s.25(3A)). None from an engine that doesn't
-    # report income tax by component.
+    # pensions), which sits below savings and dividends (ITA 2007 s.16). The
+    # allowance comes off in the order that gives the least tax (s.25(2));
+    # where several give the same tax, non-savings income first, as s.25(3A)
+    # will require from 2027/28. None from an engine that doesn't report income
+    # tax by component.
     non_savings_income_tax: np.ndarray | None = None  # £
 
 
@@ -205,6 +218,8 @@ def calculate_uk_tax(inputs: UKYearInputs) -> UKYearResults:
     Paths with identical incomes (common before retirement, or when no path
     holds a GIA) are sent to the engine once.
     """
+    if inputs.days_worked is not None:
+        raise ValueError("policyengine-uk-compiled charges NI on a full year's pay")
     rows = np.column_stack(
         [
             inputs.state_pension.astype(float),

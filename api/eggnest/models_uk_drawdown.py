@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 from .models_uk import UKCitationRef
+from .money import Money, to_the_cent
 from .state_pension_age import anniversary
 
 UKDrawdownSource = Literal["sipp", "isa", "gia", "cash"]
@@ -16,8 +17,11 @@ UKDrawdownRegion = Literal["England", "Wales", "Northern Ireland"]
 UKDrawdownPensionCreditStatus = Literal["calculated", "under_qualifying_age"]
 UKDrawdownMarkerKind = Literal["pot_income_covered", "guarantee_credit_ends"]
 
-# The Minimum Pension Age for 2026/27, Finance Act 2004 s.279.
+# The normal minimum pension age, Finance Act 2004 s.279(1): 55 from 6 April
+# 2010, 57 from 6 April 2028.
 MINIMUM_PENSION_AGE = 55
+LATER_MINIMUM_PENSION_AGE = 57
+MINIMUM_PENSION_AGE_RISES = date(2028, 4, 6)
 SUPPORTED_TAX_YEAR = 2026
 FULL_NEW_STATE_PENSION_2026 = 12547.60  # £241.30 a week x 52
 LUMP_SUM_ALLOWANCE = 268_275.0  # gov.uk/tax-on-your-private-pension/lump-sum-allowance
@@ -26,9 +30,16 @@ MAX_TAX_FREE_FRACTION = 0.25
 _MAX_POUNDS = 100_000_000.0
 
 
-def minimum_pension_age_date(birth_date: date) -> date:
-    """The day someone reaches the minimum pension age (Finance Act 2004 s.279)."""
-    return anniversary(birth_date, MINIMUM_PENSION_AGE)
+def minimum_pension_age_date(birth_date: date) -> date | None:
+    """The day someone reaches the minimum pension age (Finance Act 2004 s.279):
+    55, or 57 for anyone who turns 55 from 6 April 2028. None for births before
+    6 April 1955, who turned 55 before 55 was the minimum age."""
+    turns_55 = anniversary(birth_date, MINIMUM_PENSION_AGE)
+    if turns_55 < date(2010, 4, 6):
+        return None
+    if turns_55 < MINIMUM_PENSION_AGE_RISES:
+        return turns_55
+    return anniversary(birth_date, LATER_MINIMUM_PENSION_AGE)
 
 
 def pot_locked_all_year(inputs: UKDrawdownYearInput) -> bool:
@@ -39,9 +50,12 @@ def pot_locked_all_year(inputs: UKDrawdownYearInput) -> bool:
     s.279), not a payment in the tax year someone reaches it, so a pot opens
     to anyone who turns 55 by 5 April of the tax year's end.
     """
-    return inputs.draw_source == "sipp" and minimum_pension_age_date(
-        inputs.birth_date
-    ) > date(inputs.tax_year + 1, 4, 5)
+    opens = minimum_pension_age_date(inputs.birth_date)
+    return (
+        inputs.draw_source == "sipp"
+        and opens is not None
+        and opens > date(inputs.tax_year + 1, 4, 5)
+    )
 
 
 class UKDrawdownYearInput(BaseModel):
@@ -63,7 +77,7 @@ class UKDrawdownYearInput(BaseModel):
     )
 
     # Income for the tax year before any draw, £
-    state_pension: float = Field(
+    state_pension: Money = Field(
         default=FULL_NEW_STATE_PENSION_2026,
         ge=0.0,
         le=_MAX_POUNDS,
@@ -83,20 +97,41 @@ class UKDrawdownYearInput(BaseModel):
             "it from the qualifying age (SI 2002/1792 reg 18(1))."
         ),
     )
-    other_pension_income: float = Field(
+    other_pension_income: Money = Field(
         default=0.0,
         ge=0.0,
         le=_MAX_POUNDS,
         description="Annual workplace, defined benefit or annuity pension income.",
     )
-    employment_income: float = Field(default=0.0, ge=0.0, le=_MAX_POUNDS)
-    savings_interest: float = Field(
+    employment_income: Money = Field(
+        default=0.0,
+        ge=0.0,
+        le=_MAX_POUNDS,
+        description=(
+            "Pay from a job in the tax year, before tax and National Insurance. "
+            "For a job that ends during the year, enter only what it pays from "
+            "6 April to the last day of work, not a full year's salary."
+        ),
+    )
+    employment_ends: date | None = Field(
+        default=None,
+        description=(
+            "The last day of work, for a job that ends between 6 April 2026 and "
+            "5 April 2027. Leave it out for a job that carries on. The earnings "
+            "are then spread by the day from 6 April to that day, which sets "
+            "each week's National Insurance. Pension Credit counts each week's "
+            "own days of pay, and none in a week that starts after that day (SI "
+            "2002/1792 regs 17(1), 17ZA; Sch VI para 6). It changes nothing when "
+            "employment_income is 0."
+        ),
+    )
+    savings_interest: Money = Field(
         default=0.0,
         ge=0.0,
         le=_MAX_POUNDS,
         description="Taxable interest outside ISAs.",
     )
-    dividend_income: float = Field(
+    dividend_income: Money = Field(
         default=0.0,
         ge=0.0,
         le=_MAX_POUNDS,
@@ -104,15 +139,15 @@ class UKDrawdownYearInput(BaseModel):
     )
 
     # Balances at the start of the tax year, £
-    sipp_balance: float = Field(
+    sipp_balance: Money = Field(
         default=0.0,
         ge=0.0,
         le=_MAX_POUNDS,
         description="Money purchase pension pot, SIPP or workplace.",
     )
-    isa_balance: float = Field(default=0.0, ge=0.0, le=_MAX_POUNDS)
-    gia_balance: float = Field(default=0.0, ge=0.0, le=_MAX_POUNDS)
-    cash_savings: float = Field(
+    isa_balance: Money = Field(default=0.0, ge=0.0, le=_MAX_POUNDS)
+    gia_balance: Money = Field(default=0.0, ge=0.0, le=_MAX_POUNDS)
+    cash_savings: Money = Field(
         default=0.0,
         ge=0.0,
         le=_MAX_POUNDS,
@@ -121,7 +156,7 @@ class UKDrawdownYearInput(BaseModel):
 
     # The decision
     draw_source: UKDrawdownSource = "sipp"
-    draw_amount: float = Field(default=0.0, ge=0.0, le=_MAX_POUNDS)
+    draw_amount: Money = Field(default=0.0, ge=0.0, le=_MAX_POUNDS)
     sipp_draw_pattern: UKDrawdownPattern = Field(
         default="regular",
         description=(
@@ -148,7 +183,7 @@ class UKDrawdownYearInput(BaseModel):
             "fraction of 0.25."
         ),
     )
-    lump_sum_allowance_remaining: float = Field(
+    lump_sum_allowance_remaining: Money = Field(
         default=LUMP_SUM_ALLOWANCE,
         ge=0.0,
         le=LUMP_SUM_ALLOWANCE,
@@ -166,10 +201,14 @@ class UKDrawdownYearInput(BaseModel):
             "rounded down to the next 0.25% as GAD's instructions require."
         ),
     )
-    annuity_income_per_1000: float | None = Field(
+    # The limits sit inside the Annotated, ahead of the rounding, so they hold
+    # on the figure as sent (1000.004 is refused, not rounded to 1000.00) and
+    # the schema states them as minimum and maximum; on the union they did
+    # neither (verify4 P1).
+    annuity_income_per_1000: (
+        Annotated[float, Field(ge=0.0, le=1000.0), AfterValidator(to_the_cent)] | None
+    ) = Field(
         default=None,
-        ge=0.0,
-        le=1000.0,
         description=(
             "Annual annuity income per £1,000 of pot, from a provider's figure. "
             "When absent, the GAD table sets it from age and gilt yield."
@@ -197,9 +236,18 @@ class UKDrawdownYearInput(BaseModel):
         age = tax_year_start.year - self.birth_date.year - (not had_birthday)
         if not 18 <= age <= 120:
             raise ValueError("birth_date must give an age from 18 to 120")
+        tax_year_end = date(self.tax_year + 1, 4, 5)
+        if self.employment_ends is not None and not (
+            tax_year_start <= self.employment_ends <= tax_year_end
+        ):
+            raise ValueError(
+                "employment_ends must fall in the tax year, from "
+                f"{tax_year_start} to {tax_year_end}"
+            )
         if self.draw_amount > 0 and pot_locked_all_year(self):
             raise ValueError(
-                f"A pension pot can't be drawn before age {MINIMUM_PENSION_AGE}"
+                "This person doesn't reach the usual minimum age for drawing a pension "
+                f"pot by {tax_year_end.day} April {tax_year_end.year}, when the tax year ends"
             )
         if self.sipp_tax_free_cash_first and not (
             self.draw_source == "sipp"
@@ -249,6 +297,16 @@ class UKDrawdownSlice(BaseModel):
     kept: float
     to_tax: float
     to_pension_credit: float
+    jump: bool = Field(
+        default=False,
+        description=(
+            "Whether this band is the one penny where income tax changes all "
+            "at once, as when a draw takes income into the higher or "
+            "additional rate and the Personal Savings Allowance falls (ITA 2007 "
+            "s.12B). Its rates then hold the jump spread over that penny. "
+            "False for next_1000."
+        ),
+    )
 
 
 class UKDrawdownMarker(BaseModel):
@@ -282,13 +340,31 @@ class UKDrawdownPensionCreditWorking(BaseModel):
         description="State Pension counted in each eligible week: the yearly rate / 52."
     )
     other_pension_income: float
-    earnings_counted: float
+    earnings_counted: float = Field(
+        description=(
+            "Earnings counted in the first eligible week: less the income tax "
+            "they add on top of the other income, then less £5 (SI "
+            "2002/1792 reg 17(10), Sch VI para 5(a); DMG 86038-86039, 86110), "
+            "never below nothing, so tax on earnings comes off no other income. "
+            "DWP disregards £20 instead for some people (Sch VI paras 1-4), which "
+            "the inputs don't say. "
+            "With employment_ends, each week counts its own days of pay, so the "
+            "last week worked can count less than this, and weeks that start "
+            "after it count none (reg 17ZA; Sch VI para 6). "
+            "No NI comes off, since none is due on earnings paid after State "
+            "Pension age (SSCBA 1992 s.6(3))."
+        )
+    )
     regular_pot_income: float = Field(description="Regular withdrawals from the pot.")
     notional_pot_income: float = Field(
         description="Top-up to the annuity rate when withdrawals fall short of it."
     )
     tax_deducted: float = Field(
-        description="Income tax and NI payable on the income counted (reg 17(10))."
+        description=(
+            "Income tax payable on the other income counted: the tax on "
+            "non-savings income with earnings left out (reg 17(10)). Earnings' "
+            "own tax comes off earnings_counted instead."
+        )
     )
     deemed_income_first_week: float = Field(
         description="Income deemed from savings in the first eligible week (reg 15(6))."
@@ -325,8 +401,23 @@ class UKDrawdownYearResult(BaseModel):
             "of the year from State Pension age, or 0 when deferred."
         )
     )
-    state_pension_age_date: date
-    minimum_pension_age_date: date
+    state_pension_age_date: date | None = Field(
+        description=(
+            "The day the person reaches State Pension age. Null for births before "
+            "6 December 1953: theirs depends on sex, which we don't ask, and "
+            "everyone born before then had reached it by 5 December 2018."
+        )
+    )
+    minimum_pension_age_date: date | None = Field(
+        description=(
+            "The day the person reaches the minimum age for drawing a pension "
+            "pot, unless the scheme gives them a protected one: 55, or 57 for "
+            "births from 6 April 1973 (Finance Act 2004 s.279). It stays 55 for "
+            "uniformed services schemes (s.279(1), (4)), which this date doesn't "
+            "allow for. Null for births "
+            "before 6 April 1955, who turned 55 before 55 was the minimum age."
+        )
+    )
     income_tax: UKDrawdownFigure
     employee_ni: UKDrawdownFigure
     pension_credit: UKDrawdownFigure

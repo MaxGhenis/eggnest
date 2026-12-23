@@ -79,11 +79,11 @@ jobs:
 
       # PolicyEngine memory accumulates over a pytest session and one full
       # run exhausts the 16GB runner (see the [mem] probe history). The
-      # US simulator files are the heavy ones: on policyengine-us 2.15.16 a
-      # single test there peaks near 9GB, so two xdist workers holding two
-      # of them overflow the runner. They each run alone, one process per
-      # file; the rest run as two sequential shards (memory resets between
-      # shards) with two xdist workers inside each.
+      # US simulator files are the heavy ones: on policyengine-us 2.145.6 the
+      # runner uses 11 to 12.5GB with one of them running, so two at once
+      # overflow it. They each run alone, one process per file; the rest run
+      # as two sequential shards (memory resets between shards) with two
+      # xdist workers inside each.
       - name: Run tests
         run: |
           (while true; do free -m | awk '/Mem:/{printf "[mem] used=%dMiB avail=%dMiB\n",$3,$7}'; sleep 20; done) &
@@ -98,6 +98,56 @@ jobs:
             uv run pytest "$file" --tb=short
           done
           kill $MEMMON
+
+  # The Modal image runs Python 3.11; test-api runs 3.14.
+  test-api-py311:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: api
+    env:
+      UV_PYTHON: '3.11'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+          cache-dependency-glob: api/uv.lock
+
+      - name: Install runtime dependencies (no extras, like the image)
+        run: uv sync --frozen
+
+      - name: Import the app
+        run: uv run --frozen python -c "import main"
+
+      - name: Install the dev extra for the tests
+        run: uv sync --frozen --extra dev
+
+      - name: Run household, UK, job-store and drawdown tests
+        run: >-
+          uv run --frozen pytest tests/test_household_net_income.py
+          tests/test_household_calculator.py
+          tests/test_core_us_household_resources.py
+          tests/test_agent_household_surfaces.py
+          tests/test_simulation_uk.py
+          tests/test_core_uk_retirement.py
+          tests/test_modal_app.py
+          tests/test_modal_image.py
+          tests/test_simulation_jobs.py
+          tests/test_drawdown_bands.py
+          tests/test_drawdown_uk.py
+          tests/test_drawdown_us.py
+          tests/test_drawdown_us_policyengine.py
+          -n 2 --dist loadfile --tb=short
 
   test-app:
     runs-on: ubuntu-latest

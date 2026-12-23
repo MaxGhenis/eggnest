@@ -66,6 +66,11 @@ thresholds (an explicit annual-equivalence convention).
 
 Computed in eggnest, with citations, because rulespec-uk has no encoding:
 
+- The order in which the Personal Allowance comes off income: the one that gives
+  the least tax (ITA 2007 s.25(2)), and from 2027/28 non-savings income first
+  (s.25(3A)). The engine charges up to four splits a person-year and the backend
+  keeps the lowest tax; `allowance_splits` in `api/eggnest/axiom_uk.py` says why
+  four are enough and which test checks it.
 - State Pension age, from Pensions Act 1995 Sch 4 Pt I para 1 as amended
   (`api/eggnest/state_pension_age.py`, schedule in
   `api/eggnest/data/state_pension_age.json`, checked against the
@@ -113,15 +118,21 @@ spendable income or to success rates.
 `api/scripts/uk_engine_parity.py` compares the Axiom and PolicyEngine tax
 backends across a 72-case grid and classifies every difference, each
 classification bounded by the delta it can actually produce. With engine
-v0.2.2 and rulespec-uk `932390f`: **68/72 exact to the pound, 4 differ,
-zero unexplained**. The four differences come from two documented
-policyengine-uk-compiled deviations from the statutory encodings:
+v0.2.2 and rulespec-uk `932390f`: **67/72 exact to the pound, 5 differ,
+zero unexplained**. The five differences come from three documented
+policyengine-uk-compiled deviations from the statute:
 
 1. Dividend nil rate relieved against the top slice; ITA 2007 s.13A
    nil-rates the *first* £500, so the engines differ when the nil rate
    straddles a band edge.
 2. Personal savings allowance sized before dividend stacking; s.12B(3)
    counts income charged at the dividend upper/additional rates.
+3. Personal allowance taken off non-savings income, then savings, then
+   dividends; ITA 2007 s.25(2) takes the order that saves most. For £11,502
+   of State Pension, £2,000 of interest and £5,000 of dividends in 2025/26
+   that saves £93.45: £1,068 of allowance comes off dividends taxed at 8.75%
+   instead of interest the starting rate leaves untaxed. The report works out
+   what the order saves in each case and excuses exactly that.
 
 Two former deviations are gone: the simulator now switches off
 policyengine-uk-compiled's imputed State Pension, and both backends stop
