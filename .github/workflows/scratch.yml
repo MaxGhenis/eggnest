@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["api-limits--figures2-base", "api-limits--figures2-new", "sim-accounts--final-heavy", "sim-accounts--final-page", "sim-accounts--final-suite-1", "sim-accounts--final-suite-2", "uk-age--final-api-1", "uk-age--final-api-2", "uk-age--final-heavy-0", "uk-age--final-heavy-1", "uk-age--final-heavy-2", "uk-age--final-page", "uk-age--final-review-tests"]
+        req: ["api-limits--app2", "api-limits--full2", "api-limits--scan", "api-limits--thorough", "uk-allowance--r2-focus", "uk-allowance--r2-sim"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
