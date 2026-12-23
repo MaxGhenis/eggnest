@@ -313,6 +313,13 @@ class YearBreakdown(BaseModel):
 
     # Withdrawals and taxes
     withdrawal: float = Field(..., description="Amount withdrawn from portfolio")
+    reinvested: float = Field(
+        default=0,
+        description=(
+            "Taxable dividends and required withdrawals beyond spending, put "
+            "back into the portfolio. Income and withdrawal count them too."
+        ),
+    )
     federal_tax: float = Field(default=0, description="Federal income tax")
     state_tax: float = Field(default=0, description="State income tax")
     total_tax: float = Field(..., description="Total taxes paid")
@@ -327,7 +334,10 @@ class YearBreakdown(BaseModel):
     # Net
     net_income: float = Field(
         ...,
-        description="Median of each path's income plus withdrawal minus taxes",
+        description=(
+            "Median of each path's income plus withdrawal minus taxes, before "
+            "any reinvestment"
+        ),
     )
 
 
@@ -358,10 +368,21 @@ class SimulationResult(BaseModel):
     net_withdrawn_median: float | None = Field(
         default=None,
         description=(
-            "Median of each path's withdrawals after tax. Each year's tax comes "
+            "Median of each path's withdrawals after tax, leaving out required "
+            "withdrawals put back into the portfolio. Each year's tax comes "
             "out of that year's withdrawals first; other income pays any tax "
             "they can't, which isn't subtracted here. Subtracting the two "
             "medians above can give a different figure. "
+            "Null only in a result saved by a release without this field."
+        ),
+    )
+    total_reinvested_median: float | None = Field(
+        default=None,
+        description=(
+            "Median of each path's total put back into the portfolio: taxable "
+            "dividends and required withdrawals beyond spending, before tax. "
+            "Tax on them is in total taxes, and they are taxed again when "
+            "withdrawn, because the simulator doesn't track cost basis. "
             "Null only in a result saved by a release without this field."
         ),
     )

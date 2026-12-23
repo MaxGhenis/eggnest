@@ -98,6 +98,24 @@ class HoldingsTracker:
                 )
             )
 
+        # A surplus RMD needs a taxable holding to go to. Open an empty one in
+        # the first traditional holding's fund, sharing the returns drawn above.
+        first_traditional = next(
+            (h for h in self.holdings if h.account_type in TRADITIONAL_ACCOUNTS), None
+        )
+        has_taxable = any(h.account_type in TAXABLE_ACCOUNTS for h in self.holdings)
+        if first_traditional and not has_taxable:
+            self.holdings.append(
+                HoldingState(
+                    account_type="taxable",
+                    fund=first_traditional.fund,
+                    opening_balance=0.0,
+                    balance=np.zeros(n_simulations),
+                    price_growth=first_traditional.price_growth,
+                    div_yields=first_traditional.div_yields,
+                )
+            )
+
     def reset(self) -> None:
         """Return every holding to its opening balance, keeping its returns."""
         for h in self.holdings:
@@ -179,37 +197,74 @@ class HoldingsTracker:
 
         return result
 
-    def calculate_rmd(self, age: int) -> np.ndarray:
+    def taxable_dividends_by_holding(self, year: int) -> list[np.ndarray]:
+        """Each taxable holding's dividends for a year, zero for the others."""
+        return [
+            (
+                h.balance * h.div_yields[:, year]
+                if h.account_type in TAXABLE_ACCOUNTS
+                else np.zeros(self.n_simulations)
+            )
+            for h in self.holdings
+        ]
+
+    def reinvest_dividends(
+        self, surplus: np.ndarray, paid_by_holding: list[np.ndarray]
+    ) -> None:
+        """Return unspent dividends to the holdings that paid them, by share."""
+        total = sum(paid_by_holding)
+        for h, paid in zip(self.holdings, paid_by_holding, strict=True):
+            share = np.divide(paid, total, out=np.zeros_like(total), where=total > 0)
+            h.balance = h.balance + surplus * share
+
+    def _deposit_taxable(self, amount: np.ndarray) -> None:
+        """Add cash to taxable holdings in proportion to their balances.
+
+        Where they are all empty, the first one takes it.
+        """
+        taxable = [h for h in self.holdings if h.account_type in TAXABLE_ACCOUNTS]
+        if not taxable:
+            return
+        total = sum(h.balance for h in taxable)
+        for i, h in enumerate(taxable):
+            share = np.divide(
+                h.balance,
+                total,
+                out=np.full(self.n_simulations, float(i == 0)),
+                where=total > 0,
+            )
+            h.balance = h.balance + amount * share
+
+    def calculate_rmd(self, age: int | np.ndarray) -> np.ndarray:
         """
         Calculate Required Minimum Distribution for traditional accounts.
 
         Args:
-            age: Current age of account holder
+            age: Current age of the account holder, or one age per path
 
         Returns:
             RMD amount (n_simulations,)
         """
-        factor = get_rmd_factor(age)
-        if factor == 0.0:
-            return np.zeros(self.n_simulations)
-        trad_balance = self.traditional_balance
-        return np.maximum(0.0, trad_balance * factor)
+        factor = np.vectorize(get_rmd_factor, otypes=[float])(age)
+        return np.maximum(0.0, self.traditional_balance * factor)
 
     def withdraw(
         self,
         amount: np.ndarray,
-        age: int,
+        age: int | np.ndarray,
         alive: np.ndarray | None = None,
         apply_rmd: bool = True,
     ) -> dict[str, np.ndarray]:
         """
         Withdraw from portfolio following withdrawal strategy.
 
-        Handles RMDs first, then additional withdrawals as needed.
+        Handles RMDs first, then additional withdrawals as needed. An RMD
+        larger than the amount needed goes into taxable holdings, so
+        ``after = before - total + reinvested`` on every path.
 
         Args:
             amount: Total amount needed (n_simulations,)
-            age: Current age (for RMD calculation)
+            age: Current age for the RMD, or one age per path
             alive: Optional mask; dead paths take no withdrawals or RMDs
             apply_rmd: Skip the RMD step (e.g. a second same-year withdrawal)
 
@@ -219,7 +274,10 @@ class HoldingsTracker:
             - 'traditional': Additional traditional withdrawal (ordinary income)
             - 'roth': Roth withdrawal (tax-free)
             - 'taxable': Taxable withdrawal (capital gains)
-            - 'total': Total withdrawn
+            - 'total': Total withdrawn, including any RMD then reinvested
+            - 'reinvested': RMD beyond the amount needed, put into taxable
+              holdings. It is part of 'traditional_rmd', so the caller taxes
+              that and nothing more here.
         """
         result = {
             "traditional_rmd": np.zeros(self.n_simulations),
@@ -241,10 +299,10 @@ class HoldingsTracker:
             rmd_withdrawal = np.zeros(self.n_simulations)
         self._withdraw_from_category(TRADITIONAL_ACCOUNTS, rmd_withdrawal)
         result["traditional_rmd"] = rmd_withdrawal
+        surplus_rmd = np.maximum(0, rmd_withdrawal - remaining)
         remaining = np.maximum(0, remaining - rmd_withdrawal)
-
-        # The portfolio loses the surplus RMD, a known defect (issue #32).
-        # See the strict xfail test_portfolio_retains_some_excess_rmd.
+        self._deposit_taxable(surplus_rmd)
+        result["reinvested"] = surplus_rmd
 
         # Step 2: Withdraw any remaining need.
         if self.withdrawal_strategy == "pro_rata":
@@ -332,7 +390,11 @@ class HoldingsTracker:
                 h.balance, cat_total, out=np.zeros_like(h.balance), where=cat_total > 0
             )
             withdrawal = amount * proportion
-            h.balance = np.maximum(0, h.balance - withdrawal)
+            # Taking everything leaves exactly zero, not a rounding remainder
+            # that would hide a path running out.
+            h.balance = np.where(
+                amount >= cat_total, 0.0, np.maximum(0, h.balance - withdrawal)
+            )
 
 
 def create_holdings_tracker(

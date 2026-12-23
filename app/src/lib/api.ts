@@ -389,6 +389,8 @@ export interface YearBreakdown {
   annuity: number;
   total_income: number;
   withdrawal: number;
+  /** Unspent dividends and required withdrawals put back into the portfolio. Absent from older APIs. */
+  reinvested?: number;
   federal_tax: number;
   state_tax: number;
   total_tax: number;
@@ -416,6 +418,8 @@ export interface SimulationResult {
   total_taxes_median: number;
   /** Median of each path's withdrawals after the tax paid out of them. Absent from older APIs, null in results they saved. */
   net_withdrawn_median?: number | null;
+  /** Median of each path's unspent dividends and required withdrawals put back into the portfolio. Absent from older APIs, null in results they saved. */
+  total_reinvested_median?: number | null;
   percentile_paths: PercentileBands;
   year_breakdown: YearBreakdown[];
   initial_withdrawal_rate: number;

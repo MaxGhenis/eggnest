@@ -36,6 +36,20 @@ describe("TaxSummary", () => {
     expect(screen.queryByText(/Wages and other income pay any tax/)).not.toBeInTheDocument();
     expect(screen.getByText("$120K")).toBeInTheDocument();
   });
+
+  it("shows what went back into the portfolio", () => {
+    render(<TaxSummary result={{ ...result, total_reinvested_median: 45_000 }} state="CA" />);
+
+    expect(screen.getByText("Reinvested").nextSibling).toHaveTextContent("$45K");
+    expect(screen.getByText(/dividends and required withdrawals you didn/)).toBeInTheDocument();
+  });
+
+  it.each([undefined, null, 0])("leaves reinvestment out when the API gives %s", (value) => {
+    render(<TaxSummary result={{ ...result, total_reinvested_median: value }} state="CA" />);
+
+    expect(screen.queryByText("Reinvested")).not.toBeInTheDocument();
+    expect(screen.queryByText(/dividends and required withdrawals you didn/)).not.toBeInTheDocument();
+  });
 });
 
 describe("Yearly tax rate", () => {
@@ -54,6 +68,15 @@ describe("Yearly tax rate", () => {
 
     expect(screen.getByText("Tax rate").nextSibling).toHaveTextContent("10.0%");
     expect(screen.getByText("Tax as a share of income plus withdrawals")).toBeInTheDocument();
+  });
+
+  it.each([[6_000, 1], [0, 0], [undefined, 0]])("shows %s reinvested in the year's details only when there is some", (reinvested, shown) => {
+    render(
+      <YearDetailPanel year={{ ...year, reinvested }} selectedYearIndex={0} totalYears={1}
+        onClose={() => {}} onPrevious={() => {}} onNext={() => {}} />,
+    );
+
+    expect(screen.queryAllByText("Reinvested")).toHaveLength(shown);
   });
 
   it("says what the rate is a share of under the table", () => {
