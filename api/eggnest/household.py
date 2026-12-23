@@ -90,12 +90,14 @@ def _set_calworks_countable_income(sim: Simulation, year: int) -> None:
     """Give each California worker their own CalWORKs earnings disregard.
 
     The law takes $450 a month from each employed person's earnings (Cal. Welf.
-    & Inst. Code 11450.12(a)(1)). PolicyEngine-US 2.145.6 and 2.239.25 take one
-    $450 for the whole family if its earnings differ from the sum of its
-    members' earnings. They compare the two exactly, and one of them has been
-    rounded to a 32-bit float, so many couples who both work lost the second
-    disregard, and some their whole grant. Eggnest enters earnings person by
-    person, so the sum over people is always the right one.
+    & Inst. Code 11450.12(a)(1)). PolicyEngine-US takes one $450 for the whole
+    family if its earnings differ from the sum of its members' earnings. It
+    compares the two exactly, though rounding to 32-bit floats can set them a
+    fraction of a cent apart, so some couples who both work lost the second
+    disregard, and some of those their whole grant: at many whole-dollar wages
+    in 2.145.6, and still at others, such as $18,333.33 and $17,000, in
+    2.239.25. Eggnest enters earnings person by person, so the sum over people
+    is always the right one.
     """
     countable = sum(
         _sum(sim, variable, year)
