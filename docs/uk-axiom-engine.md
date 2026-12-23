@@ -118,30 +118,48 @@ spendable income or to success rates.
 ## Parity status
 
 `api/scripts/uk_engine_parity.py` compares the Axiom and PolicyEngine tax
-backends across a 72-case grid and classifies every difference, each
-classification bounded by the delta it can actually produce. With engine
-v0.2.2 and rulespec-uk `932390f`: **67/72 exact to the pound, 5 differ,
-zero unexplained**. The five differences come from three documented
-policyengine-uk-compiled deviations from the statute:
+backends across a 72-case grid for 2025/26 and exits non-zero on any difference
+over £1. With engine v0.2.2 and rulespec-uk `932390f`, **all 72 agree to the
+pound**.
 
-1. Dividend nil rate relieved against the top slice; ITA 2007 s.13A
-   nil-rates the *first* £500, so the engines differ when the nil rate
-   straddles a band edge.
-2. Personal savings allowance sized before dividend stacking; s.12B(3)
-   counts income charged at the dividend upper/additional rates.
+policyengine-uk-compiled alone departs from the law in ways that
+`api/eggnest/tax_uk.py` and the simulator put right:
 
-Three former deviations are gone: the simulator now switches off
-policyengine-uk-compiled's imputed State Pension, both backends stop employee NI
-at State Pension age, and both take the Personal Allowance off income in the
-order ITA 2007 s.25 sets. policyengine-uk-compiled always sets it against
-non-savings income, then savings, then dividends. So `split_allowance` in
-`api/eggnest/tax_uk.py` picks the order first, and the engine charges what is
-left with its own allowance switched off. For £9,360 of pension, £3,000 of
-interest and £3,210 of dividends in 2025/26 that takes the tax from £218.75 to
-nothing. It covers Scottish rates, which the Axiom backend doesn't.
+1. It imputes a State Pension at State Pension age. The simulator switches that
+   off.
+2. It charges employee NI at every age. The simulator stops it at State Pension
+   age.
+3. It sets the Personal Allowance against non-savings income, then savings, then
+   dividends. ITA 2007 s.25(2) takes the order that saves most, and from 2027/28
+   s.25(3A) takes non-savings income first. `split_allowance` picks the order,
+   and the engine charges the non-savings income left with its own allowance
+   switched off. It covers Scottish rates, which the Axiom backend doesn't.
+4. It takes the dividend nil rate off the top slice of dividends. ITA 2007 s.13A
+   gives it to the first £500, which matters where dividends cross £50,270 or
+   £125,140 of income.
+5. It sizes the savings allowance on non-savings income alone. S.12B(8) counts
+   savings and dividends above the limits too.
 
-Remaining encoding gap: Scottish and Welsh rates (the Axiom backend ignores
-region).
+Because of 4 and 5, `tax_uk.py` charges savings and dividends itself, at the
+engine's rates and limits, and the engine charges non-savings income and NI. The
+order that saves most in law need not save most in the engine, and choosing by
+one while charging by the other made tax jump by up to £125 as a pension rose.
+For £9,360 of pension, £3,000 of interest and £3,210 of dividends in 2025/26, the
+tax falls from £218.75 to nothing. For £50,000 of pension and £5,000 of
+dividends, it rises from £8,937.25 to £8,967.62.
+
+Differences that remain:
+
+- The Axiom backend ignores region, so it has no Scottish or Welsh rates.
+- policyengine-uk-compiled leaves out s.35(3)'s rounding of a tapered allowance
+  up to a pound, worth up to 65p, or 67p at Scottish rates.
+- Its parameters for 2026/27 and later still have the 2025/26 dividend rates.
+- Its savings rates stay at 20%, 40% and 45%. Finance Act 2026 s.5 sets 22%, 42%
+  and 47% for 2027/28. The simulator passes no interest, so this affects only
+  code that calls `calculate_uk_tax` with some.
+- It raises the Personal Allowance and basic rate limit from 2028/29, to £13,076
+  and £39,218 by 2029/30. Finance Act 2026 s.10 keeps them at £12,570 and £37,700
+  through 2030/31.
 
 Upstream issue to track: rulespec-uk's ITA s.8 encoding dates the Finance
 Act 2026 dividend rates (10.75%/35.75%) from 2024-04-06, while Finance Act

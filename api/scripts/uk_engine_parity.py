@@ -1,9 +1,8 @@
 """Parity report: Axiom rules engine vs policyengine-uk-compiled.
 
-Runs a scenario grid through both UK tax backends and classifies every
-difference as either a known encoding gap (with the statute that closes
-it) or an unexplained discrepancy. Exits non-zero on unexplained
-discrepancies so this can run as a gate once the gap list is empty.
+Runs a scenario grid through both UK tax backends and marks every difference
+over £1. No difference is known or excused, so it exits non-zero if there is
+one, and can run as a gate.
 
 Usage:
     EGGNEST_AXIOM_ENGINE_BIN=... EGGNEST_RULESPEC_UK_ROOT=... \
@@ -34,71 +33,6 @@ STATE_PENSION_AT_70 = 11_502.0
 YEAR = 2025
 
 
-def _expected_gap_bound(case: dict) -> tuple[float, list[str]]:
-    """Maximum |delta| the known policyengine-uk-compiled quirks can explain.
-
-    Each entry excuses only the delta it can actually produce, so a genuine
-    bug cannot hide behind a known difference. The former encoding gaps
-    (dividend nil rate, savings allowances) closed with rulespec-uk PR #48,
-    so dividends/savings cases must now match exactly. NI percentages are
-    read from the SSCBA 1992 s.8 encoding; the remaining magnitudes come
-    from the cited values file.
-    """
-    params = axiom_uk._statutory_inputs()
-    income_tax = params["income_tax_rates"]
-
-    bound = 0.0
-    reasons = []
-    if case["dividends"] > 0:
-        # Both engines apply the s.13A nil rate, but they place it in
-        # different bands when it straddles a boundary: the encoding follows
-        # the statutory "first £500" (bottom-up); policyengine-uk-compiled
-        # relieves the top slice. The difference is bounded by the nil-rate
-        # amount at the spread between the highest and lowest dividend rates.
-        nil_amount = axiom_uk._artifact_parameter(
-            "ita_s13A", "dividend_nil_rate_allowance", YEAR
-        )
-        dividend_rates = params["dividend_tax"]
-        bound += min(case["dividends"], nil_amount) * (
-            dividend_rates["dividend_additional_rate"]
-            - dividend_rates["dividend_ordinary_rate"]
-        )
-        reasons.append(
-            "dividend nil-rate band placement: encoding nil-rates the first "
-            "slice (ITA 2007 s.13A); policyengine-uk-compiled relieves the "
-            "top slice"
-        )
-    if case["savings"] > 0 and case["dividends"] > 0:
-        # s.12B(3) sizes the savings allowance counting income charged at the
-        # dividend upper/additional rates (the encoding's reading);
-        # policyengine-uk-compiled sizes it before dividend stacking, so the
-        # tiers can differ by one step. Bound: one tier step at the highest
-        # rate the displaced savings could bear.
-        tier_step = axiom_uk._artifact_parameter(
-            "ita_s12B", "savings_allowance_higher_rate_amount", YEAR
-        )
-        bound += tier_step * income_tax["additional_rate"]
-        reasons.append(
-            "savings allowance sizing: ITA 2007 s.12B(3) counts dividend-band "
-            "income (encoding); policyengine-uk-compiled sizes the allowance "
-            "before dividend stacking"
-        )
-    return bound, reasons
-
-
-def classify(case: dict, delta: float) -> str | None:
-    """Attribute a PE-vs-Axiom delta to known gaps, if they can explain it.
-
-    The order of the Personal Allowance is not one of them: tax_uk sets it as
-    ITA 2007 s.25 does before policyengine-uk-compiled charges the tax."""
-    if abs(delta) <= TOLERANCE:
-        return None
-    bound, reasons = _expected_gap_bound(case)
-    if reasons and abs(delta) <= bound + TOLERANCE:
-        return "; ".join(reasons)
-    return "UNEXPLAINED"
-
-
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", default=None, help="write a markdown report here")
@@ -113,7 +47,6 @@ def main() -> int:
         return 2
 
     rows = []
-    unexplained = 0
     for age, employment, pension, dividends, savings in itertools.product(
         AGES, EMPLOYMENT, PENSION, DIVIDENDS, SAVINGS
     ):
@@ -144,28 +77,25 @@ def main() -> int:
         axiom = float(axiom_uk.calculate_uk_tax_axiom(inputs).total_tax[0])
         pe = float(calculate_uk_tax(inputs).total_tax[0])
         delta = pe - axiom
-        reason = classify(case, delta)
-        if reason == "UNEXPLAINED":
-            unexplained += 1
         rows.append(
             {
                 **case,
                 "axiom": axiom,
                 "policyengine": pe,
                 "delta": delta,
-                "reason": reason,
+                "match": abs(delta) <= TOLERANCE,
             }
         )
 
-    matched = sum(1 for row in rows if row["reason"] is None)
+    matched = sum(row["match"] for row in rows)
     lines = [
         "# UK tax engine parity: Axiom vs policyengine-uk-compiled",
         "",
         f"Tax year {YEAR}/{YEAR + 1}. {len(rows)} scenarios; "
         f"{matched} exact within £{TOLERANCE:.0f}; "
-        f"{len(rows) - matched} differ ({unexplained} unexplained).",
+        f"{len(rows) - matched} differ.",
         "",
-        "| age | employment | pension | dividends | savings | Axiom | PolicyEngine | delta | classification |",
+        "| age | employment | pension | dividends | savings | Axiom | PolicyEngine | delta | result |",
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for row in rows:
@@ -173,14 +103,14 @@ def main() -> int:
             f"| {row['age']} | {row['employment']:,.0f} | {row['pension']:,.0f} "
             f"| {row['dividends']:,.0f} | {row['savings']:,.0f} "
             f"| {row['axiom']:,.2f} | {row['policyengine']:,.2f} "
-            f"| {row['delta']:+,.2f} | {row['reason'] or 'match'} |"
+            f"| {row['delta']:+,.2f} | {'match' if row['match'] else 'DIFFERS'} |"
         )
     report = "\n".join(lines)
     if args.output:
         with open(args.output, "w") as handle:
             handle.write(report + "\n")
     print(report)
-    return 1 if unexplained else 0
+    return 0 if matched == len(rows) else 1
 
 
 if __name__ == "__main__":

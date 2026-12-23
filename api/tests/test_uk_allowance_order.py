@@ -1,4 +1,5 @@
-"""The order in which the default UK tax engine's Personal Allowance comes off.
+"""The order in which the default UK tax engine's Personal Allowance comes off,
+and the tax on the savings and dividends it leaves.
 
 policyengine-uk-compiled sets the allowance against non-savings income, then
 savings, then dividends. ITA 2007 s.25(2) sets it where it saves most tax, and
@@ -173,6 +174,20 @@ class TestWorkedExamples:
             ((108_000, 0, 2_000), (100_430, 0, 2_000), 33_138.25),
             # No allowance left at £125,140 or more.
             ((130_000, 0, 500), (130_000, 0, 500), 44_703.0),
+            # £43,000 taxable: £37,700 of pension at 20%, £500 of interest and
+            # £500 of dividends free, £4,300 at 33.75%.
+            ((49_570, 1_000, 5_000), (37_700, 500, 4_800), 8_991.25),
+            # A tie. £38,200 taxable: £500 of interest and £500 of dividends are
+            # free, and £37,200 is taxed at 20%. £37,200 of pension with £500 of
+            # interest costs the same as £32,700 with £5,000, which takes more
+            # off the pension.
+            ((44_770, 5_000, 1_000), (32_700, 5_000, 500), 7_440.0),
+            # £47,430 taxable. The first £500 of dividends is free (s.13A), not
+            # the last: £37,200 at 8.75%, £9,730 at 33.75%.
+            ((0, 0, 60_000), (0, 0, 47_430), 6_538.875),
+            # £5,000 at the starting rate and £500 of allowance, because some
+            # interest is above £37,700 (s.12B): £32,200 at 20%, £9,730 at 40%.
+            ((0, 60_000, 0), (0, 47_430, 0), 10_332.0),
         ],
     )
     def test_england(self, incomes, taxable, income_tax):
@@ -208,6 +223,15 @@ class TestWorkedExamples:
         # on dividends.
         assert first == pytest.approx(9_243.77, abs=0.005)
         assert moved == pytest.approx(9_180.02, abs=0.005)
+
+    def test_a_tapered_allowance_is_not_rounded_up(self):
+        # Scotland, £40,000 of pension and £75,139.98 of dividends: £5,000.01 of
+        # allowance, all off the pension. £2,827 at 19%, £12,094 at 20%, £16,171
+        # at 21%, £3,907.99 at 42%, then £500 of dividends free, £2,200.01 at
+        # 8.75% and £72,439.97 at 33.75%. s.35(3) would make the allowance £5,001
+        # and the tax 66p less: 99p at 42%, and 99p of dividends down 25 points.
+        tax = _tax(40_000, 0, 75_139.98, region="Scotland").income_tax[0]
+        assert tax == pytest.approx(32_634.19, abs=0.006)
 
     @pytest.mark.parametrize("age", [25, 45, 60])
     def test_national_insurance_still_covers_all_the_pay(self, age):
@@ -247,6 +271,64 @@ class TestFrom2027:
         )
 
 
+class TestLimitsOfLaterYears:
+    """Tax by hand at the limits the engine has for 2028/29 and for 2029/30, which
+    it keeps for every later year. They are not the Act's: Finance Act 2026 s.10
+    holds the allowance at £12,570 and the basic rate limit at £37,700
+    through 2030/31. An engine that follows the Act will need new figures here."""
+
+    @pytest.mark.parametrize(
+        ("year", "allowance", "basic_limit", "higher_limit"),
+        [(2028, 12_815, 38_435, 127_580), (2029, 13_076, 39_218, 130_090)],
+    )
+    def test_the_limits_used_here(self, year, allowance, basic_limit, higher_limit):
+        params = _income_tax_parameters(year)
+        assert params["personal_allowance"] == allowance
+        assert [band["threshold"] for band in params["uk_brackets"]] == [
+            0,
+            basic_limit,
+            higher_limit,
+        ]
+
+    def test_dividends_in_2028_29(self):
+        # £47,185 taxable, £500 free: £37,935 at 8.75% and £8,750 at 33.75%.
+        tax = _tax(0, 0, 60_000, year=2028).income_tax[0]
+        assert tax == pytest.approx(6_272.4375, abs=0.006)
+
+    @pytest.mark.parametrize("year", [2029, 2060])
+    @pytest.mark.parametrize(
+        ("incomes", "region", "income_tax"),
+        [
+            # £46,924 taxable, £500 free: £38,718 at 8.75%, £7,706 at 33.75%.
+            ((0, 0, 60_000), "London", 5_988.60),
+            # £46,924 taxable, £5,500 free: £33,718 at 20%, £7,706 at 40%.
+            ((0, 60_000, 0), "London", 9_826.00),
+            # No allowance. £500 free, £38,718 at 8.75%, £90,872 at 33.75%,
+            # £19,910 at 39.35%.
+            ((0, 0, 150_000), "London", 41_891.71),
+            # No allowance of either kind. £5,000 free, £34,218 at 20%, £90,872
+            # at 40%, £19,910 at 45%.
+            ((0, 150_000, 0), "London", 52_151.90),
+            # £46,924 of pension: £39,218 at 20%, £7,706 at 40%. £500 of
+            # dividends free, £500 at 33.75%.
+            ((60_000, 0, 1_000), "London", 11_094.75),
+            # £26,924 of pension at 20%. £500 of dividends free, £11,794 at
+            # 8.75%, £7,706 at 33.75%.
+            ((40_000, 0, 20_000), "London", 9_017.55),
+            # The same dividends, over £3,003 of pension at 19%, £12,847 at 20%
+            # and £11,074 at 21%.
+            ((40_000, 0, 20_000), "Scotland", 9_098.26),
+            # £38,500 taxable, all below £39,218, so £6,000 of interest is free.
+            # The allowance takes the other £4,000 and £9,076 of dividends,
+            # which leaves £500 free and £32,000 at 8.75%.
+            ((0, 10_000, 41_576), "London", 2_800.00),
+        ],
+    )
+    def test_from_2029_30(self, incomes, region, income_tax, year):
+        tax = _tax(*incomes, year=year, region=region).income_tax[0]
+        assert tax == pytest.approx(income_tax, abs=0.006)
+
+
 incomes = st.one_of(
     st.just(0.0),
     st.integers(0, 2_000_00).map(lambda pence: pence / 100),
@@ -260,7 +342,8 @@ class TestEverySplit:
     @given(incomes, incomes, incomes, st.sampled_from(REGIONS), st.booleans())
     def test_no_split_gives_less_tax(self, pension, savings, dividends, region, fixed):
         """The split takes off exactly the allowance, from income that is
-        there, and no other split the law allows bears less tax."""
+        there, and no other split the law allows bears less tax. None that bears
+        the same takes more off the pension."""
         parts = (pension, savings, dividends)
         # The engine has the same allowance and UK limits for 2027/28, when the
         # order for non-savings income is fixed, so Scotland's bands don't matter.
@@ -274,8 +357,10 @@ class TestEverySplit:
             taken = min(_allowance(total), pension)
             assert split[0] == pytest.approx(pension - taken, abs=1e-6)
         others = _every_split(*parts, non_savings_first=year == 2027)
-        least = np.min(_statutory_tax(*others, region))
-        assert _statutory_tax(*split, region) <= least + 1e-4
+        taxes = _statutory_tax(*others, region)
+        tax = _statutory_tax(*split, region)
+        assert tax <= np.min(taxes) + 1e-4
+        assert np.all(others[0][taxes <= tax + 1e-7] >= split[0] - 1e-3)
 
     @pytest.mark.parametrize("region", REGIONS)
     def test_where_incomes_straddle_a_limit(self, region):
@@ -290,6 +375,29 @@ class TestEverySplit:
             others = _every_split(*household, non_savings_first=False, steps=81)
             least = np.min(_statutory_tax(*others, region))
             assert _statutory_tax(*split, region) <= least + 1e-4
+        # And the tax charged is the tax on that split, to the penny.
+        pension, savings, dividends = households
+        assert _tax(
+            pension, savings, dividends, region=region
+        ).income_tax == pytest.approx(_statutory_tax(*splits, region), abs=0.011)
+
+
+class TestTaxRisesSmoothly:
+    """The simulator sizes a SIPP draw on the footing that tax rises by less than
+    the draw does. With dividends but no interest the law has no jumps, so £10
+    more pension never costs more than the top marginal rate on £10: 40%, or
+    Scotland's 45%, half as much again where the allowance tapers. (Interest
+    does bring jumps: s.12B's allowance falls by £500 at each limit.)"""
+
+    @pytest.mark.parametrize("year", [2025, 2026, 2027])
+    @pytest.mark.parametrize("dividends", [0, 400, 1_000, 5_000, 30_000])
+    @pytest.mark.parametrize(("region", "rate"), [("London", 0.4), ("Scotland", 0.45)])
+    def test_no_jumps_as_a_pension_rises(self, region, rate, dividends, year):
+        pension = np.arange(0.0, 160_000.0, 10.0)
+        tax = _tax(pension, 0, dividends, year=year, region=region).income_tax
+        rises = np.diff(tax)
+        assert rises.min() >= -0.011
+        assert rises.max() <= 10 * rate * 1.5 + 0.011
 
 
 class TestTheEngineIsUnchangedOtherwise:
@@ -298,9 +406,11 @@ class TestTheEngineIsUnchangedOtherwise:
     @pytest.mark.parametrize("age", [40, 60])
     def test_one_kind_of_income_is_taxed_as_before(self, age, year, region):
         """With one kind of income there is one order, so taking the allowance
-        off first must charge what the engine charges with its own allowance."""
+        off first must charge what the engine charges with its own allowance.
+        Savings and dividends stop at £50,270, where the engine leaves the Act."""
         amounts = [0, 8_000, 12_570, 13_100.55, 30_000, 60_000, 104_321, 119_000, 2e5]
         rows = np.kron(np.eye(4), np.array(amounts)[:, None])
+        rows[:, 1:3] = np.minimum(rows[:, 1:3], 50_270)
         ours = _tax(*rows.T, year=year, region=region, age=age)
         ids = np.arange(len(rows))
         persons = _defaults_frame(PERSON_DEFAULTS, len(rows))

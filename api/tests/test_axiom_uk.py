@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from eggnest import axiom_uk
-from eggnest.tax_uk import UKYearInputs, calculate_uk_tax, split_allowance
+from eggnest.tax_uk import UKYearInputs, calculate_uk_tax
 
 REQUIRED = os.environ.get("EGGNEST_REQUIRE_AXIOM") == "1"
 
@@ -339,23 +339,46 @@ class TestAllowanceOrder:
 
 
 class TestDefaultEngineAllowanceOrder:
-    """The default backend's split of the allowance, charged by Axiom, bears the
-    tax Axiom's own split does. Each backend finds its split its own way. In
-    2026/27 and later policyengine-uk-compiled's dividend rates are behind the
-    Act's, so only 2025/26 has the same rates in both."""
+    """The two backends charge the same income tax. Each finds its split of the
+    allowance its own way. In 2026/27 and later policyengine-uk-compiled's
+    dividend rates are behind the Act's, so only 2025/26 has the same rates in
+    both."""
 
-    def test_the_two_backends_agree_on_the_split(self):
+    def test_the_two_backends_agree_to_the_penny(self):
         non_savings, savings, dividends = _random_households(45, 1_500)
         # Totals of an even number of pounds, so a tapered allowance is whole
         # pounds: policyengine-uk-compiled leaves out s.35(3)'s rounding up.
         non_savings += -(non_savings + savings + dividends) % 2
         incomes = (non_savings, savings, dividends)
-        split = split_allowance(*incomes, year=2025, scottish=False)
-        charged = axiom_uk._income_tax_by_kind(
-            2025, *split, axiom_uk._savings_allowance(2025, np.round(sum(split), 6))
+        default = calculate_uk_tax(
+            _inputs(
+                age=67,
+                state_pension=np.zeros(1_500),
+                private_pension_income=non_savings,
+                savings_interest=savings,
+                dividend_income=dividends,
+                employment_income=np.zeros(1_500),
+            )
         )
-        axiom = TestAllowanceOrder.tax(*incomes, year=2025).income_tax
-        assert sum(charged) == pytest.approx(axiom, abs=0.005)
+        axiom = TestAllowanceOrder.tax(*incomes, year=2025)
+        assert default.income_tax == pytest.approx(axiom.income_tax, abs=0.011)
+
+    def test_the_rounding_of_a_tapered_allowance_is_worth_64p_here(self):
+        # £8,000 of pension, £25,000 of interest and £82,139.98 of dividends leave
+        # £5,000.01 of allowance, which s.35(3) makes £5,001. All of it comes off
+        # the pension. Each £1 saves 20p there, moves £1 of interest under the
+        # £5,500 that is free (20p), and £1 of dividends from 33.75% to 8.75%.
+        inputs = _inputs(
+            private_pension_income=np.array([8_000.0]),
+            savings_interest=np.array([25_000.0]),
+            dividend_income=np.array([82_139.98]),
+        )
+        # £2,999 at 20%, £22,499 at 20%, £9,201 at 8.75%, £72,438.98 at 33.75%.
+        axiom = axiom_uk.calculate_uk_tax_axiom(inputs).income_tax[0]
+        assert axiom == pytest.approx(30_352.84, abs=0.011)
+        # £2,999.99, £22,499.99, £9,200.01 and £72,439.97 at the same rates.
+        default = calculate_uk_tax(inputs).income_tax[0]
+        assert default == pytest.approx(30_353.49, abs=0.011)
 
     def test_the_example_in_issue_45(self):
         inputs = _inputs(
@@ -368,8 +391,7 @@ class TestDefaultEngineAllowanceOrder:
 
 
 class TestPolicyEngineAgreement:
-    """Both engines agree exactly on the gap-free scenario class:
-    under pension age, no dividends, no savings interest."""
+    """Both backends agree under pension age, with savings and dividends too."""
 
     @pytest.mark.parametrize(
         "employment,pension,savings,dividends",
@@ -382,10 +404,13 @@ class TestPolicyEngineAgreement:
             (0.0, 30_000.0, 2_000.0, 0.0),
             (0.0, 60_000.0, 2_000.0, 0.0),
             (0.0, 20_000.0, 20_000.0, 0.0),
-            # Dividend nil rate agrees when it does not straddle a band edge.
+            # The dividend nil rate, inside a band and across a band's edge.
             (0.0, 15_000.0, 0.0, 5_000.0),
             (0.0, 0.0, 0.0, 20_000.0),
             (0.0, 110_000.0, 0.0, 5_000.0),
+            (0.0, 0.0, 0.0, 60_000.0),
+            (0.0, 45_000.0, 2_000.0, 5_000.0),
+            (0.0, 121_502.0, 2_000.0, 5_000.0),
         ],
     )
     def test_under_spa_agreement(self, employment, pension, savings, dividends):
