@@ -67,7 +67,7 @@ IMAGE_PACKAGES = (
     "pexpect==4.9.0",
     "plotly==5.24.1",
     "pluggy==1.6.0",
-    "policyengine-core==3.36.1",
+    "policyengine-core==3.37.2",
     "policyengine-uk-compiled==0.20.0",
     "policyengine-us==2.145.6",
     "prompt-toolkit==3.0.52",

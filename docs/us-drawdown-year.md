@@ -35,7 +35,7 @@ amount of money comes in rounded to the cent, half a cent up, on the decimal
 it prints as, which is what the page's fields show: 1.005 becomes $1.01 and
 0.125 becomes 13 cents (`api/eggnest/money.py`).
 
-PolicyEngine-US holds amounts as 32-bit floats (policyengine-core 3.36.1 maps
+PolicyEngine-US holds amounts as 32-bit floats (policyengine-core 3.37.2 maps
 float variables to `numpy.float32`), inputs and results alike, so it doesn't
 see every cent. Below $131,072 neighbouring float32 values sit at most 1/128
 of a dollar apart, so each cent reaches it as its own value, within 0.4
@@ -622,7 +622,7 @@ and a caveat say so in Minnesota.
 
 The calculator needs `policyengine-us`, which `api/pyproject.toml` requires at
 2.145.6 or later and `api/uv.lock` pins at 2.145.6, with policyengine-core
-3.36.1. The Modal image in `api/modal_app.py` runs Python 3.11 and pins every
+3.37.2. The Modal image in `api/modal_app.py` runs Python 3.11 and pins every
 Python package it installs to its `api/uv.lock` version (the Debian packages it
 adds, curl, git and xz-utils, aren't pinned): the project's dependencies
 and everything they need on that Python, PolicyEngine-US's own
