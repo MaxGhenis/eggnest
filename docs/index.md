@@ -239,7 +239,7 @@ PolicyEngine is an open-source microsimulation model that computes accurate fede
 The results report tax in three ways, each a median across paths:
 
 - **Total taxes**: Every living year's tax, including tax on wages after the portfolio runs out
-- **Withdrawals after tax**: Each year's withdrawals less that year's tax, or zero if the tax is larger. The portfolio pays tax first, and other income pays any tax the withdrawals can't
+- **Withdrawals after tax**: Each year's withdrawals less that year's tax and any RMD put back, or zero if those are larger. The portfolio pays tax first, and other income pays any tax the withdrawals can't
 - **Tax rate**: The year's tax as a share of income plus withdrawals
 
 Critically, we use the **calendar year** for each simulation year. If a simulation starts in 2025 and runs 30 years, year 20 uses 2045 tax brackets. PolicyEngine automatically inflates brackets for future years, so the same nominal income faces lower effective tax rates.
@@ -289,7 +289,22 @@ For the reference case at age 75 with ${eval}`f"{r.rmd_example.traditional_balan
 
 {eval}`r.rmd_example.calculation`
 
-RMDs are **mandatory** regardless of the withdrawal strategy. When an RMD exceeds the amount needed for spending, the simulator taxes the full distribution and then drops the surplus from the portfolio. This known defect can understate future balances (see [issue #32](https://github.com/MaxGhenis/eggnest/issues/32)).
+RMDs are **mandatory** regardless of the withdrawal strategy. When an RMD exceeds the amount needed for spending, the excess is taxed but not spent. The simulator taxes the full distribution and puts the excess into the taxable holdings, in proportion to their balances. If they are all empty, the first one takes it. A portfolio with no taxable holding gets a new one, in the same fund as its first traditional holding.
+
+RMDs follow the primary person's age while they live, then the surviving spouse's. Two limits apply:
+
+- **Owners**: Holdings don't record who owns them. While both spouses live, a spouse's own account follows the primary's age, and a survivor is treated as owning every account.
+- **Starting age**: The simulator starts everyone's RMDs at 73, whatever their birth year.
+
+### Unspent Portfolio Income
+
+Guaranteed income (wages, Social Security, pensions and annuities) pays for spending first, then taxable dividends, then withdrawals. Dividends that spending doesn't use go back to the holdings that paid them. Guaranteed income beyond spending stays outside the portfolio, because the simulator doesn't model saving from income.
+
+Tax on dividends and RMDs comes out of the portfolio as a withdrawal, so the full excess goes back. Apart from market growth, each year balances exactly:
+
+$$\text{Closing} = \text{Opening} - \text{Withdrawn} + \text{Reinvested}$$
+
+The simulator doesn't track cost basis, and taxes every taxable withdrawal as a gain. It therefore taxes reinvested cash again when that cash is withdrawn, which overstates tax.
 
 ### Mortality Modeling
 

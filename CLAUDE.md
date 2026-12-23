@@ -92,6 +92,11 @@ eggnest/
   freeze at death, and success means never depleting while alive
 - Dividends: taxable-account dividends are distributed as taxable cash;
   traditional/Roth dividends reinvest untaxed inside their accounts
+- Surplus: taxable dividends and RMDs beyond spending go back into taxable
+  holdings gross, because tax on them already leaves as a withdrawal:
+  `after = before - withdrawn + reinvested`, apart from growth. Surplus wages,
+  Social Security, pensions and annuities stay outside the portfolio
+- RMDs and tax use the primary's age while they live, then the survivor's
 
 ### Tax Integration (`api/eggnest/tax.py`)
 - Uses `policyengine_us.Microsimulation` with custom `MonteCarloDataset`
