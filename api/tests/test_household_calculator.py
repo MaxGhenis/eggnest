@@ -454,6 +454,38 @@ def test_calworks_never_rises_with_wages_or_comes_back(wages):
     assert grants == sorted(grants, reverse=True)
 
 
+@pytest.mark.parametrize(
+    ("wages", "spouse_wages", "dividends"),
+    [
+        (12_088.46, 20_262.57, 396.97),
+        (18_333.33, 14_414.67, 0),
+        (20_000, 12_748, 0),
+    ],
+)
+def test_a_family_exactly_at_the_calworks_limit_qualifies(
+    wages, spouse_wages, dividends
+):
+    """$21,948 a year after two disregards, the 2025 limit for three people."""
+    assert wages + spouse_wages - 24 * 450 + dividends == pytest.approx(21_948)
+    people = [
+        {"age": 40, "employment_income": wages, "investment_income": dividends},
+        {
+            "age": 38,
+            "employment_income": spouse_wages,
+            "is_tax_unit_spouse": True,
+        },
+        {"age": 8},
+    ]
+    at_limit = client.post(
+        "/household/resources", json={"state": "CA", "people": people}
+    )
+    people[0]["employment_income"] += 0.05
+    over = client.post("/household/resources", json={"state": "CA", "people": people})
+
+    assert at_limit.json()["benefits"].get("tanf", 0) > 1_000
+    assert "tanf" not in over.json()["benefits"]
+
+
 def test_calworks_counts_unearned_income():
     """The correction keeps income other than wages in the test."""
     base = {
@@ -481,6 +513,15 @@ ADULT = {"age": 35, "employment_income": 30_000}
         ([{"age": 33, "is_tax_unit_spouse": True}, ADULT], 1, "married_filing_jointly"),
         ([{"age": 25, "is_tax_unit_dependent": True}, ADULT], 1, "head_of_household"),
         ([{"age": 6}, {"age": 33, "is_tax_unit_spouse": True}], 1, "head_of_household"),
+        # Everyone is a dependent by default or by flag.
+        ([{"age": 1}, {**ADULT, "age": 18}], 1, "head_of_household"),
+        ([{**ADULT, "age": 18}, {"age": 1}], 0, "head_of_household"),
+        (
+            [{"age": 1}, {**ADULT, "is_tax_unit_dependent": True}],
+            1,
+            "head_of_household",
+        ),
+        ([{"age": 17}, {**ADULT, "age": 17}], 1, "head_of_household"),
     ],
 )
 def test_the_order_people_are_listed_in_does_not_matter(people, head, filing_status):
@@ -496,6 +537,7 @@ def test_the_order_people_are_listed_in_does_not_matter(people, head, filing_sta
     # The head first, and named: the request that always worked.
     named = [{**people[head], "is_tax_unit_head": True}]
     named[0].pop("is_tax_unit_spouse", None)
+    named[0].pop("is_tax_unit_dependent", None)
     named += [person for i, person in enumerate(people) if i != head]
     expected = client.post("/calculate-household", json={**household, "people": named})
 
