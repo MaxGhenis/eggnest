@@ -1,6 +1,7 @@
 """Eggnest API - Main FastAPI application."""
 
 import json
+import logging
 import math
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
@@ -67,6 +68,8 @@ from eggnest.supabase_client import (
     save_simulation,
     verify_jwt,
 )
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="Eggnest API",
@@ -651,19 +654,24 @@ def compare_life_event_endpoint(comparison: LifeEventComparisonInput):
 
 @app.get("/simulations", response_model=list[SavedSimulation])
 async def list_simulations(user: dict = Depends(require_user)):  # noqa: B008
-    """List all saved simulations for the current user."""
-    simulations = await get_user_simulations(user["id"])
-    return [
-        SavedSimulation(
-            id=s["id"],
-            user_id=s["user_id"],
-            name=s["name"],
-            input_params=SimulationInput(**s["input_params"]),
-            created_at=s.get("created_at"),
-            updated_at=s.get("updated_at"),
-        )
-        for s in simulations
-    ]
+    """List the current user's saved simulations.
+
+    One saved before the limits on inputs, and outside them, is left out. It
+    stays saved.
+    """
+    saved = []
+    for row in await get_user_simulations(user["id"]):
+        try:
+            saved.append(SavedSimulation.model_validate(row))
+        except ValidationError as error:
+            # The fields alone: the values are the user's finances.
+            fields = [".".join(map(str, e["loc"])) for e in error.errors()]
+            logger.warning(
+                "Left saved simulation %s out of its owner's list: %s",
+                row.get("id"),
+                ", ".join(fields),
+            )
+    return saved
 
 
 @app.post("/simulations", response_model=SavedSimulation)

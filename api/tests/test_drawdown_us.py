@@ -179,6 +179,7 @@ from eggnest.drawdown_us import (
     CALIFORNIA_SNAP_SENTENCE,
     MSP_LIMITS,
     NEXT_DRAW_STEP,
+    _band_series,
     _Evaluated,
     cash_income,
     cliff_intervals,
@@ -1427,7 +1428,8 @@ def test_two_medicare_lines_in_one_interval_keep_their_own_steps():
     pension=st.floats(0.0, 60_000.0),
     social_security=st.sampled_from([0.0, 30_000.0, 60_000.0]),
     joint=st.booleans(),
-    balance=st.sampled_from([1_000_000.0, 4_000_000.0, 12_000_000.0, 30_000_000.0]),
+    # With both incomes, the largest is within the $25 million a year can total.
+    balance=st.sampled_from([1_000_000.0, 4_000_000.0, 12_000_000.0, 24_800_000.0]),
 )
 def test_each_medicare_marker_carries_its_own_lines_step(
     pension, social_security, joint, balance
@@ -2107,6 +2109,28 @@ def test_income_with_the_draw_is_capped_at_25_million(income, invested, over, so
     else:
         with pytest.raises(ValidationError, match=r"more than \$25,000,000"):
             _inputs(**household)
+
+
+def test_band_tolerances_grow_only_where_floats_are_a_dollar_apart():
+    """Each draw goes by the income at that draw, so the largest income of the
+    sweep sets nothing for the draws below it. test_drawdown_us_policyengine.py
+    shows what the tolerances do to PolicyEngine-US's own rounding."""
+    sweep = [
+        (0.0, 2.0, 1.0),
+        (1_000_000.0, 2.0, 1.0),
+        (2.0**23 - 0.5, 2.0, 1.0),  # the last float before they are $1 apart
+        (2.0**23, 4.0, 2.0),
+        (2.0**24, 8.0, 4.0),
+        (31_250_000.0, 8.0, 4.0),  # the most the sweep reaches
+    ]
+    income, tax, other_income = (list(column) for column in zip(*sweep, strict=True))
+    evaluated = _series(np.arange(float(len(sweep))), np.zeros(len(sweep)))
+    evaluated.medicare_income = np.array(income)
+    tolerances = [
+        np.broadcast_to(tolerance, len(sweep)).tolist()
+        for _, tolerance in _band_series(evaluated)
+    ]
+    assert tolerances == [tax, [15.0] * len(sweep), other_income, other_income]
 
 
 def test_next_1000_stops_at_the_end_of_the_account():

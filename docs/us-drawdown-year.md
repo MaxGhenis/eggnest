@@ -43,15 +43,18 @@ cents. From $131,072 to $262,144 they sit 1/64 of a dollar apart: the engine
 sees a draw up to 0.75 cents off, and two draws a cent apart can reach it as
 one ($250,000.01 and $250,000.02 both arrive as $250,000.015625). The spacing
 doubles at each power of two above that: 3.125 cents from $262,144, 25 cents
-from $2,097,152 and $2 from $16,777,216. Above $33,554,432 it is $4 or more,
+from $2,097,152 and $2 from $16,777,216. From $33,554,432 it is $4 or more,
 and the bands took that rounding for changes of rate: a Texas pension of $35
 million came back with 1,875 of them. So a household's income for the year,
 with its withdrawals, Roth conversions and the draw, can total $25 million at
 most, the household calculator's own limit. A sale of investments counts its
 gain and a cash draw counts nothing. Balances can still go up to $100 million
-each. The calculator
-still asks for each draw at a whole cent and adds the draw itself to money
-to spend; only what PolicyEngine-US figures from it sees the rounded draw.
+each. The spacing is $1 from $8,388,608 and $2 from $16,777,216, and tax adds
+up several rounded amounts. So at draws that take income that high, a change
+of rate has to move tax $4 or $8 off a straight line, not $2, to get a band of
+its own (`drawdown_us._band_series`). Smaller draws in the same sweep keep $2. The calculator still asks for each draw at a
+whole cent and adds the draw itself to money to spend; only what
+PolicyEngine-US figures from it sees the rounded draw.
 
 ## What decides each number
 

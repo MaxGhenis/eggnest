@@ -81,7 +81,12 @@ def progressive_tax(inputs: UKYearInputs) -> UKYearResults:
     )
 
 
-money = st.one_of(st.just(0.0), st.floats(min_value=0.0, max_value=1_500_000.0))
+def pounds(most: float) -> st.SearchStrategy[float]:
+    """Nothing, or an amount from a penny up: the inputs refuse less."""
+    return st.one_of(st.just(0.0), st.floats(min_value=0.01, max_value=most))
+
+
+money = pounds(1_500_000.0)
 
 
 @st.composite
@@ -98,13 +103,11 @@ def uk_inputs(draw, max_years: int = 25) -> UKSimulationInput:
         isa_balance=draw(money),
         sipp_balance=draw(money),
         gia_balance=draw(money),
-        annual_spending=draw(st.floats(min_value=0.0, max_value=150_000.0)),
+        annual_spending=draw(pounds(150_000.0)),
         spending_mode=draw(st.sampled_from(["real", "nominal"])),
-        state_pension_annual=draw(st.floats(min_value=0.0, max_value=15_000.0)),
+        state_pension_annual=draw(pounds(15_000.0)),
         state_pension_start_age=draw(st.integers(min_value=60, max_value=75)),
-        employment_income=draw(
-            st.one_of(st.just(0.0), st.floats(min_value=0.0, max_value=200_000.0))
-        ),
+        employment_income=draw(pounds(200_000.0)),
         retirement_age=draw(st.integers(min_value=30, max_value=80)),
         earnings_model=draw(st.sampled_from(["flat", "deterministic", "stochastic"])),
         savings_rate=draw(st.floats(min_value=0.0, max_value=0.5)),

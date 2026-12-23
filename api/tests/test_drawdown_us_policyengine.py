@@ -171,7 +171,81 @@ def test_the_largest_income_has_no_false_bands():
     )
     result = run_us_drawdown_year(inputs)
     assert len(result.bands) == 1
-    assert result.next_1000.tax_rate == pytest.approx(0.37, abs=0.005)
+    assert result.next_1000.to_tax == pytest.approx(0.37, abs=0.005)
+
+
+@pytest.mark.parametrize("pension", [10_000_000.0, 24_900_000.0])
+def test_rounding_adds_no_bands_near_the_cap(pension):
+    """PolicyEngine-US leaves a private pension out of Hawaii's income tax, so
+    Hawaii's brackets change the rate at the same draws however large the
+    pension is. Its floats are $2 apart at $24.9 million, which used to add 177
+    bands to those 11, most of them $10 to $94 wide."""
+    inputs = USDrawdownYearInput.model_validate(
+        {
+            "state": "HI",
+            "you": {
+                "birth_year": 1955,
+                "pension_income": pension,
+                "traditional_balance": 1_000_000.0,
+            },
+            "draw_amount": 100_000.0,
+        }
+    )
+    bands = run_us_drawdown_year(inputs).bands
+    assert len(bands) < 16
+    assert min(band.draw_to - band.draw_from for band in bands) > 1_000
+
+
+def _living_on_the_draw(state: str, draw: float) -> USDrawdownYearInput:
+    return USDrawdownYearInput.model_validate(
+        {
+            "state": state,
+            "you": {
+                "birth_year": 1955,
+                "social_security": 30_000.0,
+                "traditional_balance": 100_000_000.0,
+            },
+            "draw_amount": draw,
+        }
+    )
+
+
+def test_a_large_draw_keeps_the_rates_on_its_first_dollars():
+    """With $30,000 of Social Security and no other income, half of each dollar
+    past a $10,000 draw counts as taxable Social Security: that is where the
+    draw plus half the benefits passes 26 USC 86(c)'s $25,000. Hawaii's tax
+    starts a few hundred dollars later. The $7 million draw takes the sweep to
+    where floats are $1 apart, but not at a $10,000 draw."""
+    bands = run_us_drawdown_year(_living_on_the_draw("HI", 7_000_000.0)).bands
+    untaxed, benefits_only, taxed = bands[:3]
+    assert untaxed.draw_to == pytest.approx(10_000.0, abs=1.0)
+    assert untaxed.social_security_taxed == pytest.approx(0.0, abs=0.001)
+    assert benefits_only.draw_to < 11_000.0
+    assert benefits_only.social_security_taxed == pytest.approx(0.5, abs=0.001)
+    assert benefits_only.to_tax == 0.0
+    assert taxed.to_tax > 0.01
+
+
+@pytest.mark.parametrize(
+    ("state", "draw"),
+    [("HI", 7_000_000.0), ("MO", 19_900_000.0), ("VA", 19_900_000.0)],
+)
+def test_the_first_bands_are_the_same_whatever_the_draw(state, draw):
+    """Every sweep holds the same draws up to $40,000. Missouri's and Virginia's
+    brackets change the rate by about a cent a dollar there."""
+
+    def first_bands(amount: float) -> list[float]:
+        bands = run_us_drawdown_year(_living_on_the_draw(state, amount)).bands
+        return [
+            figure
+            for band in bands
+            if band.draw_to < 30_000.0
+            for figure in (band.draw_to / 1_000.0, band.to_tax, band.to_benefits)
+        ]
+
+    small = first_bands(100_000.0)
+    assert len(small) > 9
+    assert first_bands(draw) == pytest.approx(small, abs=0.001)
 
 
 def test_medicare_steps_follow_projected_2028_lines_and_amounts():

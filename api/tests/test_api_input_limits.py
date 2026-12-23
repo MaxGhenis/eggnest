@@ -8,6 +8,8 @@
 - Every amount the models accept is finite, and zero or at least a cent.
 - The largest amounts at the highest returns stay within the 32-bit floats
   PolicyEngine works in, for the longest run the inputs allow.
+- A simulation saved before these limits, and outside them, is left out of its
+  owner's list and the rest still come back.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from eggnest.models import SimulationInput
 from eggnest.models_uk import UKSimulationInput
 from eggnest.money import MAX_SIMULATED_AMOUNT, SimulatedAmount
 from eggnest.simulation import MonteCarloSimulator
-from main import app
+from main import app, require_user
 
 client = TestClient(app, raise_server_exceptions=False)
 
@@ -179,16 +181,20 @@ def test_an_accepted_amount_is_zero_or_from_a_cent_to_a_trillion(value):
 )
 def test_every_number_the_simulations_take_must_be_finite(model, body):
     """A field added later without a limit of its own is covered too."""
-    numbers = [
-        name
-        for name, value in model.model_validate(body).model_dump().items()
-        if isinstance(value, float)
-    ]
-    assert len(numbers) > 10
+
+    def takes_a_number(schema):
+        return schema.get("type") == "number" or any(
+            map(takes_a_number, schema.get("anyOf", []))
+        )
+
+    fields = model.model_json_schema()["properties"]
+    numbers = [name for name, schema in fields.items() if takes_a_number(schema)]
+    assert {"annual_spending", "employment_income", "expected_return"} <= {*numbers}
     for name in numbers:
         for value in (math.nan, math.inf, -math.inf):
-            with pytest.raises(ValidationError):
+            with pytest.raises(ValidationError) as refused:
                 model.model_validate({**body, name: value})
+            assert any(name in error["loc"] for error in refused.value.errors())
 
 
 @pytest.mark.parametrize("portfolio", ["simple", "holdings"])
@@ -247,3 +253,44 @@ def test_the_largest_accepted_inputs_stay_within_32_bit_floats(monkeypatch, port
     json.dumps(result.model_dump(), allow_nan=False)
     portfolio_peak = max(result.percentile_paths["p95"])
     assert max(largest_seen, float(simulator._paths.max()), portfolio_peak) < 3.4e38
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("expected_return", 0.6),
+        ("return_volatility", 1.2),
+        ("return_volatility", -0.1),
+        ("home_value", 2e12),
+        ("state", None),
+    ],
+)
+def test_a_saved_simulation_outside_the_limits_leaves_the_rest_listed(
+    monkeypatch, caplog, field, value
+):
+    def row(name: str, **changes) -> dict:
+        return {
+            "id": name,
+            "user_id": "owner",
+            "name": name,
+            "input_params": {**US, **changes},
+            "created_at": "2026-01-02T03:04:05+00:00",
+            "updated_at": None,
+        }
+
+    async def saved(user_id: str) -> list[dict]:
+        assert user_id == "owner"
+        return [row("newest"), row("outside", **{field: value}), row("oldest")]
+
+    monkeypatch.setattr("main.get_user_simulations", saved)
+    monkeypatch.setitem(app.dependency_overrides, require_user, lambda: {"id": "owner"})
+    response = client.get("/simulations")
+    assert response.status_code == 200
+    listed = response.json()
+    assert [item["name"] for item in listed] == ["newest", "oldest"]
+    assert listed[0]["created_at"] == "2026-01-02T03:04:05+00:00"
+    assert listed[0]["input_params"]["annual_spending"] == US["annual_spending"]
+    # The log says which row and field, not the amount.
+    (logged,) = [r.getMessage() for r in caplog.records if r.name == "main"]
+    assert "outside" in logged and field in logged
+    assert str(value) not in logged
