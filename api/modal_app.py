@@ -112,9 +112,27 @@ IMAGE_PACKAGES = (
     "wheel==0.45.1",
 )
 
+# The Axiom rules engine and rulespec-uk, at the versions CI tests: the UK
+# drawdown calculator and the UK simulator's Pension Credit check need them.
+# EGGNEST_UK_TAX_ENGINE stays unset, so PolicyEngine still computes the
+# simulator's tax.
+AXIOM_ROOT = "/opt/axiom"
+AXIOM_ENV = {
+    "EGGNEST_AXIOM_ENGINE_BIN": f"{AXIOM_ROOT}/engine/axiom-rules-engine",
+    "EGGNEST_RULESPEC_UK_ROOT": f"{AXIOM_ROOT}/rulespec-uk",
+}
+
 image = (
     modal.Image.debian_slim(python_version=IMAGE_PYTHON)
     .pip_install(*IMAGE_PACKAGES)
+    .apt_install("curl", "git", "xz-utils")
+    .add_local_file(
+        str(HERE / "scripts" / "install_axiom.sh"),
+        "/opt/install_axiom.sh",
+        copy=True,
+    )
+    .run_commands(f"bash /opt/install_axiom.sh {AXIOM_ROOT}")
+    .env(AXIOM_ENV)
     .add_local_dir(str(HERE / "eggnest"), "/root/eggnest")
     .add_local_file(str(HERE / "main.py"), "/root/main.py")
 )

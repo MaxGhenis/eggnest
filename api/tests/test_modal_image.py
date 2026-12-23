@@ -13,7 +13,9 @@ names, read api/uv.lock as TOML, and prove:
 - the image's Python falls in the lock's requires-python range, and the tree
   is the same for any patch release of it;
 - the image installs Python packages through pip_install alone, so no other
-  install step slips past these checks.
+  install step slips past these checks;
+- the image gets the Axiom engine and rulespec-uk from the script CI runs, and
+  points Eggnest at the paths that script prints.
 
 They don't build the image or run the API in it; only a Modal deploy shows
 that. When a pin or the tree check fails, its message prints the list to
@@ -21,6 +23,7 @@ paste into IMAGE_PACKAGES.
 """
 
 import importlib
+import re
 import sys
 import tomllib
 from pathlib import Path
@@ -38,12 +41,23 @@ PROJECT = canonicalize_name(
     tomllib.loads((API / "pyproject.toml").read_text())["project"]["name"]
 )
 
-# Image builder methods modal_app.py may call. Another one (run_commands,
-# uv_pip_install, pip_install_from_requirements, a different base image)
-# could install packages these tests don't read, so it fails
+# Image builder methods modal_app.py may call. Another one (uv_pip_install,
+# pip_install_from_requirements, a different base image) could install
+# packages these tests don't read, so it fails
 # test_image_installs_python_packages_only_through_pip_install until the
-# tests learn to read it.
-KNOWN_IMAGE_METHODS = {"debian_slim", "pip_install", "add_local_dir", "add_local_file"}
+# tests learn to read it. run_commands may run the Axiom script and nothing
+# else (test_image_installs_axiom_with_the_script_ci_runs).
+KNOWN_IMAGE_METHODS = {
+    "debian_slim",
+    "pip_install",
+    "apt_install",
+    "run_commands",
+    "env",
+    "add_local_dir",
+    "add_local_file",
+}
+AXIOM_SCRIPT = API / "scripts" / "install_axiom.sh"
+CI = API.parent / ".github" / "workflows" / "ci.yml"
 
 
 @pytest.fixture
@@ -237,3 +251,37 @@ def test_image_installs_python_packages_only_through_pip_install(image_calls):
     methods = {_method(name) for name, _, _ in image_calls}
     assert methods <= KNOWN_IMAGE_METHODS, sorted(methods - KNOWN_IMAGE_METHODS)
     assert any(_method(name) == "pip_install" for name, _, _ in image_calls)
+
+
+def test_image_installs_axiom_with_the_script_ci_runs(image_calls):
+    calls = [(_method(name), args, kwargs) for name, args, kwargs in image_calls]
+    copies = [
+        args[1]
+        for method, args, kwargs in calls
+        if method == "add_local_file"
+        and Path(args[0]) == AXIOM_SCRIPT
+        and kwargs.get("copy")
+    ]
+    commands = [
+        command
+        for method, args, _ in calls
+        if method == "run_commands"
+        for command in args
+    ]
+    assert len(copies) == 1 and len(commands) == 1, (copies, commands)
+    shell, script, root = commands[0].split()
+    assert (shell, script) == ("bash", copies[0])
+
+    # The image sets the variables the script prints, at the image's root.
+    printed = re.findall(r'^echo "(\w+)=\$root(/\S+)"$', AXIOM_SCRIPT.read_text(), re.M)
+    env = {
+        k: v for method, args, _ in calls if method == "env" for k, v in args[0].items()
+    }
+    assert set(env) == {"EGGNEST_AXIOM_ENGINE_BIN", "EGGNEST_RULESPEC_UK_ROOT"}
+    assert env == {name: root + path for name, path in printed}
+
+    # Both API jobs in CI (Python 3.14 and the image's 3.11) install the
+    # engine the same way, and fail without it.
+    ci = CI.read_text()
+    assert ci.count("bash scripts/install_axiom.sh") == 2
+    assert ci.count("EGGNEST_REQUIRE_AXIOM=1") == 2
