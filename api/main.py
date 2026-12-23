@@ -300,12 +300,14 @@ def create_simulation_job(params: SimulationInput):
             detail=f"n_simulations cannot exceed {settings.max_n_simulations}",
         )
 
+    comparison_jobs.sweep()
     return simulation_jobs.submit(params)
 
 
 @app.get("/simulate/jobs/{job_id}", response_model=SimulationJobStatus)
 def get_simulation_job(job_id: str):
     """Get the latest status or final result for a background simulation."""
+    comparison_jobs.sweep()
     job = simulation_jobs.get(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Simulation job not found")
@@ -678,12 +680,14 @@ def create_core_job(scenario: EngineScenario):
             detail=f"n_simulations cannot exceed {settings.max_n_simulations}",
         )
 
+    comparison_jobs.sweep()
     return core_jobs.submit(scenario)
 
 
 @app.get("/core/jobs/{job_id}", response_model=EngineJobStatus)
 def get_core_job(job_id: str):
     """Get the latest status or final result for a background core engine job."""
+    comparison_jobs.sweep()
     job = core_jobs.get(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Core job not found")

@@ -219,6 +219,10 @@ class SimulationJobManager:
 
         return record.snapshot()
 
+    def sweep(self) -> None:
+        """Delete expired jobs without submitting or reading one."""
+        self._cleanup()
+
     def get(self, job_id: str) -> SimulationJobStatus | None:
         self._cleanup()
         snapshot = self._get_snapshot(job_id)

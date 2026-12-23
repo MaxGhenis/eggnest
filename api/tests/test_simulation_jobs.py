@@ -633,6 +633,28 @@ def test_a_lost_worker_ends_its_job_as_failed(kind, status, silent_for, ends):
 
 
 @pytest.mark.parametrize("kind", ["core", "simulation"])
+def test_a_worker_heard_from_just_in_time_is_not_failed(kind):
+    """The worker writes between the poll's read and its verdict."""
+
+    class WakingStore(MemorySnapshotStore):
+        def get(self, key):
+            snapshot = super().get(key)
+            self.put(key, {**snapshot, "updated_at": _iso(datetime.now(UTC))})
+            return snapshot
+
+    store = WakingStore()
+    manager = _manager_with_external_runner(kind, store, 3600, 100)
+    manager.set_external_runner(lambda job_id, params: None)
+    job_id = _submit(kind, manager).job_id
+    key = f"{kind}:{job_id}"
+    then = _iso(datetime.now(UTC) - timedelta(seconds=121))
+    store.put(key, {**store.get(key), "status": "running", "updated_at": then})
+
+    assert manager.get(job_id).status == "running"
+    assert store.get(key)["status"] == "running"
+
+
+@pytest.mark.parametrize("kind", ["core", "simulation"])
 def test_a_late_worker_leaves_a_failed_job_alone(kind):
     """A worker that starts after its job was given up on neither simulates
     nor changes what the client was told."""
@@ -725,9 +747,15 @@ def test_an_interrupted_worker_leaves_its_job_to_the_restart(monkeypatch):
         patch.setattr(
             "eggnest.simulation_jobs.MonteCarloSimulator", InterruptedSimulator
         )
+        patch.setattr("eggnest.simulation_jobs.WORKER_HEARTBEAT_SECONDS", 0.02)
         with pytest.raises(KeyboardInterrupt):
             run_simulation_job_to_store("moved", small_input(), store)
-    assert store.get("simulation:moved")["status"] == "running"
+        # A heartbeat that went on would hide that nobody is working.
+        time.sleep(0.05)
+        left = store.get("simulation:moved")
+        time.sleep(0.2)
+        assert store.get("simulation:moved") == left
+    assert left["status"] == "running"
 
     run_simulation_job_to_store("moved", small_input(), store)
     assert store.get("simulation:moved")["status"] == "succeeded"

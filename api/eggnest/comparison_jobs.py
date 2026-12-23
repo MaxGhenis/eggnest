@@ -68,6 +68,7 @@ class ComparisonJobManager:
         self._max_active_options = max_active_options
         self._last_sweep: datetime | None = None
         self._submit_lock = Lock()
+        self._recent_lock = Lock()
         self._sweep_lock = Lock()
         self.set_snapshot_store(snapshot_store)
 
@@ -104,16 +105,14 @@ class ComparisonJobManager:
         # Held while the options start, so a repeat that arrives meanwhile
         # finds this comparison.
         with self._submit_lock:
-            recent = self._recent()
-
-            earlier = recent.get(fingerprint)
+            earlier = self._recent().get(fingerprint)
             if earlier is not None:
                 status = self.get(earlier["job_id"])
                 if status is not None and status.status not in {"partial", "failed"}:
                     return status
 
             caller_key = _digest(caller.encode())
-            self._check_limits(recent, caller_key, len(options))
+            self._check_limits(caller_key, len(options))
 
             jobs = [
                 {"option": option, "job_id": self._options.submit(params).job_id}
@@ -133,21 +132,21 @@ class ComparisonJobManager:
                     "updated_at": created_at,
                 },
             )
-            recent[fingerprint] = {
+            entry = {
                 "job_id": job_id,
                 "caller": caller_key,
                 "n_options": len(options),
                 "created_at": created_at,
                 "finished": False,
             }
-            self._store.put(RECENT_KEY, recent)
+            self._change_recent(lambda recent: recent.update({fingerprint: entry}))
 
         status = self.get(job_id)
         assert status is not None
         return status
 
     def get(self, job_id: str) -> ComparisonJobStatus | None:
-        self._sweep()
+        self.sweep()
         parent = self._store.get(f"{PARENT_PREFIX}{job_id}")
         if parent is None:
             return None
@@ -208,22 +207,43 @@ class ComparisonJobManager:
         return {
             fingerprint: dict(entry)
             for fingerprint, entry in recent.items()
-            if (
-                now - datetime.fromisoformat(entry["created_at"].replace("Z", "+00:00"))
-            ).total_seconds()
-            <= self._ttl_seconds
+            if not self._is_expired(entry, now)
         }
 
-    def _check_limits(self, recent: dict[str, dict], caller: str, adding: int) -> None:
-        problem = self._limit_problem(recent, caller, adding)
-        if problem is None:
+    def _is_expired(self, entry: dict, now: datetime) -> bool:
+        created = datetime.fromisoformat(entry["created_at"].replace("Z", "+00:00"))
+        return (now - created).total_seconds() > self._ttl_seconds
+
+    def _change_recent(self, change: Callable[[dict[str, dict]], None]) -> dict:
+        """Apply one change to the shared list, and drop its expired entries.
+
+        Reads the list again just before writing it, because another container
+        may have added to it since. The store has no compare-and-set, so this
+        narrows that race to one read and one write rather than closing it.
+        """
+        with self._recent_lock:
+            recent = self._recent()
+            change(recent)
+            self._store.put(RECENT_KEY, recent)
+        return recent
+
+    def _check_limits(self, caller: str, adding: int) -> None:
+        recent = self._recent()
+        if self._limit_problem(recent, caller, adding) is None:
             return
         # Nothing marks an entry finished when its comparison ends, so ask
         # before refusing. Asking only now keeps the usual submit quick.
-        for entry in recent.values():
-            if not entry["finished"]:
-                entry["finished"] = self._is_finished(entry["job_id"])
-        self._store.put(RECENT_KEY, recent)
+        finished = {
+            entry["job_id"]
+            for entry in recent.values()
+            if entry["finished"] or self._is_finished(entry["job_id"])
+        }
+
+        def mark_finished(recent: dict[str, dict]) -> None:
+            for entry in recent.values():
+                entry["finished"] = entry["finished"] or entry["job_id"] in finished
+
+        recent = self._change_recent(mark_finished)
         problem = self._limit_problem(recent, caller, adding)
         if problem is not None:
             raise ComparisonLimitReached(problem)
@@ -260,8 +280,14 @@ class ComparisonJobManager:
                 return False
         return True
 
-    def _sweep(self) -> None:
-        """Expire old parent records, which hold inputs, at most once a minute."""
+    def sweep(self) -> None:
+        """Delete what is over an hour old, at most once a minute.
+
+        The records hold a household's inputs and results, and the list of
+        recent comparisons holds hashed addresses. Requests for other kinds of
+        job call this too, so they don't outstay the hour just because nobody
+        is comparing.
+        """
         now = datetime.now(UTC)
         with self._sweep_lock:
             if (
@@ -279,6 +305,10 @@ class ComparisonJobManager:
             # Applies to records marked finished; parents never are.
             max_records=0,
         )
+        recent = self._store.get(RECENT_KEY) or {}
+        if any(self._is_expired(entry, now) for entry in recent.values()):
+            self._change_recent(lambda recent: None)
+        self._options.sweep()
 
 
 def _overall_status(states: list[str]) -> ComparisonJobState:

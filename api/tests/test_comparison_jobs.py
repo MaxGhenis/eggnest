@@ -6,7 +6,9 @@ deliver its result late.
 """
 
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier, Event, current_thread
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,6 +19,7 @@ import main
 from eggnest import simulation_jobs
 from eggnest.comparison_jobs import (
     OPTION_PREFIX,
+    RECENT_KEY,
     ComparisonJobManager,
     ComparisonLimitReached,
 )
@@ -25,6 +28,7 @@ from eggnest.comparisons import (
     SS_TIMING_COMPARISON,
     STATE_COMPARISON,
 )
+from eggnest.core.us_retirement import build_us_retirement_scenario
 from eggnest.models import (
     AllocationInput,
     SimulationInput,
@@ -373,6 +377,72 @@ def test_containers_share_comparisons_repeats_and_limits(workers):
         compare_states(b, ["FL"])
 
 
+def test_repeats_sent_at_once_start_one_comparison(workers):
+    """The repeats arrive while the first is still starting its workers."""
+    manager = make_manager(workers.store)
+
+    def slow_spawn(job_id, params):
+        time.sleep(0.05)
+        workers.spawn(job_id, params)
+
+    manager.set_external_runner(slow_spawn)
+    together = Barrier(6)
+
+    def submit(_):
+        together.wait()
+        return compare_states(manager, ["TX", "FL"]).job_id
+
+    with ThreadPoolExecutor(6) as pool:
+        job_ids = set(pool.map(submit, range(6)))
+
+    assert len(job_ids) == 1
+    assert len(workers.spawned) == 3
+
+
+def test_a_comparison_added_while_another_starts_is_kept(workers):
+    """One container takes a submit while another is starting its workers."""
+    a, b = (make_manager(workers.store, max_active_per_caller=1) for _ in range(2))
+    b.set_external_runner(workers.spawn)
+    meanwhile = []
+
+    def spawn_while_b_submits(job_id, params):
+        workers.spawn(job_id, params)
+        if not meanwhile:
+            meanwhile.append(compare_states(b, ["FL"], caller="b").job_id)
+
+    a.set_external_runner(spawn_while_b_submits)
+    first = compare_states(a, ["TX"], caller="a").job_id
+
+    assert compare_states(b, ["FL"], caller="b").job_id == meanwhile[0]
+    assert compare_states(b, ["TX"], caller="a").job_id == first
+    assert len(workers.spawned) == 4
+    for caller in ("a", "b"):
+        with pytest.raises(ComparisonLimitReached):
+            compare_states(b, ["AK"], caller=caller)
+
+
+def test_a_comparison_added_while_limits_are_checked_is_kept(workers, monkeypatch):
+    """Before refusing, a container asks which comparisons have ended, which
+    takes a read per option. Another container takes a submit meanwhile."""
+    a, b = (make_manager(workers.store, max_active_per_caller=1) for _ in range(2))
+    a.set_external_runner(workers.spawn)
+    b.set_external_runner(workers.spawn)
+    compare_states(a, ["TX"], caller="a")
+    is_finished = a._is_finished
+    meanwhile = []
+
+    def is_finished_while_b_submits(job_id):
+        if not meanwhile:
+            meanwhile.append(compare_states(b, ["FL"], caller="b").job_id)
+        return is_finished(job_id)
+
+    monkeypatch.setattr(a, "_is_finished", is_finished_while_b_submits)
+    with pytest.raises(ComparisonLimitReached):
+        compare_states(a, ["AK"], caller="a")
+
+    assert compare_states(b, ["FL"], caller="b").job_id == meanwhile[0]
+
+
 def test_the_store_keeps_no_paths_and_no_address(manager, workers):
     compare_states(manager, ["TX"], caller="203.0.113.7")
     for worker_job in workers.spawned:
@@ -393,6 +463,108 @@ def test_an_expired_comparison_is_gone(manager, workers):
 
     assert manager.get(job_id) is None
     assert workers.store.get(key) is None
+
+
+def make_older(store, seconds: float) -> None:
+    """Move every record in the store back in time."""
+
+    def earlier(record: dict) -> dict:
+        moved = {}
+        for name, value in record.items():
+            if name in {"created_at", "updated_at", "completed_at"} and value:
+                then = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                value = (then - timedelta(seconds=seconds)).isoformat()
+            moved[name] = value
+        return moved
+
+    for key, value in store.items():
+        if key == RECENT_KEY:
+            store.put(key, {name: earlier(entry) for name, entry in value.items()})
+        else:
+            store.put(key, earlier(value))
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("GET", "/simulate/jobs/unknown", None),
+        ("GET", "/core/jobs/unknown", None),
+        ("GET", "/comparison-jobs/unknown", None),
+        ("POST", "/simulate/jobs", base_input().model_dump(mode="json")),
+        (
+            "POST",
+            "/core/jobs",
+            build_us_retirement_scenario(base_input()).model_dump(mode="json"),
+        ),
+    ],
+)
+def test_any_job_request_deletes_comparisons_over_an_hour_old(
+    monkeypatch, workers, method, path, body
+):
+    """Inputs, results and hashed addresses go after an hour even if nobody
+    compares anything again."""
+    store = workers.store
+    manager = make_manager(store)
+    manager.set_external_runner(workers.spawn)
+    monkeypatch.setattr(main, "comparison_jobs", manager)
+    for jobs in (main.simulation_jobs, main.core_jobs):
+        monkeypatch.setattr(jobs, "_external_runner", lambda job_id, params: None)
+    compare_states(manager, ["TX"])
+    workers.run(workers.job_for("TX"))
+    make_older(store, 1800)
+    newer = compare_states(manager, ["FL"], caller="5.6.7.8").job_id
+    parent = f"comparison:{newer}"
+    options = {f"{OPTION_PREFIX}{o['job_id']}" for o in store.get(parent)["options"]}
+
+    # 59 minutes and 29 minutes old: nothing goes.
+    make_older(store, 1740)
+    before = {key for key, _ in store.items()}
+    _make_sweep_due(manager)
+    assert TestClient(main.app).request(method, path, json=body).status_code < 500
+    assert {key for key, _ in store.items()} == before
+    assert len(store.get(RECENT_KEY)) == 2
+
+    # 61 minutes and 31 minutes old: the older one goes.
+    make_older(store, 120)
+    _make_sweep_due(manager)
+    assert TestClient(main.app).request(method, path, json=body).status_code < 500
+    assert {key for key, _ in store.items()} == {parent, RECENT_KEY, *options}
+    assert [entry["job_id"] for entry in store.get(RECENT_KEY).values()] == [newer]
+
+
+def _make_sweep_due(manager) -> None:
+    manager._last_sweep = None
+    manager._options._last_snapshot_sweep = None
+
+
+def test_a_sweep_does_not_undo_a_submit():
+    """The sweep has read the list and is about to write it when a submit
+    arrives; the submit waits its turn instead of being overwritten."""
+    about_to_write, submitted = Event(), Event()
+
+    class PausingStore(InMemorySnapshotStore):
+        def put(self, key, value):
+            if key == RECENT_KEY and current_thread().name.startswith("sweep"):
+                about_to_write.set()
+                submitted.wait(0.5)
+            super().put(key, value)
+
+    workers = Workers(PausingStore())
+    manager = make_manager(workers.store)
+    manager.set_external_runner(workers.spawn)
+    compare_states(manager, ["TX"])
+    make_older(workers.store, 3601)
+    _make_sweep_due(manager)
+
+    with ThreadPoolExecutor(1, thread_name_prefix="sweep") as pool:
+        sweep = pool.submit(manager.sweep)
+        assert about_to_write.wait(10)
+        job_id = compare_states(manager, ["FL"]).job_id
+        submitted.set()
+        sweep.result()
+
+    recent = workers.store.get(RECENT_KEY)
+    assert [entry["job_id"] for entry in recent.values()] == [job_id]
 
 
 # === Any mix of option outcomes ===
@@ -527,6 +699,19 @@ def test_break_even_age_is_known_before_age_62_finishes(manager, workers):
     assert row.breakeven_vs_62 == 80
 
 
+def test_break_even_age_needs_age_62_in_the_comparison(client):
+    body = SSTimingInput(
+        base_input=base_input(),
+        birth_year=1960,
+        pia_monthly=2000,
+        claiming_ages=[67, 70],
+    ).model_dump(mode="json")
+
+    rows = client.post("/compare-ss-timing", json=body).json()["results"]
+
+    assert [row["breakeven_vs_62"] for row in rows] == [None, None]
+
+
 def test_paths_are_capped_as_in_the_synchronous_endpoint(client):
     body = StateComparisonInput(
         base_input=base_input(n_simulations=100_000), compare_states=["TX"]
@@ -547,6 +732,12 @@ def test_refusals_explain_themselves(client, monkeypatch):
     response = client.post("/compare-ss-timing/jobs", json=too_early)
     assert response.status_code == 400
     assert "before age 62" in response.json()["detail"]
+
+    # The benefit formula accepts 71; the simulator doesn't.
+    too_late = {**too_early, "claiming_ages": [62, 71]}
+    response = client.post("/compare-ss-timing/jobs", json=too_late)
+    assert response.status_code == 400
+    assert "less than or equal to 70" in response.json()["detail"]
 
     monkeypatch.setattr(main, "comparison_jobs", make_manager(max_active_per_caller=0))
     body = REQUESTS[0][2].model_dump(mode="json")

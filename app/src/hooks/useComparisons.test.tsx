@@ -258,4 +258,18 @@ describe("useComparisons", () => {
     rerender({ params: baseParams });
     expect(result.current.isComparingStates).toBe(false);
   });
+
+  it("keeps the newer of two runs on the same inputs, whichever returns last", async () => {
+    const finish: Array<(value: StateComparisonResult) => void> = [];
+    vi.mocked(compareStates).mockImplementation(() => new Promise((resolve) => { finish.push(resolve); }));
+    const { result } = renderUseComparisons();
+    act(() => { void result.current.handleCompareStates(["TX"]); });
+    act(() => { void result.current.handleCompareStates(["FL"]); });
+
+    const newer = { ...stateComparison };
+    await act(async () => finish[1](newer));
+    await act(async () => finish[0](stateComparison));
+
+    expect(result.current.stateComparisonResult).toBe(newer);
+  });
 });
