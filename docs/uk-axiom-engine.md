@@ -169,10 +169,11 @@ see what is live, post a `uk_retirement` scenario that reaches Pension Credit
 age, such as one from age 70 to 71, to `/core/simulate`. Once an image with a
 working engine is live, `pension_credit.status` is `screened` and
 `reproducibility.tax_engine_versions` lists `axiom-rules-engine` and
-`rulespec-uk`. If `pension_credit` is missing, the image has no engine or
-one that doesn't work. The logs say `Pension Credit screen skipped` if the
-engine fails while it screens. They say nothing if it can't start or is a
-version we don't support. With PolicyEngine computing the tax, as deployed, a scenario
-that ends before that age lists neither version, engine or no engine, because
-nothing was screened. Until a working engine is live the homepage must not
-mention Pension Credit screening.
+`rulespec-uk`. If `pension_credit` is missing, the engine or rulespec-uk is
+missing or doesn't work. The logs say `Pension Credit screen skipped` if the
+engine reports an error while it screens. They say nothing if the engine can't
+start, is a version we don't support, or can't find rulespec-uk. With
+PolicyEngine computing the tax, as deployed, a scenario that ends before that
+age lists neither version, engine or no engine, because nothing was screened.
+Until a working engine is live the homepage must not mention Pension Credit
+screening.
