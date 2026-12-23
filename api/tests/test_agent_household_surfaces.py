@@ -1,6 +1,8 @@
 """Tests for agent-facing household resource surfaces."""
 
 import json
+import math
+import time
 import types
 import typing
 
@@ -263,23 +265,176 @@ def test_earnings_grid_rejects_earnings_too_large_to_calculate(field):
     assert ["body", field] in [error["loc"] for error in response.json()["detail"]]
 
 
-def test_the_largest_accepted_amount_is_calculated():
-    """The ceiling is low enough that PolicyEngine's answer is a number."""
-    household = household_input().model_dump(mode="json")
-    amounts = [name for name in household["people"][0] if name.endswith("income")]
-    for name in [*amounts, "social_security", "capital_gains"]:
-        household["people"][0][name] = MAX_ANNUAL_AMOUNT
+def _surface_results(household: dict) -> dict[str, list[dict]]:
+    """Each household endpoint's results for one household."""
+
+    def post(path, body, status=200):
+        response = client.post(path, json=body)
+        assert response.status_code == status, (path, response.text)
+        return response.json()
+
+    scenario = {
+        "engine": "us_household_resources",
+        "country": "USA",
+        "inputs": household,
+    }
+    job = post("/core/jobs", scenario, status=202)
+    for _ in range(600):
+        if job["status"] in {"succeeded", "failed"}:
+            break
+        time.sleep(0.1)
+        job = client.get(f"/core/jobs/{job['job_id']}").json()
+    assert job["status"] == "succeeded", job
+    life_event = post("/compare-life-event", {"before": household, "after": household})
+    return {
+        "/calculate-household": [post("/calculate-household", household)],
+        "/household/resources": [post("/household/resources", household)],
+        "/compare-life-event": [
+            life_event["before_result"],
+            life_event["after_result"],
+        ],
+        "/core/simulate": [
+            post("/core/simulate", scenario)["outputs"][
+                us_household_resources.OUTPUT_KEY
+            ]
+        ],
+        "/core/jobs": [job["result"]["outputs"][us_household_resources.OUTPUT_KEY]],
+    }
+
+
+@pytest.mark.parametrize(
+    ("field", "amount"),
+    [
+        ("employment_income", 1e-310),
+        ("investment_income", 0.004),
+        ("employment_income", 0.01),
+    ],
+)
+def test_tiny_amounts_are_whole_cents_on_every_surface(field, amount):
+    """Illinois charges $3 of use tax here, which 1e-310 divided to infinity."""
+    household = {"state": "IL", "people": [{"age": 40, field: amount}]}
+
+    for path, results in _surface_results(household).items():
+        for result in results:
+            checked = HouseholdResult.model_validate(result)
+            assert checked.total_income == round(amount, 2), path
+            assert math.isfinite(checked.effective_tax_rate), path
+
+
+def test_the_largest_accepted_household_is_calculated():
+    """A household at the ceiling gets real numbers, raise included."""
+    household = {
+        "state": "CA",
+        "people": [{"age": 40, "employment_income": MAX_ANNUAL_AMOUNT}],
+    }
+    for results in _surface_results(household).values():
+        for result in results:
+            checked = HouseholdResult.model_validate(result)
+            assert checked.total_income == MAX_ANNUAL_AMOUNT
+            assert 0 < checked.total_taxes < MAX_ANNUAL_AMOUNT
+    # 37% federal, 13.3% California, 1.3% California disability insurance and
+    # 2.35% Medicare, less rounding.
+    rate = client.post("/calculate-household", json=household).json()[
+        "marginal_tax_rate"
+    ]
+    assert rate == pytest.approx(0.37 + 0.133 + 0.013 + 0.0235, abs=0.01)
+
+
+@pytest.mark.parametrize("state", ["DC", "NM", "GA"])
+def test_large_capital_gains_report_no_false_cliffs(state):
+    """From $67.1 million of gains, wages used to flip the itemizing choice."""
     response = client.post(
         "/compare-earnings-grid",
         json={
-            "base_input": household,
-            "income_min": MAX_ANNUAL_AMOUNT,
-            "income_max": MAX_ANNUAL_AMOUNT,
+            "base_input": {
+                "state": state,
+                "people": [
+                    {"age": 45, "capital_gains": MAX_ANNUAL_AMOUNT - 12_000},
+                    {"age": 45, "is_tax_unit_spouse": True},
+                ],
+            },
+            # In New Mexico and Georgia, SNAP starts at $12,000 of wages.
+            "income_max": 11_000,
+            "step": 1_000,
         },
     )
 
     assert response.status_code == 200
-    assert response.json()["rows"][0]["total_taxes"] > MAX_ANNUAL_AMOUNT
+    rates = [row["effective_marginal_rate"] for row in response.json()["rows"][1:]]
+    assert all(0.4 < rate < 0.9 for rate in rates)
+    assert response.json()["cliffs"] == []
+
+
+@pytest.mark.parametrize(
+    "path", ["/calculate-household", "/household/resources", "/core/simulate"]
+)
+def test_household_income_is_capped_in_total(path):
+    household = {
+        "state": "TX",
+        "people": [
+            {"age": 40, "employment_income": MAX_ANNUAL_AMOUNT},
+            {"age": 40, "capital_gains": 0.01},
+        ],
+    }
+    body = (
+        {"engine": "us_household_resources", "country": "USA", "inputs": household}
+        if path == "/core/simulate"
+        else household
+    )
+    response = client.post(path, json=body)
+
+    assert response.status_code == 422
+    assert "cannot total more than $25,000,000 a year" in response.text
+
+
+@pytest.mark.parametrize(
+    ("grid", "message"),
+    [
+        # At $10 billion, $1 of wages used to report a $543 cliff.
+        (
+            {"income_min": 9_999_999_488, "income_max": 9_999_999_489, "step": 1},
+            "less than or equal to 25000000",
+        ),
+        (
+            {"income_min": 24_999_999, "income_max": 25_000_000, "step": 1},
+            "at least $250.00 apart",
+        ),
+        # The last row, not the step, is what is too close.
+        (
+            {"income_min": 0, "income_max": 2_000.01, "step": 1_000},
+            "at least $1.00 apart",
+        ),
+    ],
+)
+def test_earnings_grid_rejects_levels_too_close_to_compare(grid, message):
+    response = client.post(
+        "/compare-earnings-grid",
+        json={"base_input": {"state": "TX", "people": [{"age": 40}]}, **grid},
+    )
+
+    assert response.status_code == 422
+    assert message in response.text
+
+
+@pytest.mark.parametrize("top", [100_000, 1_000_000, MAX_ANNUAL_AMOUNT])
+def test_the_finest_accepted_grid_reports_no_false_cliff(top):
+    """Wages alone in Texas, far from any program: more pay is more to keep."""
+    step = top / 100_000
+    response = client.post(
+        "/compare-earnings-grid",
+        json={
+            "base_input": {"state": "TX", "people": [{"age": 40}]},
+            "income_min": top - 4 * step,
+            "income_max": top,
+            "step": step,
+        },
+    )
+
+    assert response.status_code == 200
+    rates = [row["effective_marginal_rate"] for row in response.json()["rows"][1:]]
+    expected = {100_000: 0.2965, 1_000_000: 0.3935, MAX_ANNUAL_AMOUNT: 0.3935}[top]
+    assert rates == pytest.approx([expected] * 4, abs=0.01)
+    assert response.json()["cliffs"] == []
 
 
 @pytest.mark.parametrize("path", ["/core/simulate", "/core/jobs"])

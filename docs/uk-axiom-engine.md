@@ -166,9 +166,12 @@ PolicyEngine still computes the simulator's tax.
 
 The API is deployed by hand, so production can run older code than `main`. To
 see what is live, post a `uk_retirement` scenario that reaches Pension Credit
-age, such as one from age 70 to 71, to `/core/simulate`. Once an image with the
-engine is live, `pension_credit.status` is `screened` and
+age, such as one from age 70 to 71, to `/core/simulate`. Once an image with a
+working engine is live, `pension_credit.status` is `screened` and
 `reproducibility.tax_engine_versions` lists `axiom-rules-engine` and
-`rulespec-uk`. A scenario that ends before that age lists neither, engine or
-no engine, because nothing was screened. Until it is live the homepage
-must not mention Pension Credit screening.
+`rulespec-uk`. If `pension_credit` is missing, the image either has no engine
+or has one that fails to run; for the second, the logs say `Pension Credit
+screen skipped`. With PolicyEngine computing the tax, as deployed, a scenario
+that ends before that age lists neither version, engine or no engine, because
+nothing was screened. Until a working engine is live the homepage must not
+mention Pension Credit screening.

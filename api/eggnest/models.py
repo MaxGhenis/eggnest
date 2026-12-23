@@ -1,8 +1,16 @@
 """Pydantic models for API requests and responses."""
 
+import math
+from itertools import pairwise
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from eggnest.citations import Citation
 from eggnest.constants import STATE_FIPS
@@ -737,11 +745,37 @@ class HistoricalCohortComparisonResult(BaseModel):
 # === Household Tax Calculator Models ===
 
 
-# PolicyEngine holds amounts as 32-bit floats, so one large enough overflows
-# and the answer comes back as NaN. This ceiling is far below that.
-MAX_ANNUAL_AMOUNT = 10_000_000_000
+# PolicyEngine holds amounts as 32-bit floats, which keep about seven digits, so
+# comparing two nearby incomes can report rounding as a tax cliff. When they are
+# at least 1/100,000 of the household's total income apart, rounding moved the
+# marginal rate by 0.6 of a percentage point at most in 192 measured cases.
+# Eggnest's own marginal rate compares incomes $1,000 apart (MARGINAL_RATE_DELTA
+# in household.py), so a household's total is capped too. Above $33.5 million
+# (2**25) these floats are $4 or more apart. From $67.1 million (2**26) of capital
+# gains, that made PolicyEngine-US take turns between itemizing and the standard
+# deduction as wages rose, which reported cliffs of $1,204 to $3,017 that the
+# law doesn't have. $25 million stays below both.
+MAX_ANNUAL_AMOUNT = 25_000_000
+COMPARABLE_STEPS = 100_000
 
-AnnualAmount = Annotated[float, Field(ge=0, le=MAX_ANNUAL_AMOUNT, allow_inf_nan=False)]
+
+def _to_cents(amount: float) -> float:
+    """Whole cents, so no positive amount is too small to divide by."""
+    return round(amount, 2)
+
+
+AnnualAmount = Annotated[
+    float,
+    Field(ge=0, le=MAX_ANNUAL_AMOUNT, allow_inf_nan=False),
+    AfterValidator(_to_cents),
+]
+
+
+def _check_total_income(total: float) -> None:
+    if round(total, 2) > MAX_ANNUAL_AMOUNT:
+        raise ValueError(
+            f"household income cannot total more than ${MAX_ANNUAL_AMOUNT:,} a year"
+        )
 
 
 class PersonInput(BaseModel):
@@ -774,10 +808,42 @@ class PersonInput(BaseModel):
         default=False, description="Is this person a dependent?"
     )
 
+    @property
+    def total_income(self) -> float:
+        """Every annual amount entered for this person."""
+        return (
+            self.employment_income
+            + self.self_employment_income
+            + self.social_security
+            + self.pension_income
+            + self.investment_income
+            + self.capital_gains
+        )
+
     def model_post_init(self, __context) -> None:
         """Auto-set dependent status for children under 19."""
         if self.age < 19 and not self.is_tax_unit_head and not self.is_tax_unit_spouse:
             object.__setattr__(self, "is_tax_unit_dependent", True)
+
+
+def _with_head(people: list[PersonInput]) -> list[PersonInput]:
+    """The people, one of them made tax unit head.
+
+    The first who is neither a dependent nor a spouse; failing that, the first
+    spouse; failing that, the first person, such as a 17-year-old on their own.
+    """
+    index = min(
+        range(len(people)),
+        key=lambda i: (people[i].is_tax_unit_dependent, people[i].is_tax_unit_spouse),
+    )
+    head = people[index].model_copy(
+        update={
+            "is_tax_unit_head": True,
+            "is_tax_unit_spouse": False,
+            "is_tax_unit_dependent": False,
+        }
+    )
+    return [*people[:index], head, *people[index + 1 :]]
 
 
 class HouseholdInput(BaseModel):
@@ -804,8 +870,22 @@ class HouseholdInput(BaseModel):
             raise ValueError(f"Unsupported state code: {state}")
         return normalized
 
+    @property
+    def total_income(self) -> float:
+        """Every annual amount entered for the household."""
+        return sum(person.total_income for person in self.people)
+
+    @model_validator(mode="after")
+    def validate_total_income(self) -> "HouseholdInput":
+        """Keep the total where a $1,000 raise can still be measured."""
+        _check_total_income(self.total_income)
+        return self
+
     def model_post_init(self, __context) -> None:
-        """Auto-infer filing status from household composition."""
+        """Name a tax unit head, then infer filing status from the household."""
+        if not any(person.is_tax_unit_head for person in self.people):
+            object.__setattr__(self, "people", _with_head(self.people))
+
         spouses = sum(1 for p in self.people if p.is_tax_unit_spouse)
         dependents = sum(1 for p in self.people if p.is_tax_unit_dependent)
 
@@ -1009,7 +1089,23 @@ class EarningsGridInput(BaseModel):
         """Keep grids bounded and aligned with the household shape."""
         if self.person_index >= len(self.base_input.people):
             raise ValueError("person_index must refer to an existing household member")
-        earnings_grid_values(self.income_min, self.income_max, self.step)
+        levels = earnings_grid_values(self.income_min, self.income_max, self.step)
+        top_total = (
+            self.base_input.total_income
+            - self.base_input.people[self.person_index].employment_income
+            + levels[-1]
+        )
+        _check_total_income(top_total)
+        # Whole cents, so that a gap exactly at the limit passes.
+        total_cents = round(top_total * 100)
+        gaps = [round((high - low) * 100) for low, high in pairwise(levels)]
+        if any(gap < 100 or gap * COMPARABLE_STEPS < total_cents for gap in gaps):
+            finest = max(100, math.ceil(total_cents / COMPARABLE_STEPS)) / 100
+            raise ValueError(
+                f"earnings levels must be at least ${finest:,.2f} apart at this "
+                "household's income; use a larger step, or an income_max that "
+                "whole steps reach"
+            )
         return self
 
 
