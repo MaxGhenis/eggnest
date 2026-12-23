@@ -1,9 +1,17 @@
 """Tests for household tax and benefits calculator."""
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from policyengine_us import Simulation
 
-from eggnest.household import HouseholdCalculator
+from eggnest.household import (
+    HouseholdCalculator,
+    _calworks_countable_income,
+    _set_calworks_countable_income,
+)
 from eggnest.models import (
     HouseholdInput,
     PersonInput,
@@ -454,36 +462,118 @@ def test_calworks_never_rises_with_wages_or_comes_back(wages):
     assert grants == sorted(grants, reverse=True)
 
 
+# PolicyEngine-US's applicant limits for families of 3, 7, 8 and 10.
 @pytest.mark.parametrize(
-    ("wages", "spouse_wages", "dividends"),
+    ("year", "head", "spouse", "kids", "limit"),
     [
-        (12_088.46, 20_262.57, 396.97),
-        (18_333.33, 14_414.67, 0),
-        (20_000, 12_748, 0),
+        (2025, (12_088.46, 0, 396.97), (20_262.57, 0), 1, 21_948),
+        (2025, (20_000, 0, 0), (12_748, 0), 1, 21_948),
+        # A year's 32-bit rounding put these on the wrong side.
+        (2025, (36_363.51, 2_507.31, 0), (2_971.86, 8_929.32), 6, 39_972),
+        (2026, (1_686.75, 32_937.58, 0), (1_244.86, 12_922.81), 5, 37_992),
+        (2025, (49_404.53, 3_059.47, 0), None, 9, 47_064),
     ],
 )
-def test_a_family_exactly_at_the_calworks_limit_qualifies(
-    wages, spouse_wages, dividends
-):
-    """$21,948 a year after two disregards, the 2025 limit for three people."""
-    assert wages + spouse_wages - 24 * 450 + dividends == pytest.approx(21_948)
-    people = [
-        {"age": 40, "employment_income": wages, "investment_income": dividends},
-        {
-            "age": 38,
-            "employment_income": spouse_wages,
-            "is_tax_unit_spouse": True,
-        },
-        {"age": 8},
-    ]
-    at_limit = client.post(
-        "/household/resources", json={"state": "CA", "people": people}
-    )
-    people[0]["employment_income"] += 0.05
-    over = client.post("/household/resources", json={"state": "CA", "people": people})
+def test_calworks_turns_on_the_exact_cent(year, head, spouse, kids, limit):
+    """PolicyEngine-US pays a family at the limit, and none a cent over it."""
 
-    assert at_limit.json()["benefits"].get("tanf", 0) > 1_000
-    assert "tanf" not in over.json()["benefits"]
+    def person(age, wages, self_employment, dividends=0):
+        return {
+            "age": age,
+            "employment_income": wages,
+            "self_employment_income": self_employment,
+            "investment_income": dividends,
+        }
+
+    people = [person(40, *head)]
+    if spouse:
+        people.append({**person(39, *spouse), "is_tax_unit_spouse": True})
+    earned = sum(sum(part[:2]) for part in (head, spouse) if part)
+    assert earned - 5_400 * len(people) + head[2] == pytest.approx(limit)
+    people += [{"age": 8}] * kids
+
+    grants = []
+    for extra in (0, 0.01):
+        people[0]["employment_income"] = head[0] + extra
+        household = {"state": "CA", "year": year, "people": people}
+        response = client.post("/household/resources", json=household)
+        assert response.status_code == 200
+        grants.append(response.json()["benefits"].get("tanf", 0))
+
+    assert grants[0] > 1_000
+    assert grants[1] == 0
+
+
+amounts = st.integers(0, 1_000_000).map(lambda c: c / 100)
+
+
+@settings(max_examples=500)
+@given(
+    parts=st.lists(st.tuples(amounts, amounts, amounts, amounts), max_size=10),
+    limit=st.integers(1_000, 10_000),
+    off_by=st.sampled_from([-1, 0, 1]),
+)
+def test_calworks_income_is_exact_however_many_parts_it_has(parts, limit, off_by):
+    """Compared as PolicyEngine compares it, in 32 bits, with a dollar limit."""
+    fields = ["employment_income", "self_employment_income"], [
+        "social_security",
+        "capital_gains",
+    ]
+    people = [
+        PersonInput(
+            age=40,
+            employment_income=wages,
+            self_employment_income=own,
+            social_security=benefits,
+            capital_gains=gains,
+        )
+        for wages, own, benefits, gains in parts
+    ]
+    exact = sum(
+        max(round((wages + own) * 100) - 540_000, 0) + round((benefits + gains) * 100)
+        for wages, own, benefits, gains in parts
+    )
+    # One more person's benefits bring the family to the limit, or a cent off.
+    target = 12 * limit * 100 + (exact // 1_200 + 1) * 1_200 + off_by
+    last = PersonInput(age=70, social_security=(target - exact) / 100)
+
+    income = _calworks_countable_income([*people, last], *fields, [450.0] * 12)
+
+    assert income == target / 100
+    if target < 13_000_000:  # Past every limit for a family of 20.
+        over = np.float32(income) > np.float32((target - off_by) / 100)
+        assert over == (off_by > 0)
+
+
+def test_calworks_counts_what_policyengine_counts():
+    """The same income as PolicyEngine's per-person sum, for every amount."""
+    amounts = {
+        "employment_income": 1_234.56,
+        "self_employment_income": 6_543.21,
+        "social_security": 901.23,
+        "pension_income": 802.34,
+        "investment_income": 703.45,
+        "capital_gains": 604.56,
+    }
+    for year in (2021, 2022, 2025, 2035):
+        household = HouseholdInput(
+            state="CA",
+            year=year,
+            people=[PersonInput(age=40, **amounts), PersonInput(age=8)],
+        )
+        sim = Simulation(situation=HouseholdCalculator()._build_situation(household))
+        expected = sum(
+            float(sim.calculate(variable, year).sum())
+            for variable in (
+                "ca_tanf_earned_income_after_disregard_person",
+                "ca_tanf_db_unearned_income",
+                "ca_tanf_other_unearned_income",
+            )
+        )
+        _set_calworks_countable_income(sim, household, year)
+        income = sim.calculate("ca_tanf_countable_income_applicant", year).sum()
+        assert income == pytest.approx(expected, abs=0.02)
+        assert income > 2_209
 
 
 def test_calworks_counts_unearned_income():
@@ -522,9 +612,10 @@ ADULT = {"age": 35, "employment_income": 30_000}
             "head_of_household",
         ),
         ([{"age": 17}, {**ADULT, "age": 17}], 1, "head_of_household"),
+        ([{"age": 17}, {"age": 17, "capital_gains": 60_000}], 1, "head_of_household"),
     ],
 )
-def test_the_order_people_are_listed_in_does_not_matter(people, head, filing_status):
+def test_a_household_that_names_no_head_gets_one(people, head, filing_status):
     """A child or a spouse listed first, with no head named, used to be a 500."""
     household = {"state": "TX", "people": people}
     parsed = HouseholdInput.model_validate(household)
