@@ -4,7 +4,7 @@ kernelspec:
   display_name: Python 3
 ---
 
-# EggNest: Tax-Aware Monte Carlo Retirement Simulation with Real Microsimulation
+# Eggnest: Tax-Aware Monte Carlo Retirement Simulation with Real Microsimulation
 
 ```{code-cell} python
 :tags: [remove-cell]
@@ -49,7 +49,7 @@ COLORS = {
 
 ## Abstract
 
-Retirement planning requires balancing multiple uncertainties: market returns, longevity, inflation, and tax policy. Existing Monte Carlo simulators either ignore taxes entirely or use simplified effective tax rates that miss important interactions between account types, withdrawal strategies, and bracket inflation. We present EggNest, a retirement planning framework that integrates Monte Carlo simulation with PolicyEngine, an open-source tax-benefit microsimulation model. For a reference case—a {eval}`r.reference.description` with {eval}`r.reference.portfolio_description`—the taxable-first withdrawal strategy achieves {eval}`r.strategies.taxable_first.success_pct` success rate versus {eval}`r.strategies.traditional_first.success_pct` for traditional-first, despite higher lifetime taxes. The framework enforces required minimum distributions (RMDs), models calendar-year bracket inflation, and distinguishes tax treatment across traditional (ordinary income), Roth (tax-free), and taxable (capital gains) accounts. We find that withdrawal strategy choice can affect both success probability and total lifetime taxes by meaningful amounts, with the optimal strategy depending on individual circumstances.
+Retirement planning requires balancing multiple uncertainties: market returns, longevity, inflation, and tax policy. Existing Monte Carlo simulators either ignore taxes entirely or use simplified effective tax rates that miss important interactions between account types, withdrawal strategies, and bracket inflation. We present Eggnest, a retirement planning framework that integrates Monte Carlo simulation with PolicyEngine, an open-source tax-benefit microsimulation model. For a reference case—a {eval}`r.reference.description` with {eval}`r.reference.portfolio_description`—the taxable-first withdrawal strategy achieves {eval}`r.strategies.taxable_first.success_pct` success rate versus {eval}`r.strategies.traditional_first.success_pct` for traditional-first, despite higher lifetime taxes. The framework enforces required minimum distributions (RMDs), models calendar-year bracket inflation, and distinguishes tax treatment across traditional (ordinary income), Roth (tax-free), and taxable (capital gains) accounts. We find that withdrawal strategy choice can affect both success probability and total lifetime taxes by meaningful amounts, with the optimal strategy depending on individual circumstances.
 
 ## Introduction
 
@@ -83,7 +83,7 @@ Current retirement calculators fall into several categories:
 
 ### Contribution
 
-EggNest addresses these limitations through three innovations:
+Eggnest addresses these limitations through three innovations:
 
 1. **Real tax microsimulation**: Integration with PolicyEngine {cite:p}`policyengine2024` provides accurate federal and state income tax calculations, including all deductions, credits, and phase-outs.
 
@@ -97,7 +97,7 @@ EggNest addresses these limitations through three innovations:
 
 ### System Architecture
 
-EggNest consists of three main components:
+Eggnest consists of three main components:
 
 ```{code-cell} python
 :tags: [remove-input]
@@ -113,7 +113,7 @@ boxes = [
     ('Monte Carlo\nSimulator', 1.5, 2, COLORS['primary']),
     ('Holdings\nTracker', 4, 2, COLORS['secondary']),
     ('PolicyEngine\nTax Calculator', 6.5, 2, COLORS['success']),
-    ('Mortality\nTables (SSA)', 9, 2, COLORS['neutral']),
+    ('Embedded\nMortality Rates', 9, 2, COLORS['neutral']),
 ]
 
 for label, x, y, color in boxes:
@@ -138,7 +138,7 @@ ax.text(2.75, 2.3, 'withdrawals', fontsize=8, ha='center')
 ax.text(5.25, 2.3, 'income by type', fontsize=8, ha='center')
 ax.text(7.75, 2.3, 'survival', fontsize=8, ha='center')
 
-ax.set_title('Figure 1: EggNest System Architecture', fontsize=12, fontweight='bold', pad=20)
+ax.set_title('Figure 1: Eggnest System Architecture', fontsize=12, fontweight='bold', pad=20)
 plt.tight_layout()
 plt.show()
 ```
@@ -151,7 +151,7 @@ The simulator runs {eval}`r.n_simulations` independent paths, each representing 
 2. **Calculate withdrawals**: Withdraw from accounts according to the selected strategy
 3. **Compute taxes**: Send income by type to PolicyEngine for precise tax calculation
 4. **Apply returns**: Apply stochastic returns to remaining portfolio
-5. **Check mortality**: Apply survival probability from SSA life tables
+5. **Check mortality** using Eggnest's embedded annual death probabilities for each person's age and sex
 6. **Record outcome**: Track whether portfolio depleted before death
 
 Returns are modeled as log-normal with parameters calibrated to historical data {cite:p}`shiller2015,damodaran2024`:
@@ -163,7 +163,7 @@ Returns are modeled as log-normal with parameters calibrated to historical data 
 
 ### Holdings-Based Portfolio Model
 
-Unlike traditional simulators that model a single portfolio balance, EggNest tracks individual holdings by:
+Unlike traditional simulators that model a single portfolio balance, Eggnest tracks individual holdings by:
 
 **Account Type**:
 - Traditional 401(k)/IRA: Pre-tax contributions, ordinary income on withdrawal
@@ -222,7 +222,7 @@ plt.show()
 
 ### Tax Integration with PolicyEngine
 
-PolicyEngine is an open-source microsimulation model that computes accurate federal and state taxes {cite:p}`policyengine2024`. For each simulation year, EggNest:
+PolicyEngine is an open-source microsimulation model that computes accurate federal and state taxes {cite:p}`policyengine2024`. For each simulation year, Eggnest:
 
 1. Constructs a tax unit with age, filing status, and state
 2. Assigns income by type:
@@ -281,23 +281,22 @@ For the reference case at age 75 with ${eval}`f"{r.rmd_example.traditional_balan
 
 {eval}`r.rmd_example.calculation`
 
-RMDs are **mandatory**—they occur regardless of withdrawal strategy selection. If the RMD exceeds the needed withdrawal, the excess is taxed but not spent.
+RMDs are **mandatory** regardless of the withdrawal strategy. When an RMD exceeds the amount needed for spending, the simulator taxes the full distribution and then drops the surplus from the portfolio. This known defect can understate future balances (see [issue #32](https://github.com/MaxGhenis/eggnest/issues/32)).
 
 ### Mortality Modeling
 
-Rather than using a fixed life expectancy, the simulator incorporates mortality uncertainty using SSA period life tables {cite:p}`ssa2023`. Each simulation path samples a death age based on conditional survival probabilities:
+Eggnest uses embedded annual death probabilities of unknown origin ([issue #35](https://github.com/MaxGhenis/eggnest/issues/35)). The simulator linearly interpolates between the ages in each sex-specific table and draws a mortality outcome for each person each year.
+
+The table shows the probability of reaching each age for someone alive at 65.
 
 | Age | Male Survival | Female Survival |
 |-----|---------------|-----------------|
 | 65 | 100% | 100% |
-| 75 | 78% | 85% |
-| 85 | 45% | 58% |
-| 95 | 11% | 18% |
+| 75 | 79% | 86% |
+| 85 | 46% | 58% |
+| 95 | 12% | 18% |
 
-A simulation "succeeds" if the portfolio lasts until death in that path. This properly accounts for:
-- Some people dying early (short planning horizon needed)
-- Some people living to 100+ (long planning horizon needed)
-- Average life expectancy from age 65: {eval}`r.mortality.male_le_fmt` (male), {eval}`r.mortality.female_le_fmt` (female)
+At age 65, the expected number of additional full years of life is {eval}`r.mortality.male_le_fmt` for men and {eval}`r.mortality.female_le_fmt` for women. A simulation succeeds if the portfolio lasts until death or the end of the planning horizon, whichever comes first.
 
 ## Results
 
@@ -368,7 +367,7 @@ This aligns with the "4% rule" literature {cite:p}`bengen1994,finke2013`, though
 
 ### Comparison to Existing Tools
 
-| Feature | EggNest | cFIREsim | FICalc | Commercial |
+| Feature | Eggnest | cFIREsim | FICalc | Commercial |
 |---------|---------|----------|--------|------------|
 | Monte Carlo | ✓ | ✓ | ✓ | ✓ |
 | Real tax microsimulation | ✓ | ✗ | ✗ | Partial |
@@ -399,7 +398,7 @@ This aligns with the "4% rule" literature {cite:p}`bengen1994,finke2013`, though
 
 ## Conclusion
 
-EggNest demonstrates that accurate tax modeling materially affects retirement planning outcomes. The integration with PolicyEngine provides the first open-source retirement simulator with real microsimulation, enabling:
+Eggnest demonstrates that accurate tax modeling materially affects retirement planning outcomes. The integration with PolicyEngine provides the first open-source retirement simulator with real microsimulation, enabling:
 
 1. Accurate comparison of withdrawal strategies
 2. Proper accounting for RMDs

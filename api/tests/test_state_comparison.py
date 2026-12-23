@@ -36,6 +36,8 @@ class FakeSimulator:
             median_final_value=1_200_000 - taxes,
             total_taxes_median=taxes,
             total_withdrawn_median=500_000,
+            # Paired path by path, so not the difference of the two medians.
+            net_withdrawn_median=501_000 - taxes,
         )
 
 
@@ -191,6 +193,21 @@ class TestStateComparisonEndpoint:
         # TX (no income tax) should typically save money vs CA
         # (but we just check the calculation is present)
         assert "TX" in data["tax_savings_vs_base"]
+
+    def test_compare_states_pairs_each_paths_taxes(self, base_params):
+        """After-tax withdrawals use the simulator's paired median."""
+        response = client.post(
+            "/compare-states",
+            json={
+                "base_input": base_params.model_dump(),
+                "compare_states": ["TX"],
+            },
+        )
+        assert response.status_code == 200
+        net = {
+            r["state"]: r["net_after_tax_median"] for r in response.json()["results"]
+        }
+        assert net == {"CA": 411_000, "TX": 446_000}
 
     def test_compare_states_no_duplicate_base(self, base_params):
         """Test that base state isn't duplicated if included in compare_states."""

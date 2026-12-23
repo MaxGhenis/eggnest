@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-EggNest is an agent-callable household finance calculator suite with real tax calculations via PolicyEngine-US and PolicyEngine UK. Retirement simulation is one product surface; the emerging core is stable CLI/API contracts for AI agents to compute household resources, compare scenarios, and cite assumptions without putting policy logic outside PolicyEngine. The project uses a unified Next.js frontend with a Python FastAPI backend.
+Eggnest is an agent-callable household finance calculator suite with real tax calculations via PolicyEngine-US and PolicyEngine UK. Retirement simulation is one product surface; the emerging core is stable CLI/API contracts for AI agents to compute household resources, compare scenarios, and cite assumptions without putting policy logic outside PolicyEngine. The project uses a unified Next.js frontend with a Python FastAPI backend.
 
 ## Development Commands
 
@@ -20,8 +20,8 @@ uv run pytest tests/ -n 4 --dist loadfile --ignore=tests/test_simulation.py --ig
 uv run pytest tests/test_simulation.py -v  # Single test file
 HYPOTHESIS_PROFILE=thorough uv run pytest tests/test_household_net_income.py  # 400 examples per property
 
-# The Modal image installs its own package list (api/modal_app.py); keep it
-# in step with pyproject.toml
+# The Modal image (api/modal_app.py) pins every package it installs to
+# uv.lock; after a lock change, tests/test_modal_image.py prints the new list
 
 # Linting
 uv run black .
@@ -54,6 +54,10 @@ eggnest/
 │       ├── simulation_uk.py # UK Monte Carlo simulator
 │       ├── tax.py           # PolicyEngine-US integration
 │       ├── tax_uk.py        # PolicyEngine UK compiled integration
+│       ├── axiom_uk.py      # UK tax and Pension Credit via the Axiom rules engine
+│       ├── drawdown_uk.py   # One-year UK drawdown calculator
+│       ├── drawdown_us.py   # One-year US drawdown calculator
+│       ├── us_year_engine.py # PolicyEngine-US households for each US draw amount
 │       ├── mortality.py     # SSA mortality tables
 │       └── models.py        # Pydantic request/response models
 ├── app/                     # Next.js frontend (unified)
@@ -62,7 +66,9 @@ eggnest/
 │       │   ├── (marketing)/ # Landing page & thesis (route group)
 │       │   ├── simulator/   # US Monte Carlo simulator
 │       │   ├── life-event/  # Tax & benefits calculator
-│       │   └── uk-simulator/# UK simulator
+│       │   ├── uk-simulator/# UK simulator
+│       │   ├── uk-drawdown/ # One-year UK drawdown calculator
+│       │   └── us-drawdown/ # One-year US drawdown calculator
 │       ├── lib/api.ts       # US API client with SSE streaming
 │       ├── lib/api-uk.ts    # UK API client
 │       ├── hooks/           # Custom React hooks
@@ -92,7 +98,7 @@ eggnest/
 
 ### API Endpoints
 - `GET /programs` - List agent-callable programs, primary outputs, caveats, and CLI entry points
-- `POST /core/simulate` - Run a versioned core scenario envelope (`us_household_resources`, `us_retirement`, `uk_retirement`)
+- `POST /core/simulate` - Run a versioned core scenario envelope (`us_household_resources`, `us_retirement`, `uk_retirement`, `uk_drawdown_year`, `us_drawdown_year`)
 - `POST /simulate` - Run US simulation, returns legacy result shape via the core engine
 - `POST /simulate/stream` - SSE streaming with progress events
 - `GET /mortality/{gender}` - Mortality rates and survival curves
@@ -114,8 +120,8 @@ eggnest/
 - Backend uses Pydantic v2 models with `Field()` validators
 - New product surfaces should use `eggnest.core` scenario/result envelopes before adding API- or UI-specific contracts
 - CLI/MCP-style callers should prefer `GET /programs`, `POST /core/simulate`, or `uv run eggnest core run ... --output-format envelope`; legacy product endpoints are compatibility shims
-- For low- and middle-income household work, use `eggnest household validate`, `eggnest household run`, and `eggnest compare earnings-grid`; do not add tax or benefit policy formulas to EggNest
-- Household resources follow PolicyEngine-US `household_net_income` with health coverage excluded, and keep Wisconsin's retirement income exclusion, which `household_net_income` misses: `net_income = total_income - total_taxes + total_benefits`. Taxes are before refundable credits: federal income tax after non-refundable credits; state income tax before state refundable credits, or PolicyEngine-US `state_income_tax` floored at zero where an election such as Wisconsin's retirement income exclusion wins; payroll including state payroll such as CA SDI; self-employment tax; and `other_taxes` for state use tax, local taxes and any reform flat tax. Refundable credits and benefits are counted once, in `total_benefits`. The marginal tax rate is `1 - Δnet_income / $1,000` of extra wages for the primary earner (the non-dependent person with the highest earnings)
+- For low- and middle-income household work, use `eggnest household validate`, `eggnest household run`, and `eggnest compare earnings-grid`; do not add tax or benefit policy formulas to Eggnest
+- Household resources follow PolicyEngine-US `household_net_income` with health coverage excluded: `net_income = total_income - total_taxes + total_benefits`. Taxes are before refundable credits (federal income tax after non-refundable credits, state income tax before state refundable credits, payroll including state payroll such as CA SDI, self-employment tax, `other_taxes` for state use tax, local taxes and any reform flat tax). Refundable credits and benefits are counted once, in `total_benefits`. The marginal tax rate is `1 - Δnet_income / $1,000` of extra wages for the primary earner (the non-dependent person with the highest earnings)
 - Household `benefits`, `tax_breakdown` and `non_refundable_credit_breakdown` keys are PolicyEngine-US variable names (`refundable_ctc`, `eitc`, `snap`, `ssi`, ...); `benefits` sums to `total_benefits` and `tax_breakdown` sums to `total_taxes`
 - Agent-facing household outputs expose FinBot-style citations as `citations: [{id, url}]`; `HouseholdResult.output_citations` maps fields like `benefits.snap` to supporting sources
 - Frontend uses Next.js App Router with React 19, TypeScript, and Tailwind CSS v4

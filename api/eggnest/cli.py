@@ -1,4 +1,4 @@
-"""Command-line interface for EggNest.
+"""Command-line interface for Eggnest.
 
 Filesystem-first financial planning. AI agents can explore your scenarios.
 """
@@ -24,12 +24,16 @@ from .auth import (
 from .comparisons import compare_historical_cohorts, compare_withdrawal_strategies
 from .core.router import run_core_scenario
 from .core.schemas import EngineResult, EngineScenario
+from .core.uk_drawdown_year import OUTPUT_KEY as UK_DRAWDOWN_OUTPUT_KEY
+from .core.uk_drawdown_year import build_uk_drawdown_year_scenario
 from .core.uk_retirement import (
     OUTPUT_KEY as UK_OUTPUT_KEY,
 )
 from .core.uk_retirement import (
     build_uk_retirement_scenario,
 )
+from .core.us_drawdown_year import OUTPUT_KEY as US_DRAWDOWN_OUTPUT_KEY
+from .core.us_drawdown_year import build_us_drawdown_year_scenario
 from .core.us_household_resources import (
     OUTPUT_KEY as HOUSEHOLD_OUTPUT_KEY,
 )
@@ -46,6 +50,8 @@ from .models import (
     WithdrawalStrategyComparisonInput,
 )
 from .models_uk import UKSimulationInput
+from .models_uk_drawdown import UKDrawdownYearInput
+from .models_us_drawdown import USDrawdownYearInput
 from .programs import list_programs
 from .sync import DEFAULT_SCENARIOS_DIR, get_sync_client
 
@@ -109,6 +115,10 @@ def _output_key_for_engine(engine: str) -> str:
         return UK_OUTPUT_KEY
     if engine == "us_household_resources":
         return HOUSEHOLD_OUTPUT_KEY
+    if engine == "uk_drawdown_year":
+        return UK_DRAWDOWN_OUTPUT_KEY
+    if engine == "us_drawdown_year":
+        return US_DRAWDOWN_OUTPUT_KEY
     raise ValueError(f"Unsupported engine: {engine}")
 
 
@@ -220,6 +230,14 @@ def _build_core_scenario(
         scenario = build_us_household_resources_scenario(
             HouseholdInput.model_validate(data)
         )
+    elif resolved_engine == "uk_drawdown_year":
+        scenario = build_uk_drawdown_year_scenario(
+            UKDrawdownYearInput.model_validate(data)
+        )
+    elif resolved_engine == "us_drawdown_year":
+        scenario = build_us_drawdown_year_scenario(
+            USDrawdownYearInput.model_validate(data)
+        )
     else:
         raise ValueError(f"Unsupported engine: {resolved_engine}")
 
@@ -238,7 +256,7 @@ def _build_core_scenario(
 )
 @click.pass_context
 def main(ctx: click.Context, verbose: bool, scenarios_dir: Path | None) -> None:
-    """EggNest - Monte Carlo retirement planning with real tax calculations.
+    """Eggnest - Monte Carlo retirement planning with real tax calculations.
 
     Your financial scenarios as local YAML files. Edit with any tool.
     AI agents can explore and modify your plans.
@@ -269,7 +287,7 @@ def auth(ctx: click.Context) -> None:
 @auth.command()
 @click.pass_context
 def login(ctx: click.Context) -> None:
-    """Login to EggNest via browser (OAuth device flow)."""
+    """Login to Eggnest via browser (OAuth device flow)."""
     if is_logged_in():
         user = get_current_user()
         console.print(f"[yellow]Already logged in as {user}[/yellow]")
@@ -450,7 +468,7 @@ def status(ctx: click.Context) -> None:
 
 @main.group()
 def programs() -> None:
-    """List agent-callable EggNest programs."""
+    """List agent-callable Eggnest programs."""
     pass
 
 
@@ -486,7 +504,15 @@ def core() -> None:
 @click.argument(
     "kind",
     type=click.Choice(
-        ["scenario", "result", "us-input", "uk-input", "household-input"]
+        [
+            "scenario",
+            "result",
+            "us-input",
+            "uk-input",
+            "uk-drawdown-input",
+            "us-drawdown-input",
+            "household-input",
+        ]
     ),
     default="scenario",
 )
@@ -497,6 +523,8 @@ def core_schema(kind: str) -> None:
         "result": EngineResult,
         "us-input": SimulationInput,
         "uk-input": UKSimulationInput,
+        "uk-drawdown-input": UKDrawdownYearInput,
+        "us-drawdown-input": USDrawdownYearInput,
         "household-input": HouseholdInput,
     }[kind]
     _write_json_payload(model.model_json_schema())
@@ -507,7 +535,14 @@ def core_schema(kind: str) -> None:
 @click.option(
     "--engine",
     type=click.Choice(
-        ["auto", "us_retirement", "uk_retirement", "us_household_resources"]
+        [
+            "auto",
+            "us_retirement",
+            "uk_retirement",
+            "us_household_resources",
+            "uk_drawdown_year",
+            "us_drawdown_year",
+        ]
     ),
     default="auto",
     show_default=True,
@@ -1042,7 +1077,7 @@ def init(ctx: click.Context, name: str) -> None:
     }
 
     # Write with comments
-    content = f"""# EggNest Scenario: {name}
+    content = f"""# Eggnest Scenario: {name}
 # Edit this file, then run: eggnest simulate {filename}
 
 name: {name}

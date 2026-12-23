@@ -1,9 +1,11 @@
-"""Agent-facing program catalog for EggNest calculation surfaces."""
+"""Agent-facing program catalog for Eggnest calculation surfaces."""
 
 from __future__ import annotations
 
 from .models import ProgramOutput, ProgramSpec
 from .models_uk import UKSimulationResult
+from .models_uk_drawdown import UKDrawdownYearResult
+from .models_us_drawdown import USDrawdownYearResult
 
 PROGRAMS: list[ProgramSpec] = [
     ProgramSpec(
@@ -26,9 +28,7 @@ PROGRAMS: list[ProgramSpec] = [
                 unit="USD/year",
                 description=(
                     "Gross income minus modeled taxes plus modeled benefits; equals "
-                    "PolicyEngine-US household_net_income without health coverage, "
-                    "except that it keeps Wisconsin's retirement income exclusion, "
-                    "which household_net_income misses."
+                    "PolicyEngine-US household_net_income without health coverage."
                 ),
             ),
             ProgramOutput(
@@ -143,6 +143,134 @@ PROGRAMS: list[ProgramSpec] = [
             ),
         ],
         caveats=["Educational calculator output only; not financial advice."],
+    ),
+    ProgramSpec(
+        id="uk_drawdown_year",
+        display_name="UK drawdown year",
+        country="GBR",
+        jurisdiction="uk",
+        scope=(
+            "What drawing a chosen amount from a pension pot, ISA, GIA or cash "
+            "costs one person in income tax, National Insurance and Pension "
+            "Credit over the 2026/27 tax year, across draws up to at least £180,000 "
+            "or 1.25 times the chosen draw, within the balance."
+        ),
+        engine="uk_drawdown_year",
+        cli=(
+            "eggnest core run scenario.yaml --engine uk_drawdown_year "
+            "--output-format envelope"
+        ),
+        primary_output="uk_drawdown_year_result.money_to_spend",
+        outputs=[
+            ProgramOutput(
+                name="money_to_spend",
+                label="Money to spend",
+                kind="scalar",
+                unit="GBP/year",
+                description=UKDrawdownYearResult.model_fields["at_chosen_draw"]
+                .annotation.model_fields["money_to_spend"]
+                .description,
+            ),
+            ProgramOutput(
+                name="pension_credit",
+                label="Pension Credit",
+                kind="object",
+                unit="GBP/year",
+                description=(
+                    "`amount` holds the year's Guarantee Credit for one person, with "
+                    "an undrawn pot counted at the annuity income it could buy; "
+                    "`engine` and `citations` say what computed it."
+                ),
+            ),
+            ProgramOutput(
+                name="next_1000",
+                label="Where the next £1,000 goes",
+                kind="object",
+                unit="share",
+                description=(
+                    "Shares of the next £1,000 of draw kept, paid in tax and lost "
+                    "in Pension Credit; they add to 1. A smaller step near the end "
+                    "of the account, and null once it is empty."
+                ),
+            ),
+        ],
+        caveats=[
+            "Needs the Axiom rules engine and a rulespec-uk checkout.",
+            "Covers one person living alone and leaves out Savings Credit, Pension Credit's additions for severe disability, caring and housing costs, Housing Benefit and Council Tax Reduction.",
+            "Doesn't cover Scottish taxpayers.",
+        ],
+    ),
+    ProgramSpec(
+        id="us_drawdown_year",
+        display_name="US drawdown year",
+        country="USA",
+        jurisdiction="us",
+        scope=(
+            "What drawing a chosen amount from a traditional IRA or 401(k), a "
+            "Roth IRA, taxable investments or cash costs a single person or a "
+            "married couple, everyone 65 or older, in 2026 federal and state "
+            "income tax and in benefits, and how it moves their Medicare "
+            "premiums in 2028. It also shows how that changes with the draw, up to "
+            "the larger of $250,000 and 1.25 times the chosen draw, within what the "
+            "account holds."
+        ),
+        engine="us_drawdown_year",
+        cli=(
+            "eggnest core run scenario.yaml --engine us_drawdown_year "
+            "--output-format envelope"
+        ),
+        primary_output="us_drawdown_year_result.money_to_spend",
+        outputs=[
+            ProgramOutput(
+                name="money_to_spend",
+                label="Money to spend",
+                kind="scalar",
+                unit="USD/year",
+                description=USDrawdownYearResult.model_fields["at_chosen_draw"]
+                .annotation.model_fields["money_to_spend"]
+                .description,
+            ),
+            ProgramOutput(
+                name="benefits",
+                label="Benefits",
+                kind="object",
+                unit="USD/year",
+                description="`amount` holds the year's total: "
+                + USDrawdownYearResult.model_fields["at_chosen_draw"]
+                .annotation.model_fields["benefits"]
+                .description,
+            ),
+            ProgramOutput(
+                name="medicare_surcharge",
+                label="Medicare surcharge two years on",
+                kind="object",
+                unit="USD/year",
+                description=(
+                    "The income-related Part B and Part D premiums Social Security "
+                    "sets for 2028 from this year's income, at PolicyEngine-US's "
+                    "projections of the 2028 lines and amounts until it holds "
+                    "Medicare's own."
+                ),
+            ),
+            ProgramOutput(
+                name="next_1000",
+                label="Where the next $1,000 goes",
+                kind="object",
+                unit="share",
+                description=(
+                    "Shares of the next $1,000 of draw the household keeps, pays "
+                    "in tax and loses in benefits; they add to 1. A smaller step "
+                    "near the end of the account, and null once less than $1 is "
+                    "left."
+                ),
+            ),
+        ],
+        caveats=[
+            "Covers one person filing single or a married couple filing jointly, everyone 65 or older by the end of 2026.",
+            "Counts savings at their balances on January 1, 2026, and doesn't count the value of Medicaid or the Medicare Savings Programs.",
+            "Makes two changes to PolicyEngine-US's rules. For SSI: because we count retirement, brokerage and cash balances as SSI resources, we leave retirement withdrawals, interest and dividends out of SSI income. Leaving out withdrawals is Eggnest's reading of 20 CFR 416.1103(c); SSA's rules don't say it in words for your own IRA or 401(k). SSI leaves out the interest and dividends under 42 USC 1382a(b)(23). SNAP still counts all three. For New York: we leave workplace plan withdrawals out of the $20,000 pension exclusion, which covers payments from an employer's plan only when they are regular (N.Y. Tax Law 612(c)(3-a)). It can also cover one-off payments from a self-employed person's own plan, unless special lump-sum averaging taxes them or the money went in after retirement (20 NYCRR 112.3(c)(2)(ii); Form IT-201-I). The inputs don't tell those apart, so we tax them too.",
+            "Applies PolicyEngine-US’s projections of Medicare’s 2028 income lines and amounts until it holds Medicare’s own. The projected lines count only the inflation figures PolicyEngine-US holds, while the law counts inflation through August 2027.",
+        ],
     ),
 ]
 

@@ -23,21 +23,27 @@ def _axiom_us_url(kind: str, *parts: str) -> str:
     return f"https://axiom.org/us/{kind}/{'/'.join(parts)}"
 
 
-def _statute(usc_title: str, section: str, title: str) -> Citation:
+def _statute(
+    usc_title: str, section: str, title: str, url: str | None = None
+) -> Citation:
+    """A section of the US Code, linked to Axiom as written unless ``url``
+    names a page that holds it. tests/test_citations.py checks every call
+    against the sections Axiom resolves exactly. A section with a dash, such
+    as 1395w-113, keeps its hyphen: Axiom's resolver matches it to the
+    section, which the US Code writes with an en dash (axiom.org#414).
+    """
     return Citation(
         id=f"us:statutes/{usc_title}/{section}",
-        url=_axiom_us_url("statute", usc_title, section),
+        url=url or _axiom_us_url("statute", usc_title, section),
         title=title,
         source=f"{usc_title} USC {section}",
     )
 
 
-def _policyengine_variable(
-    variable: str, title: str | None = None, *, url: str = POLICYENGINE_US_URL
-) -> Citation:
+def _policyengine_variable(variable: str, title: str | None = None) -> Citation:
     return Citation(
         id=f"policyengine-us:variables/{variable}",
-        url=url,
+        url=POLICYENGINE_US_URL,
         title=title or variable,
         source="PolicyEngine-US variable",
     )
@@ -160,21 +166,6 @@ HOUSEHOLD_CITATIONS = {
     ),
 }
 
-# The state_income_tax row is state_income_tax_before_refundable_credits, or
-# PolicyEngine-US state_income_tax floored at zero where that variable applies
-# an election the before-refundable figure ignores (Wisconsin's retirement
-# income exclusion). The row cites both.
-_STATE_INCOME_TAX_ELECTIONS = _policyengine_variable(
-    "state_income_tax",
-    "State income tax after refundable credits, which applies elections such "
-    "as Wisconsin's retirement income exclusion",
-    # This revision matches the formula in the locked PolicyEngine-US version.
-    url=(
-        f"{POLICYENGINE_US_URL}/blob/eb27050230f23f2f5c46c21d80a6d0980539049e/"
-        "policyengine_us/variables/gov/states/tax/income/state_income_tax.py"
-    ),
-)
-
 # Taxes cited for every household, whatever their amount.
 TAX_CITATION_KEYS = (
     "federal_income_tax",
@@ -218,9 +209,7 @@ def household_resource_output_citations(
     credit_keys = _non_refundable_credit_keys(result)
 
     federal_citations = _citations_for_keys(["federal_income_tax", *credit_keys])
-    state_citations = _dedupe_citations(
-        [*_citations_for_keys(["state_income_tax"]), _STATE_INCOME_TAX_ELECTIONS]
-    )
+    state_citations = _citations_for_keys(["state_income_tax"])
     payroll_citations = _citations_for_keys(_payroll_keys(result))
     other_tax_citations = _citations_for_keys(_other_tax_keys(result))
     tax_citations = _dedupe_citations(
@@ -289,6 +278,11 @@ def _other_tax_keys(result: Any | None) -> list[str]:
         return []
     tax_breakdown = getattr(result, "tax_breakdown", {}) or {}
     return [key for key in OTHER_TAX_KEYS if tax_breakdown.get(key, 0) != 0]
+
+
+def citations_for_keys(keys: list[str] | tuple[str, ...]) -> list[Citation]:
+    """Sources for result keys, which are PolicyEngine-US variable names."""
+    return _citations_for_keys(keys)
 
 
 def _citation_for_key(key: str) -> Citation:

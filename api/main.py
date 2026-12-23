@@ -1,4 +1,4 @@
-"""EggNest API - Main FastAPI application."""
+"""Eggnest API - Main FastAPI application."""
 
 import json
 import math
@@ -52,7 +52,7 @@ from eggnest.models import (
     WithdrawalStrategyComparisonInput,
     WithdrawalStrategyComparisonResult,
 )
-from eggnest.mortality import calculate_survival_curve, get_mortality_rates
+from eggnest.mortality import calculate_survival_curve, interpolate_mortality_rate
 from eggnest.programs import list_programs
 from eggnest.returns import get_historical_stats
 from eggnest.simulation import MonteCarloSimulator, compare_to_annuity
@@ -69,7 +69,7 @@ from eggnest.supabase_client import (
 )
 
 app = FastAPI(
-    title="EggNest API",
+    title="Eggnest API",
     description="""
 Monte Carlo financial planning simulation API with real tax calculations.
 
@@ -281,15 +281,9 @@ def get_mortality(
             status_code=400, detail="end_age must be at least start_age"
         )
 
-    mortality_rates = get_mortality_rates(gender)
     ages = list(range(start_age, end_age + 1))
-    rates = [
-        mortality_rates.get(
-            age, mortality_rates[max(k for k in mortality_rates if k <= age)]
-        )
-        for age in ages
-    ]
-    survival = calculate_survival_curve(start_age, end_age + 1, gender)
+    rates = [interpolate_mortality_rate(age, gender) for age in ages]
+    survival = calculate_survival_curve(start_age, end_age, gender)
 
     return MortalityRates(ages=ages, rates=rates, survival_curve=survival)
 
@@ -352,17 +346,13 @@ def compare_states_endpoint(comparison: StateComparisonInput):
         simulator = MonteCarloSimulator(state_input)
         sim_result = simulator.run()
 
-        net_after_tax = (
-            sim_result.total_withdrawn_median - sim_result.total_taxes_median
-        )
-
         result = StateResult(
             state=state,
             success_rate=sim_result.success_rate,
             median_final_value=sim_result.median_final_value,
             total_taxes_median=sim_result.total_taxes_median,
             total_withdrawn_median=sim_result.total_withdrawn_median,
-            net_after_tax_median=net_after_tax,
+            net_after_tax_median=sim_result.net_withdrawn_median,
         )
         results.append(result)
 
@@ -632,10 +622,8 @@ def calculate_household_endpoint(household: HouseholdInput):
     Returns federal/state taxes, payroll taxes, and benefit amounts (EITC, SNAP, etc.).
 
     ``net_income = total_income - total_taxes + total_benefits``, matching
-    PolicyEngine-US ``household_net_income`` without health coverage, except
-    that it keeps Wisconsin's retirement income exclusion, which
-    ``household_net_income`` misses. Taxes are before refundable credits;
-    refundable credits are counted once, as benefits.
+    PolicyEngine-US ``household_net_income`` without health coverage. Taxes are
+    before refundable credits; refundable credits are counted once, as benefits.
     """
     calc = HouseholdCalculator()
     return calc.calculate(household)
@@ -714,8 +702,11 @@ def run_core_simulation_endpoint(scenario: EngineScenario):
     shapes while delegating to this core layer.
     """
     from eggnest.core.router import run_core_scenario
+    from eggnest.drawdown_uk import DrawdownEngineUnavailable
     from eggnest.models import HouseholdInput, SimulationInput
     from eggnest.models_uk import UKSimulationInput
+    from eggnest.models_uk_drawdown import UKDrawdownYearInput
+    from eggnest.models_us_drawdown import USDrawdownYearInput
 
     try:
         if scenario.engine == "us_retirement":
@@ -724,6 +715,10 @@ def run_core_simulation_endpoint(scenario: EngineScenario):
             parsed = UKSimulationInput.model_validate(scenario.inputs)
         elif scenario.engine == "us_household_resources":
             parsed = HouseholdInput.model_validate(scenario.inputs)
+        elif scenario.engine == "uk_drawdown_year":
+            parsed = UKDrawdownYearInput.model_validate(scenario.inputs)
+        elif scenario.engine == "us_drawdown_year":
+            parsed = USDrawdownYearInput.model_validate(scenario.inputs)
         else:
             parsed = None
     except ValidationError as exc:
@@ -741,6 +736,8 @@ def run_core_simulation_endpoint(scenario: EngineScenario):
 
     try:
         return run_core_scenario(scenario)
+    except DrawdownEngineUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -750,6 +747,8 @@ def create_core_job(scenario: EngineScenario):
     """Start a stable core engine scenario as a background job."""
     from eggnest.models import HouseholdInput, SimulationInput
     from eggnest.models_uk import UKSimulationInput
+    from eggnest.models_uk_drawdown import UKDrawdownYearInput
+    from eggnest.models_us_drawdown import USDrawdownYearInput
 
     try:
         if scenario.engine == "us_retirement":
@@ -758,6 +757,10 @@ def create_core_job(scenario: EngineScenario):
             parsed = UKSimulationInput.model_validate(scenario.inputs)
         elif scenario.engine == "us_household_resources":
             parsed = HouseholdInput.model_validate(scenario.inputs)
+        elif scenario.engine == "uk_drawdown_year":
+            parsed = UKDrawdownYearInput.model_validate(scenario.inputs)
+        elif scenario.engine == "us_drawdown_year":
+            parsed = USDrawdownYearInput.model_validate(scenario.inputs)
         else:
             parsed = None
     except ValidationError as exc:

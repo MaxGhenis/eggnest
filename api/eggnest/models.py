@@ -273,7 +273,10 @@ class SimulationInput(BaseModel):
 
 
 class YearBreakdown(BaseModel):
-    """Detailed breakdown for a single year in the simulation (median path)."""
+    """One simulated year, each figure a median across paths.
+
+    Different paths can supply each median, so the figures need not add up.
+    """
 
     age: int = Field(..., description="Age during this year")
     year_index: int = Field(..., description="Year index (0 = first year)")
@@ -281,7 +284,14 @@ class YearBreakdown(BaseModel):
     # Portfolio
     portfolio_start: float = Field(..., description="Portfolio value at start of year")
     portfolio_end: float = Field(..., description="Portfolio value at end of year")
-    portfolio_return: float = Field(..., description="Investment return for this year")
+    portfolio_return: float = Field(
+        ...,
+        description=(
+            "Median across living paths of the year's investment gain as a share "
+            "of the opening balance, leaving out dividends paid as income. With "
+            "holdings, withdrawals come out before the year's growth."
+        ),
+    )
 
     # Income sources
     employment_income: float = Field(default=0, description="Employment income")
@@ -299,7 +309,10 @@ class YearBreakdown(BaseModel):
     effective_tax_rate: float = Field(default=0, description="Effective tax rate")
 
     # Net
-    net_income: float = Field(..., description="Net income after taxes")
+    net_income: float = Field(
+        ...,
+        description="Median of each path's income plus withdrawal minus taxes",
+    )
 
 
 class SimulationResult(BaseModel):
@@ -320,16 +333,24 @@ class SimulationResult(BaseModel):
         ..., description="Median total withdrawals over simulation"
     )
     total_taxes_median: float = Field(..., description="Median total taxes paid")
+    net_withdrawn_median: float | None = Field(
+        default=None,
+        description=(
+            "Median of each path's total withdrawals minus its total taxes. "
+            "Subtracting the two medians above can give a different figure. "
+            "Null only in a result saved by a release without this field."
+        ),
+    )
 
     # For charting
     percentile_paths: dict[str, list[float]] = Field(
         ..., description="Time series of percentile values (by age)"
     )
 
-    # Year-by-year breakdown (median path)
+    # Year-by-year breakdown (medians across paths)
     year_breakdown: list[YearBreakdown] = Field(
         default_factory=list,
-        description="Detailed year-by-year breakdown for median scenario",
+        description="Year-by-year medians across paths",
     )
 
     # Withdrawal rate info
@@ -339,7 +360,11 @@ class SimulationResult(BaseModel):
 
     # Additional statistics
     prob_10_year_failure: float = Field(
-        default=0, description="Probability of failure within 10 years"
+        default=0,
+        description=(
+            "Probability of running out of money during the first 10 years "
+            "or the full simulation horizon, whichever is shorter"
+        ),
     )
 
     # Backward compatibility
@@ -789,10 +814,9 @@ class HouseholdResult(BaseModel):
     """Results from a household tax calculation.
 
     ``net_income = total_income - total_taxes + total_benefits``, which equals
-    PolicyEngine-US ``household_net_income`` (health coverage excluded), except
-    that it keeps Wisconsin's retirement income exclusion, which
-    ``household_net_income`` misses. Taxes are before refundable credits;
-    refundable credits are counted once, in ``benefits``.
+    PolicyEngine-US ``household_net_income`` (health coverage excluded). Taxes
+    are before refundable credits; refundable credits are counted once, in
+    ``benefits``.
     """
 
     # Taxes, all before refundable credits
@@ -806,9 +830,9 @@ class HouseholdResult(BaseModel):
     state_income_tax: float = Field(
         ...,
         description=(
-            "State income tax before refundable credits (or the tax on an "
-            "election path that forfeits them, such as Wisconsin's retirement "
-            "income exclusion)"
+            "State income tax before refundable credits; PolicyEngine-US "
+            "figures state elections, such as Wisconsin's retirement income "
+            "exclusion, inside it"
         ),
     )
     payroll_tax: float = Field(
@@ -919,7 +943,7 @@ class LifeEventComparison(BaseModel):
 
 
 class ProgramOutput(BaseModel):
-    """A machine-readable output exposed by an EggNest program."""
+    """A machine-readable output exposed by an Eggnest program."""
 
     name: str
     label: str

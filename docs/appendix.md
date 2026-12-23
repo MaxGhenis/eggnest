@@ -43,44 +43,26 @@ IRS Uniform Lifetime Table (2024):
 | 80 | 20.2 | 90 | 12.2 | 100 | 6.3 |
 | 81 | 19.4 | 91 | 11.5 | 101+ | 5.9 |
 
-## C. SSA Life Table Extract
+## C. Embedded Mortality Assumptions
 
-Period life table for 2021 (most recent SSA publication):
+For a person alive at the listed age, Eggnest assumes the following probabilities of death within one year. These values come from `api/eggnest/mortality.py`. Their original source is unknown ([issue #35](https://github.com/MaxGhenis/eggnest/issues/35)).
 
-### Male
-
-| Age | q(x) | l(x) | e(x) |
-|-----|------|------|------|
-| 65 | 0.0148 | 79,537 | 18.2 |
-| 70 | 0.0222 | 73,182 | 14.6 |
-| 75 | 0.0345 | 64,721 | 11.3 |
-| 80 | 0.0548 | 53,736 | 8.4 |
-| 85 | 0.0886 | 40,276 | 6.0 |
-| 90 | 0.1419 | 25,656 | 4.1 |
-| 95 | 0.2088 | 12,814 | 2.9 |
-
-### Female
-
-| Age | q(x) | l(x) | e(x) |
-|-----|------|------|------|
-| 65 | 0.0100 | 86,272 | 20.8 |
-| 70 | 0.0151 | 82,013 | 16.7 |
-| 75 | 0.0238 | 76,170 | 12.9 |
-| 80 | 0.0390 | 67,897 | 9.5 |
-| 85 | 0.0655 | 56,409 | 6.6 |
-| 90 | 0.1097 | 41,225 | 4.4 |
-| 95 | 0.1721 | 24,362 | 2.9 |
-
-Where:
-- q(x) = probability of dying within one year at age x
-- l(x) = number surviving to age x out of 100,000 births
-- e(x) = remaining life expectancy at age x
+| Age | Male | Female |
+|-----|------|--------|
+| 65 | 0.01564 | 0.00964 |
+| 70 | 0.02268 | 0.01477 |
+| 75 | 0.03374 | 0.02304 |
+| 80 | 0.05204 | 0.03797 |
+| 85 | 0.08211 | 0.06374 |
+| 90 | 0.12889 | 0.10792 |
+| 95 | 0.19447 | 0.17501 |
 
 ## D. Tax Integration Details
 
 ### PolicyEngine Integration
 
-EggNest uses PolicyEngine-US via `Microsimulation` with a custom `Dataset` class:
+Eggnest's US simulator uses the PolicyEngine-US `Simulation` API to calculate taxes.
+The legacy `DatasetTaxCalculator` uses `Microsimulation` with a custom `Dataset` class:
 
 ```python
 class MonteCarloDataset(Dataset):

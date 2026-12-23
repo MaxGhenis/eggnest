@@ -21,12 +21,18 @@ def package_version(package: str) -> str:
 SCENARIO_SCHEMA_VERSION = "eggnest.scenario.v1"
 RESULT_SCHEMA_VERSION = "eggnest.result.v1"
 
-EngineId = Literal["us_retirement", "uk_retirement", "us_household_resources"]
+EngineId = Literal[
+    "us_retirement",
+    "uk_retirement",
+    "us_household_resources",
+    "uk_drawdown_year",
+    "us_drawdown_year",
+]
 EngineJobState = Literal["queued", "running", "succeeded", "failed"]
 
 
 class EngineScenario(BaseModel):
-    """Canonical input envelope for all EggNest calculation engines."""
+    """Canonical input envelope for all Eggnest calculation engines."""
 
     schema_version: str = Field(default=SCENARIO_SCHEMA_VERSION)
     engine: EngineId
@@ -59,7 +65,7 @@ class Reproducibility(BaseModel):
 
 
 class EngineResult(BaseModel):
-    """Canonical output envelope for all EggNest calculation engines."""
+    """Canonical output envelope for all Eggnest calculation engines."""
 
     schema_version: str = Field(default=RESULT_SCHEMA_VERSION)
     scenario_schema_version: str

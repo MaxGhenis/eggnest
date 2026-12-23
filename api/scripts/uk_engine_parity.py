@@ -16,6 +16,7 @@ import argparse
 import itertools
 import sys
 from datetime import date
+from unittest.mock import patch
 
 import numpy as np
 
@@ -86,13 +87,42 @@ def _expected_gap_bound(case: dict) -> tuple[float, list[str]]:
     return bound, reasons
 
 
-def classify(case: dict, delta: float) -> str | None:
-    """Attribute a PE-vs-Axiom delta to a known gap, if one can explain it."""
+def _allowance_in_fixed_order(non_savings, savings, dividends, taxable, *_, **__):
+    """policyengine-uk-compiled's one split of the Personal Allowance, in place
+    of axiom_uk.allowance_splits: off non-savings income, then savings, then
+    dividends, whatever tax that gives."""
+    taxable_dividends = np.minimum(dividends, taxable)
+    taxable_savings = np.minimum(savings, taxable - taxable_dividends)
+    return [
+        (
+            taxable - taxable_savings - taxable_dividends,
+            taxable_savings,
+            taxable_dividends,
+        )
+    ]
+
+
+def classify(case: dict, delta: float, order_saves: float) -> str | None:
+    """Attribute a PE-vs-Axiom delta to known gaps, if they can explain it.
+
+    ``order_saves`` is what the least-tax order of the Personal Allowance (ITA
+    2007 s.25(2)) takes off the Axiom tax here, worked out for the case, so it
+    excuses exactly that much; the other gaps must cover the rest."""
     if abs(delta) <= TOLERANCE:
         return None
-    bound, reasons = _expected_gap_bound(case)
-    if reasons and abs(delta) <= bound + TOLERANCE:
+    reasons = []
+    if order_saves > TOLERANCE:
+        reasons.append(
+            "allowance order: ITA 2007 s.25(2) sets the allowance where it saves "
+            f"most (encoding, £{order_saves:,.2f} here); policyengine-uk-compiled "
+            "takes it off non-savings income, then savings, then dividends"
+        )
+    rest = delta - order_saves
+    if abs(rest) <= TOLERANCE:
         return "; ".join(reasons)
+    bound, others = _expected_gap_bound(case)
+    if others and abs(rest) <= bound + TOLERANCE:
+        return "; ".join(reasons + others)
     return "UNEXPLAINED"
 
 
@@ -140,8 +170,10 @@ def main() -> int:
         )
         axiom = float(axiom_uk.calculate_uk_tax_axiom(inputs).total_tax[0])
         pe = float(calculate_uk_tax(inputs).total_tax[0])
+        with patch.object(axiom_uk, "allowance_splits", _allowance_in_fixed_order):
+            fixed_order = axiom_uk.calculate_uk_tax_axiom(inputs).total_tax[0]
         delta = pe - axiom
-        reason = classify(case, delta)
+        reason = classify(case, delta, float(fixed_order) - axiom)
         if reason == "UNEXPLAINED":
             unexplained += 1
         rows.append(

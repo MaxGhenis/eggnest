@@ -50,8 +50,10 @@ describe("stateAndLocalTax", () => {
   });
 
   it("makes the tax rows sum to total taxes for real API output", () => {
-    // /calculate-household for a CA single filer, age 35, $75,000 wages, 2025
-    // (policyengine-us 2.15.16): state use tax is the $7 in other_taxes.
+    // /calculate-household for a CA single filer, age 35, $75,000 wages, 2025,
+    // recorded on policyengine-us 2.15.16: state use tax is the $7 in
+    // other_taxes. The test checks the page's arithmetic on those figures,
+    // not the engine.
     const r = result({
       federal_income_tax: 7949.0,
       state_income_tax: 2774.570068359375,

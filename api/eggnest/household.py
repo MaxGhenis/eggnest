@@ -7,17 +7,23 @@ The rows follow PolicyEngine-US ``household_net_income``:
 - ``total_income`` is the income the user entered, including Social Security.
 - ``total_taxes`` follows ``household_tax_before_refundable_credits``: federal
   income tax after non-refundable credits, state income tax, payroll taxes and
-  other taxes, all before refundable credits. The state row starts from
-  ``state_income_tax`` so that elections it applies, such as Wisconsin's
-  retirement income exclusion, are kept.
+  other taxes, all before refundable credits. PolicyEngine-US figures state
+  elections, such as Wisconsin's retirement income exclusion, inside the
+  state's tax before refundable credits.
 - ``total_benefits`` is ``household_benefits`` without Social Security (already
   in ``total_income``) and health coverage (excluded), plus federal and state
   refundable tax credits, plus market income PolicyEngine computes that the
   user did not enter (the Alaska Permanent Fund Dividend).
 
+The premium tax credit (26 USC 36B) pays toward marketplace premiums, so it
+counts here as health coverage and net income leaves it out. PolicyEngine-US
+2.145.6 counts the credit a household uses in ``household_net_income``
+(``household_refundable_tax_credits`` adds ``premium_tax_credit_in_force``), so
+for such a household net income is PolicyEngine-US's less that credit.
+
 Refundable credits are counted once, as benefits. PolicyEngine's ``income_tax``
 already subtracts them, so it does not feed a tax row, and the state row is the
-tax before them (or the tax on an election path that forfeits them).
+tax before them.
 Non-refundable credits are already inside ``federal_income_tax``; they are
 itemized in ``non_refundable_credit_breakdown`` for reference only.
 """
@@ -295,33 +301,17 @@ class HouseholdCalculator:
             for p in household.people
         )
 
-        # Taxes, all before refundable credits.
+        # Taxes, all before refundable credits. PolicyEngine-US applies state
+        # elections, such as Wisconsin's retirement income exclusion (from
+        # 2025, ages 67 and over), inside the state tax before refundable
+        # credits and the refundable credits, so state_income_tax is exactly
+        # the one less the other and household_net_income nets the same
+        # figures.
         federal_income_tax = _sum(sim, "income_tax_before_refundable_credits", year)
-        # state_income_tax is after refundable credits. It equals
-        # state_income_tax_before_refundable_credits minus the refundable
-        # credits, except where it applies an election the before-refundable
-        # figure ignores: Wisconsin's retirement income exclusion (from 2025,
-        # ages 67+). household_net_income uses the before-refundable figure
-        # and so misses the exclusion. The exclusion path applies no credits,
-        # so when it wins the refundable credits are forfeited.
-        state_tax_after_credits = _sum(sim, "state_income_tax", year)
-        state_before_refundable = _sum(
-            sim, "state_income_tax_before_refundable_credits", year
-        )
+        state_income_tax = _sum(sim, "state_income_tax_before_refundable_credits", year)
         state_refundable_credits = _sum(
             sim, "household_refundable_state_tax_credits", year
         )
-        # float32 rounding inside PolicyEngine must not look like an election.
-        election_tolerance = CENT + FLOAT32_RELATIVE_ROUNDING * abs(
-            state_before_refundable
-        )
-        if state_tax_after_credits < (
-            state_before_refundable - state_refundable_credits - election_tolerance
-        ):
-            state_income_tax = max(state_tax_after_credits, 0.0)
-            state_refundable_credits = max(-state_tax_after_credits, 0.0)
-        else:
-            state_income_tax = state_before_refundable
         employee_payroll_tax = _sum(sim, "employee_payroll_tax", year)
         state_payroll_tax = _sum(sim, "employee_state_payroll_tax", year)
         self_employment_tax = _sum(sim, "self_employment_tax", year)
@@ -338,10 +328,7 @@ class HouseholdCalculator:
                 # Zero under current law; a PolicyEngine-US reform can add it.
                 "flat_tax",
             ],
-            household_taxes
-            - federal_income_tax
-            - state_before_refundable
-            - payroll_tax,
+            household_taxes - federal_income_tax - state_income_tax - payroll_tax,
             year,
             remainder_key="other_taxes",
             scale=household_taxes,
@@ -398,7 +385,7 @@ class HouseholdCalculator:
         )
         # Market income PolicyEngine computes beyond what the user entered,
         # such as the Alaska Permanent Fund Dividend. PolicyEngine counts it as
-        # market income; EggNest shows it as its own line so total_income stays
+        # market income; Eggnest shows it as its own line so total_income stays
         # what the user typed.
         entered_market_income = total_income - sum(
             p.social_security for p in household.people

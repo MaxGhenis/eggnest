@@ -10,6 +10,9 @@ Data sources:
 Returns are stored as:
 - Price returns: Capital gains component (taxed as capital gains)
 - Dividend returns: Income component (taxed as qualified dividends)
+
+As a simplification, the model taxes Treasury coupons like qualified dividends.
+In practice, Treasury coupons are ordinary interest exempt from state income tax.
 """
 
 from typing import Literal
@@ -224,7 +227,7 @@ SP500_DIVIDEND_RETURNS = {
 # =============================================================================
 # 10-YEAR TREASURY NOMINAL RETURNS (1928-2024)
 # Source: NYU Stern Aswath Damodaran
-# Note: Bond returns are essentially all "income" (coupon) for tax purposes
+# These total returns include price changes and coupon income.
 # =============================================================================
 
 TREASURY_RETURNS = {
@@ -327,7 +330,10 @@ TREASURY_RETURNS = {
     2024: 0.0053,
 }
 
-# Treasury "dividend" yield (coupon income) - approximate based on prevailing rates
+# These appear to be calendar-year average 10-year Treasury yields. A bond
+# bought at par at the prior year-end pays a coupon based on that year-end yield.
+# Using the average approximates the price/income split but preserves the exact
+# total return in TREASURY_RETURNS.
 TREASURY_YIELDS = {
     1928: 0.0340,
     1929: 0.0360,
@@ -426,6 +432,11 @@ TREASURY_YIELDS = {
     2022: 0.0295,
     2023: 0.0396,
     2024: 0.0428,
+}
+
+TREASURY_PRICE_RETURNS = {
+    year: total_return - TREASURY_YIELDS[year]
+    for year, total_return in TREASURY_RETURNS.items()
 }
 
 # =============================================================================
@@ -543,7 +554,7 @@ SP500_DIVIDEND_ARRAY = np.array(list(SP500_DIVIDEND_RETURNS.values()))
 SP500_YEARS = np.array(list(SP500_PRICE_RETURNS.keys()))
 
 # Treasury
-TREASURY_PRICE_ARRAY = np.array(list(TREASURY_RETURNS.values()))
+TREASURY_PRICE_ARRAY = np.array(list(TREASURY_PRICE_RETURNS.values()))
 TREASURY_YIELD_ARRAY = np.array(list(TREASURY_YIELDS.values()))
 
 # VT
@@ -558,7 +569,7 @@ BND_DIVIDEND_ARRAY = np.array(list(BND_DIVIDEND_YIELDS.values()))
 RETURNS_ARRAY = SP500_PRICE_ARRAY + SP500_DIVIDEND_ARRAY  # Total returns
 RETURNS_YEARS = SP500_YEARS
 HISTORICAL_REAL_RETURNS = SP500_PRICE_RETURNS  # Legacy name
-BOND_RETURNS_ARRAY = TREASURY_PRICE_ARRAY  # Legacy name
+BOND_RETURNS_ARRAY = np.array(list(TREASURY_RETURNS.values()))  # Legacy total returns
 
 # Fund arrays lookup
 FUND_ARRAYS = {
@@ -570,10 +581,34 @@ FUND_ARRAYS = {
 
 FUND_SERIES = {
     "sp500": (SP500_PRICE_RETURNS, SP500_DIVIDEND_RETURNS),
-    "treasury": (TREASURY_RETURNS, TREASURY_YIELDS),
+    "treasury": (TREASURY_PRICE_RETURNS, TREASURY_YIELDS),
     "vt": (VT_PRICE_RETURNS, VT_DIVIDEND_YIELDS),
     "bnd": (BND_PRICE_RETURNS, BND_DIVIDEND_YIELDS),
 }
+
+
+def _validate_block_size(block_size: int, n_historical: int) -> None:
+    if not 1 <= block_size <= n_historical:
+        raise ValueError(
+            f"block_size must be between 1 and {n_historical} years "
+            f"(history length), got {block_size}"
+        )
+
+
+def circular_block_indices(
+    n_simulations: int,
+    n_years: int,
+    n_historical: int,
+    block_size: int,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Draw circular blocks of historical indices and trim the last block to fit."""
+    _validate_block_size(block_size, n_historical)
+    n_blocks = (n_years + block_size - 1) // block_size
+    # Draw each start uniformly from all years, then wrap offsets past the end.
+    starts = rng.integers(0, n_historical, size=(n_simulations, n_blocks))
+    blocks = (starts[:, :, None] + np.arange(block_size)) % n_historical
+    return blocks.reshape(n_simulations, n_blocks * block_size)[:, :n_years]
 
 
 def generate_fund_returns(
@@ -591,8 +626,9 @@ def generate_fund_returns(
         fund: Fund type (vt, sp500, bnd, treasury)
         n_simulations: Number of Monte Carlo simulations
         n_years: Number of years to simulate
-        method: Bootstrap method
-        block_size: Block size for block bootstrap
+        method: Sample individual years or circular blocks that wrap from the
+            last historical year to the first.
+        block_size: Years per block for "block_bootstrap"
         rng: Random number generator
 
     Returns:
@@ -609,24 +645,10 @@ def generate_fund_returns(
         return price_array[indices], div_array[indices]
 
     elif method == "block_bootstrap":
-        price_growth = np.zeros((n_simulations, n_years))
-        div_returns = np.zeros((n_simulations, n_years))
-        n_blocks = (n_years + block_size - 1) // block_size
-
-        for sim in range(n_simulations):
-            year_idx = 0
-            for _ in range(n_blocks):
-                start = rng.integers(0, n_historical - block_size + 1)
-                end_idx = min(year_idx + block_size, n_years)
-                block_len = end_idx - year_idx
-                price_growth[sim, year_idx:end_idx] = price_array[
-                    start : start + block_len
-                ]
-                div_returns[sim, year_idx:end_idx] = div_array[
-                    start : start + block_len
-                ]
-                year_idx = end_idx
-        return price_growth, div_returns
+        indices = circular_block_indices(
+            n_simulations, n_years, n_historical, block_size, rng
+        )
+        return price_array[indices], div_array[indices]
 
     raise ValueError(f"Unknown method: {method}")
 
@@ -813,6 +835,9 @@ def generate_returns(
     """
     Generate stock price returns and dividend yields.
 
+    "block_bootstrap" samples circular blocks of ``block_size`` years, wrapping
+    from the last historical year to the first.
+
     Returns:
         (price_growth, dividend_yields) arrays of shape (n_simulations, n_years)
     """
@@ -828,24 +853,10 @@ def generate_returns(
         return price_array[indices], div_array[indices]
 
     elif method == "block_bootstrap":
-        n_blocks = (n_years + block_size - 1) // block_size
-        price_growth = np.zeros((n_simulations, n_years))
-        div_returns = np.zeros((n_simulations, n_years))
-
-        for sim in range(n_simulations):
-            year_idx = 0
-            for _ in range(n_blocks):
-                start = rng.integers(0, n_historical - block_size + 1)
-                end_idx = min(year_idx + block_size, n_years)
-                block_len = end_idx - year_idx
-                price_growth[sim, year_idx:end_idx] = price_array[
-                    start : start + block_len
-                ]
-                div_returns[sim, year_idx:end_idx] = div_array[
-                    start : start + block_len
-                ]
-                year_idx = end_idx
-        return price_growth, div_returns
+        indices = circular_block_indices(
+            n_simulations, n_years, n_historical, block_size, rng
+        )
+        return price_array[indices], div_array[indices]
 
     elif method == "historical":
         price_growth = np.zeros((n_simulations, n_years))
@@ -892,6 +903,9 @@ def generate_blended_returns(
     """
     Generate blended stock/bond returns with separate price and dividend components.
 
+    "block_bootstrap" samples stocks and bonds together in circular blocks of
+    ``block_size`` years, wrapping from the last historical year to the first.
+
     dividend_yield only applies to the "normal" model, where it replaces the
     historical average yields; expected returns stay total returns either way.
 
@@ -931,28 +945,12 @@ def generate_blended_returns(
         return blended_price, blended_div
 
     elif method == "block_bootstrap":
-        n_blocks = (n_years + block_size - 1) // block_size
-        blended_price = np.zeros((n_simulations, n_years))
-        blended_div = np.zeros((n_simulations, n_years))
-
-        for sim in range(n_simulations):
-            year_idx = 0
-            for _ in range(n_blocks):
-                start = rng.integers(0, n_historical - block_size + 1)
-                end_idx = min(year_idx + block_size, n_years)
-                block_len = end_idx - year_idx
-
-                blended_price[sim, year_idx:end_idx] = (
-                    stock_allocation * stock_price[start : start + block_len]
-                    + bond_allocation * bond_price[start : start + block_len]
-                )
-                blended_div[sim, year_idx:end_idx] = (
-                    stock_allocation * stock_div[start : start + block_len]
-                    + bond_allocation * bond_div[start : start + block_len]
-                )
-                year_idx = end_idx
-
-        return blended_price, blended_div
+        indices = circular_block_indices(
+            n_simulations, n_years, n_historical, block_size, rng
+        )
+        blended_price = stock_allocation * stock_price + bond_allocation * bond_price
+        blended_div = stock_allocation * stock_div + bond_allocation * bond_div
+        return blended_price[indices], blended_div[indices]
 
     elif method == "historical":
         blended_price = np.zeros((n_simulations, n_years))

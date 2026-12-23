@@ -8,12 +8,12 @@ packages = ["eggnest"]
 [project]
 name = "eggnest"
 version = "0.1.0"
-description = "EggNest - Monte Carlo financial planning with real tax calculations"
+description = "Eggnest - Monte Carlo financial planning with real tax calculations"
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}
 authors = [
-    {name = "EggNest", email = "hello@eggnest.co"},
+    {name = "Eggnest", email = "hello@eggnest.co"},
 ]
 keywords = ["finance", "simulation", "monte-carlo", "retirement", "planning", "cli"]
 
@@ -27,7 +27,7 @@ dependencies = [
     "pandas>=2.0.0",
     "scipy>=1.10.0",
     "httpx>=0.26.0",
-    "policyengine-us>=2.15.16",
+    "policyengine-us>=2.145.6",
     "policyengine-uk-compiled>=0.20.0",
     # CLI dependencies
     "click>=8.0",
