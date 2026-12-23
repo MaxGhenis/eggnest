@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["uk-allowance--scot-mut"]
+        req: ["together--look-uk", "together--look-us"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
