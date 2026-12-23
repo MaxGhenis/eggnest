@@ -21,7 +21,6 @@ export function ComparisonProvider({ children }: { children: ReactNode }) {
     params, spouse, annuity,
     portfolioMode, holdings, withdrawalStrategy,
     result: simulation.result,
-    setError: simulation.setError,
   });
 
   return (

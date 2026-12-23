@@ -131,14 +131,17 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
       <StateComparison params={params} stateComparisonResult={comparisons.stateComparisonResult}
         isComparingStates={comparisons.isComparingStates} selectedCompareStates={comparisons.selectedCompareStates}
         onCompareStates={comparisons.handleCompareStates} onToggleCompareState={comparisons.toggleCompareState}
-        onResetComparison={() => { comparisons.setStateComparisonResult(null); comparisons.setSelectedCompareStates([]); }} />
+        options={comparisons.stateComparisonOptions} error={comparisons.stateComparisonError}
+        onResetComparison={() => { comparisons.resetStateComparison(); comparisons.setSelectedCompareStates([]); }} />
 
       <SSTimingComparison ssTimingResult={comparisons.ssTimingResult} isComparingSSTiming={comparisons.isComparingSSTiming}
         birthYear={comparisons.birthYear} setBirthYear={comparisons.setBirthYear} piaMonthly={comparisons.piaMonthly} setPiaMonthly={comparisons.setPiaMonthly}
-        onCompare={comparisons.handleCompareSSTimings} onReset={() => comparisons.setSSTimingResult(null)} />
+        options={comparisons.ssTimingOptions} error={comparisons.ssTimingError}
+        onCompare={comparisons.handleCompareSSTimings} onReset={comparisons.resetSSTiming} />
 
       <AllocationComparison allocationResult={comparisons.allocationResult} isComparingAllocations={comparisons.isComparingAllocations}
-        onCompare={comparisons.handleCompareAllocations} onReset={() => comparisons.setAllocationResult(null)} />
+        options={comparisons.allocationOptions} error={comparisons.allocationError}
+        onCompare={comparisons.handleCompareAllocations} onReset={comparisons.resetAllocations} />
 
       {result.median_depletion_age && (
         <div className="flex gap-3 rounded-[var(--radius-md)] border border-[var(--color-warning)] bg-[var(--color-warning-light)] p-4 text-sm">

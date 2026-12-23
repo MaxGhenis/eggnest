@@ -188,6 +188,32 @@ def run_simulation_job_worker(job_id: str, params_payload: dict):
     )
 
 
+# Comparisons start a worker per option. Their own container cap bounds what
+# they can cost and keeps them from holding up run_simulation_job_worker.
+@app.function(
+    image=image,
+    cpu=4.0,
+    memory=8192,
+    timeout=900,
+    max_containers=20,
+    scaledown_window=60,
+)
+def run_comparison_option_worker(job_id: str, params_payload: dict):
+    _prepare_imports()
+
+    from eggnest.comparison_jobs import OPTION_PREFIX
+    from eggnest.models import SimulationInput
+    from eggnest.simulation_jobs import run_simulation_job_to_store
+
+    run_simulation_job_to_store(
+        job_id,
+        SimulationInput.model_validate(params_payload),
+        ModalDictJobSnapshotStore(job_statuses),
+        snapshot_prefix=OPTION_PREFIX,
+        summary_only=True,
+    )
+
+
 @app.function(
     image=image,
     cpu=4.0,
@@ -233,6 +259,10 @@ def fastapi_app():
         core_runner=lambda job_id, scenario: run_core_job_worker.spawn(
             job_id,
             scenario.model_dump(mode="json"),
+        ),
+        comparison_runner=lambda job_id, params: run_comparison_option_worker.spawn(
+            job_id,
+            params.model_dump(mode="json"),
         ),
     )
 

@@ -778,6 +778,110 @@ export async function compareAnnuity(
   });
 }
 
+// ============================================
+// Comparisons: background jobs, one simulation per option
+// ============================================
+
+export interface ComparisonOptionStatus {
+  /** State code, claiming age or stock allocation. */
+  option: string | number;
+  status: SimulationJobStatus["status"];
+  /** 0 to 1; 1 once the option has ended. */
+  progress: number;
+  error?: string | null;
+}
+
+export interface ComparisonJobStatus<TResult> {
+  job_id: string;
+  kind: "states" | "ss_timing" | "allocations";
+  /** "partial": every option has ended, and some of them failed. */
+  status: "queued" | "running" | "succeeded" | "partial" | "failed";
+  progress: number;
+  options: ComparisonOptionStatus[];
+  /** Covers the options finished so far; null until one finishes. */
+  result?: TResult | null;
+  error?: string | null;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string | null;
+}
+
+export interface ComparisonRequestOptions<TResult> {
+  signal?: AbortSignal;
+  /** Called with every status, so the page can show rows as they finish. */
+  onUpdate?: (status: ComparisonJobStatus<TResult>) => void;
+}
+
+// An option may wait 15 minutes for a worker and run for 15 more, and the
+// server takes up to 2 to notice a dead worker. It reports each of those
+// itself, so this limit is only a backstop.
+const COMPARISON_MAX_WAIT_MS = 35 * 60_000;
+
+async function runComparison<TResult>(
+  path: string,
+  body: unknown,
+  { signal, onUpdate }: ComparisonRequestOptions<TResult>
+): Promise<TResult> {
+  let status: ComparisonJobStatus<TResult>;
+  try {
+    // Unlike other POSTs this one is safe to retry: the server answers a
+    // repeat with the comparison it already started.
+    status = await readWithRetry(
+      () =>
+        apiFetch<ComparisonJobStatus<TResult>>(`${path}/jobs`, {
+          method: "POST",
+          body,
+          signal,
+          timeoutMs: LONG_TIMEOUT_MS,
+        }),
+      signal
+    );
+  } catch (error) {
+    // This page can be newer than the API. The older API can only compare
+    // inside one request, which takes far longer than a request may last.
+    if (error instanceof ApiError && error.statusCode === 404) {
+      throw new ApiError(
+        "Comparisons aren't available while we update the calculation service. Please try again later.",
+        404,
+        error
+      );
+    }
+    throw error;
+  }
+  onUpdate?.(status);
+
+  const startedAt = Date.now();
+  let pollIntervalMs = 1_500;
+  while (status.status === "queued" || status.status === "running") {
+    if (Date.now() - startedAt > COMPARISON_MAX_WAIT_MS) {
+      throw new TimeoutError("The comparison took too long. Please try again.");
+    }
+    await sleep(pollIntervalMs, signal);
+    pollIntervalMs = Math.min(4_000, pollIntervalMs * 1.25);
+    const jobId = status.job_id;
+    try {
+      status = await readWithRetry(
+        () =>
+          apiFetch<ComparisonJobStatus<TResult>>(`/comparison-jobs/${jobId}`, { signal }),
+        signal
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.statusCode === 404) {
+        throw new ApiError(
+          "This comparison is no longer available. Please run it again.",
+          404,
+          error
+        );
+      }
+      throw error;
+    }
+    onUpdate?.(status);
+  }
+
+  if (status.result) return status.result;
+  throw new SimulationError(status.error || "The comparison failed. Please try again.");
+}
+
 export interface StateResult {
   state: string;
   success_rate: number;
@@ -790,23 +894,23 @@ export interface StateResult {
 export interface StateComparisonResult {
   base_state: string;
   results: StateResult[];
+  /** Empty while the base state has no result. */
   tax_savings_vs_base: Record<string, number>;
 }
 
 export async function compareStates(
   baseInput: SimulationInput,
   statesToCompare: string[],
-  signal?: AbortSignal
+  options: ComparisonRequestOptions<StateComparisonResult> = {}
 ): Promise<StateComparisonResult> {
-  return apiFetch<StateComparisonResult>("/compare-states", {
-    method: "POST",
-    body: {
+  return runComparison(
+    "/compare-states",
+    {
       base_input: baseInput,
       compare_states: statesToCompare,
     },
-    signal,
-    timeoutMs: LONG_TIMEOUT_MS,
-  });
+    options
+  );
 }
 
 // Social Security timing types
@@ -836,19 +940,18 @@ export async function compareSSTimings(
   birthYear: number,
   piaMonthly: number,
   claimingAges?: number[],
-  signal?: AbortSignal
+  options: ComparisonRequestOptions<SSTimingComparisonResult> = {}
 ): Promise<SSTimingComparisonResult> {
-  return apiFetch<SSTimingComparisonResult>("/compare-ss-timing", {
-    method: "POST",
-    body: {
+  return runComparison(
+    "/compare-ss-timing",
+    {
       base_input: baseInput,
       birth_year: birthYear,
       pia_monthly: piaMonthly,
       ...(claimingAges && { claiming_ages: claimingAges }),
     },
-    signal,
-    timeoutMs: LONG_TIMEOUT_MS,
-  });
+    options
+  );
 }
 
 // Asset allocation types
@@ -873,17 +976,16 @@ export interface AllocationComparisonResult {
 export async function compareAllocations(
   baseInput: SimulationInput,
   allocations?: number[],
-  signal?: AbortSignal
+  options: ComparisonRequestOptions<AllocationComparisonResult> = {}
 ): Promise<AllocationComparisonResult> {
-  return apiFetch<AllocationComparisonResult>("/compare-allocations", {
-    method: "POST",
-    body: {
+  return runComparison(
+    "/compare-allocations",
+    {
       base_input: baseInput,
       ...(allocations && { allocations }),
     },
-    signal,
-    timeoutMs: LONG_TIMEOUT_MS,
-  });
+    options
+  );
 }
 
 // === Life event tax calculator types ===

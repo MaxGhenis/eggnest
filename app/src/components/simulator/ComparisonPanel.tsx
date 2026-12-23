@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import type {
+  ComparisonOptionStatus,
   SimulationInput,
   StateComparisonResult,
   SSTimingComparisonResult,
@@ -15,6 +16,78 @@ import { US_STATES, NO_TAX_STATES } from "../../lib/constants";
 const sectionCls = "section-card";
 const btnPrimary = "rounded-[var(--radius-md)] bg-gradient-golden px-5 py-2.5 text-sm font-semibold text-white shadow-[var(--shadow-sm)] transition-all hover:shadow-[var(--shadow-md)] hover:brightness-110 disabled:opacity-50";
 const btnSecondary = "rounded-[var(--radius-md)] border border-[var(--color-border)] bg-white px-5 py-2.5 text-sm font-medium text-[var(--color-text-muted)] transition-all hover:bg-[var(--color-gray-50)] hover:text-[var(--color-text)]";
+
+/* ============================================ */
+/* Progress, failures and errors                */
+/* ============================================ */
+
+interface ComparisonStatusProps {
+  isRunning: boolean;
+  options: ComparisonOptionStatus[];
+  error: string | null;
+  /** What is compared, as in "for each state". */
+  noun: string;
+  formatOption: (option: ComparisonOptionStatus["option"]) => string;
+}
+
+function ComparisonStatus({ isRunning, options, error, noun, formatOption }: ComparisonStatusProps) {
+  const finished = options.filter(o => o.status === "succeeded" || o.status === "failed").length;
+  const failed = options.filter(o => o.status === "failed");
+  const percentage = options.length > 0
+    ? Math.round(100 * options.reduce((sum, o) => sum + o.progress, 0) / options.length)
+    : 0;
+
+  return (
+    <>
+      {isRunning && (
+        <div className="mt-4 space-y-2 text-sm text-[var(--color-text-muted)]">
+          <div role="status">
+            Running a full simulation for each {noun}. This takes a few minutes, and results appear as they finish.
+            {options.length > 0 && ` ${finished} of ${options.length} finished.`}
+          </div>
+          <div
+            className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--color-gray-200)]"
+            role="progressbar"
+            aria-label="Comparison progress"
+            aria-valuenow={percentage}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
+            <div
+              className="h-full rounded-full bg-gradient-golden progress-fill-transition"
+              style={{ width: `${percentage}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {!error && failed.length > 0 && (
+        <div role="status" className="mt-4 rounded-[var(--radius-md)] bg-[var(--color-danger-light)] p-3 text-sm">
+          <strong>Not in this table:</strong>
+          <ul className="mt-1 list-disc pl-5">
+            {failed.map(o => (
+              <li key={o.option}>{formatOption(o.option)}: {readableReason(o.error)}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {error && (
+        <div role="alert" className="mt-4 rounded-[var(--radius-md)] bg-[var(--color-danger-light)] p-3 text-sm">
+          <strong className="text-[var(--color-danger)]">We couldn&apos;t finish this comparison.</strong>{" "}
+          {readableReason(error)}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The API names unexpected errors for its logs; say something useful instead. */
+function readableReason(reason: string | null | undefined): string {
+  return !reason || reason.startsWith("Internal error")
+    ? "Something went wrong on our side. Please try again."
+    : reason;
+}
 
 /* ============================================ */
 /* Annuity comparison                           */
@@ -67,16 +140,20 @@ interface StateComparisonProps {
   stateComparisonResult: StateComparisonResult | null;
   isComparingStates: boolean;
   selectedCompareStates: string[];
+  options: ComparisonOptionStatus[];
+  error: string | null;
   onCompareStates: (states?: string[]) => void;
   onToggleCompareState: (state: string) => void;
   onResetComparison: () => void;
 }
 
 export function StateComparison({
-  params, stateComparisonResult, isComparingStates, selectedCompareStates,
+  params, stateComparisonResult, isComparingStates, selectedCompareStates, options, error,
   onCompareStates, onToggleCompareState, onResetComparison,
 }: StateComparisonProps) {
   const filteredStates = useMemo(() => US_STATES.filter(s => s !== params.state), [params.state]);
+  // Empty until the current state finishes, as savings are measured from it.
+  const savings = stateComparisonResult?.tax_savings_vs_base ?? {};
 
   return (
     <div className={sectionCls}>
@@ -114,12 +191,8 @@ export function StateComparison({
         </div>
       )}
 
-      {isComparingStates && (
-        <div className="mt-4 flex items-center gap-3 text-sm text-[var(--color-text-muted)]">
-          <div className="h-5 w-5 animate-spin-slow rounded-full border-2 border-[var(--color-primary-200)] border-t-[var(--color-primary)]" />
-          Comparing states...
-        </div>
-      )}
+      <ComparisonStatus isRunning={isComparingStates} options={options} error={error}
+        noun="state" formatOption={String} />
 
       {stateComparisonResult && (
         <div className="mt-4 space-y-4">
@@ -131,19 +204,20 @@ export function StateComparison({
                 </tr>
               </thead>
               <tbody>
-                {stateComparisonResult.results
-                  .sort((a, b) => stateComparisonResult.tax_savings_vs_base[b.state] - stateComparisonResult.tax_savings_vs_base[a.state])
+                {[...stateComparisonResult.results]
+                  .sort((a, b) => a.total_taxes_median - b.total_taxes_median)
                   .map((r) => (
                   <tr key={r.state} className={r.state === params.state ? "!bg-[var(--color-primary-50)]" : ""}>
                     <td className="font-medium">{r.state}{r.state === params.state && " (current)"}</td>
                     <td>{formatCurrency(r.total_taxes_median)}</td>
-                    <td style={{
-                      color: stateComparisonResult.tax_savings_vs_base[r.state] > 0 ? "#10b981"
-                        : stateComparisonResult.tax_savings_vs_base[r.state] < 0 ? "#ef4444" : "inherit",
-                      fontWeight: stateComparisonResult.tax_savings_vs_base[r.state] !== 0 ? 600 : 400,
-                    }}>
-                      {stateComparisonResult.tax_savings_vs_base[r.state] > 0 && "+"}{formatCurrency(stateComparisonResult.tax_savings_vs_base[r.state])}
-                    </td>
+                    {savings[r.state] === undefined ? <td>{"\u2014"}</td> : (
+                      <td style={{
+                        color: savings[r.state] > 0 ? "#10b981" : savings[r.state] < 0 ? "#ef4444" : "inherit",
+                        fontWeight: savings[r.state] !== 0 ? 600 : 400,
+                      }}>
+                        {savings[r.state] > 0 && "+"}{formatCurrency(savings[r.state])}
+                      </td>
+                    )}
                     <td>{formatPercent(r.success_rate)}</td>
                   </tr>
                 ))}
@@ -153,7 +227,9 @@ export function StateComparison({
           <p className="text-xs text-[var(--color-text-muted)]">
             Tax savings show modeled lifetime tax differences compared to {params.state}. Positive values are lower modeled taxes than the current state.
           </p>
-          <button className={btnSecondary} onClick={onResetComparison}>Compare different states</button>
+          {!isComparingStates && (
+            <button className={btnSecondary} onClick={onResetComparison}>Compare different states</button>
+          )}
         </div>
       )}
     </div>
@@ -171,13 +247,18 @@ interface SSTimingComparisonProps {
   setBirthYear: (year: number) => void;
   piaMonthly: number;
   setPiaMonthly: (pia: number) => void;
+  options: ComparisonOptionStatus[];
+  error: string | null;
   onCompare: () => void;
   onReset: () => void;
 }
 
 export function SSTimingComparison({
-  ssTimingResult, isComparingSSTiming, birthYear, setBirthYear, piaMonthly, setPiaMonthly, onCompare, onReset,
+  ssTimingResult, isComparingSSTiming, birthYear, setBirthYear, piaMonthly, setPiaMonthly, options, error, onCompare, onReset,
 }: SSTimingComparisonProps) {
+  // Which age comes out highest is known only once every age has ended.
+  const hasEnded = !isComparingSSTiming && !error;
+  const highestSuccessAge = hasEnded ? ssTimingResult?.highest_success_claiming_age : null;
   const fieldCls = "space-y-1.5";
   const labelCls = "block text-sm font-medium text-[var(--color-text-muted)]";
   const inputCls = "w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-white px-3 py-2.5 text-sm transition-colors focus:border-[var(--color-primary)] focus:outline-none";
@@ -213,12 +294,8 @@ export function SSTimingComparison({
         </div>
       )}
 
-      {isComparingSSTiming && (
-        <div className="mt-4 flex items-center gap-3 text-sm text-[var(--color-text-muted)]">
-          <div className="h-5 w-5 animate-spin-slow rounded-full border-2 border-[var(--color-primary-200)] border-t-[var(--color-primary)]" />
-          Comparing claiming ages (this takes a few minutes)...
-        </div>
-      )}
+      <ComparisonStatus isRunning={isComparingSSTiming} options={options} error={error}
+        noun="claiming age" formatOption={(age) => `Age ${age}`} />
 
       {ssTimingResult && (
         <div className="mt-4 space-y-4">
@@ -229,10 +306,12 @@ export function SSTimingComparison({
                 {ssTimingResult.full_retirement_age % 1 > 0 && ` ${Math.round((ssTimingResult.full_retirement_age % 1) * 12)} months`}
               </span>
             </div>
-            <div className="rounded-[var(--radius-md)] bg-[var(--color-success-light)] px-4 py-2 text-sm">
-              <span className="text-[var(--color-text-muted)]">Highest modeled success: </span>
-              <span className="font-semibold text-[var(--color-success-text)]">Age {ssTimingResult.highest_success_claiming_age}</span>
-            </div>
+            {hasEnded && (
+              <div className="rounded-[var(--radius-md)] bg-[var(--color-success-light)] px-4 py-2 text-sm">
+                <span className="text-[var(--color-text-muted)]">Highest modeled success: </span>
+                <span className="font-semibold text-[var(--color-success-text)]">Age {ssTimingResult.highest_success_claiming_age}</span>
+              </div>
+            )}
           </div>
           <div className="overflow-x-auto">
             <table className="w-full table-auto-style">
@@ -242,11 +321,11 @@ export function SSTimingComparison({
               <tbody>
                 {ssTimingResult.results.map((r) => (
                   <tr key={r.claiming_age}
-                    className={r.claiming_age === ssTimingResult.highest_success_claiming_age ? "!bg-[var(--color-success-light)]" : r.claiming_age === Math.round(ssTimingResult.full_retirement_age) ? "!bg-[var(--color-primary-50)]" : ""}>
+                    className={r.claiming_age === highestSuccessAge ? "!bg-[var(--color-success-light)]" : r.claiming_age === Math.round(ssTimingResult.full_retirement_age) ? "!bg-[var(--color-primary-50)]" : ""}>
                     <td className="font-medium">
                       {r.claiming_age}
                       {r.claiming_age === Math.round(ssTimingResult.full_retirement_age) && <span className="ml-1 rounded bg-[var(--color-primary-100)] px-1.5 py-0.5 text-[0.6rem] font-bold text-[var(--color-primary)]">FRA</span>}
-                      {r.claiming_age === ssTimingResult.highest_success_claiming_age && <span className="ml-1 rounded bg-[var(--color-success-text)] px-1.5 py-0.5 text-[0.6rem] font-bold text-white">Highest success</span>}
+                      {r.claiming_age === highestSuccessAge && <span className="ml-1 rounded bg-[var(--color-success-text)] px-1.5 py-0.5 text-[0.6rem] font-bold text-white">Highest success</span>}
                     </td>
                     <td>${r.monthly_benefit.toLocaleString()}/mo</td>
                     <td style={{ color: r.adjustment_factor < 1 ? "#ef4444" : r.adjustment_factor > 1 ? "#10b981" : "inherit" }}>
@@ -263,7 +342,9 @@ export function SSTimingComparison({
           <p className="text-xs text-[var(--color-text-muted)]">
             Early claiming permanently reduces your benefit. Delayed claiming (after FRA, up to 70) permanently increases it by 8% per year.
           </p>
-          <button className={btnSecondary} onClick={onReset}>Change assumptions</button>
+          {!isComparingSSTiming && (
+            <button className={btnSecondary} onClick={onReset}>Change assumptions</button>
+          )}
         </div>
       )}
     </div>
@@ -277,27 +358,36 @@ export function SSTimingComparison({
 interface AllocationComparisonProps {
   allocationResult: AllocationComparisonResult | null;
   isComparingAllocations: boolean;
+  options: ComparisonOptionStatus[];
+  error: string | null;
   onCompare: () => void;
   onReset: () => void;
 }
 
 export function AllocationComparison({
-  allocationResult, isComparingAllocations, onCompare, onReset,
+  allocationResult, isComparingAllocations, options, error, onCompare, onReset,
 }: AllocationComparisonProps) {
+  // Which mix comes out highest is known only once every mix has ended.
+  const hasEnded = !isComparingAllocations && !error;
+  const highestSuccessMix = hasEnded ? allocationResult?.highest_success_allocation : null;
+
   return (
     <div className={sectionCls}>
       <h3 className="text-lg font-semibold">How does asset allocation affect your plan?</h3>
       <p className="mt-1 text-sm text-[var(--color-text-muted)]">Compare different stock/bond mixes under the same assumptions.</p>
 
-      {!allocationResult && (
-        <button className={`mt-4 ${btnPrimary}`} onClick={onCompare} disabled={isComparingAllocations}>
-          {isComparingAllocations ? "Comparing..." : "Compare allocations"}
+      {!allocationResult && !isComparingAllocations && (
+        <button className={`mt-4 ${btnPrimary}`} onClick={onCompare}>
+          Compare allocations
         </button>
       )}
 
+      <ComparisonStatus isRunning={isComparingAllocations} options={options} error={error}
+        noun="mix" formatOption={(stocks) => `${Math.round(Number(stocks) * 100)}% stocks`} />
+
       {allocationResult && (
         <div className="mt-4 space-y-4">
-          <div className="flex flex-wrap gap-4">
+          {hasEnded && <div className="flex flex-wrap gap-4">
             <div className="rounded-[var(--radius-md)] bg-[var(--color-success-light)] px-4 py-2 text-sm">
               <span className="text-[var(--color-text-muted)]">Highest modeled success: </span>
               <span className="font-semibold text-[var(--color-success-text)]">{Math.round(allocationResult.highest_success_allocation * 100)}% Stocks</span>
@@ -308,7 +398,7 @@ export function AllocationComparison({
                 <span className="font-semibold text-[var(--color-primary)]">{Math.round(allocationResult.lowest_volatility_allocation * 100)}% Stocks</span>
               </div>
             )}
-          </div>
+          </div>}
           <div className="overflow-x-auto">
             <table className="w-full table-auto-style">
               <thead>
@@ -316,10 +406,10 @@ export function AllocationComparison({
               </thead>
               <tbody>
                 {allocationResult.results.map((r) => (
-                  <tr key={r.stock_allocation} className={r.stock_allocation === allocationResult.highest_success_allocation ? "!bg-[var(--color-success-light)]" : ""}>
+                  <tr key={r.stock_allocation} className={r.stock_allocation === highestSuccessMix ? "!bg-[var(--color-success-light)]" : ""}>
                     <td className="font-medium">
                       {Math.round(r.stock_allocation * 100)}% / {Math.round(r.bond_allocation * 100)}%
-                      {r.stock_allocation === allocationResult.highest_success_allocation && <span className="ml-1 rounded bg-[var(--color-success-text)] px-1.5 py-0.5 text-[0.6rem] font-bold text-white">Highest success</span>}
+                      {r.stock_allocation === highestSuccessMix && <span className="ml-1 rounded bg-[var(--color-success-text)] px-1.5 py-0.5 text-[0.6rem] font-bold text-white">Highest success</span>}
                     </td>
                     <td style={{
                       color: r.success_rate >= 0.9 ? "#10b981" : r.success_rate >= 0.8 ? "#84cc16" : r.success_rate >= 0.7 ? "#eab308" : "#ef4444"
@@ -333,8 +423,10 @@ export function AllocationComparison({
               </tbody>
             </table>
           </div>
-          <p className="text-sm text-[var(--color-text-muted)]">{allocationResult.comparison_summary}</p>
-          <button className={btnSecondary} onClick={onReset}>Hide results</button>
+          {hasEnded && <p className="text-sm text-[var(--color-text-muted)]">{allocationResult.comparison_summary}</p>}
+          {!isComparingAllocations && (
+            <button className={btnSecondary} onClick={onReset}>Hide results</button>
+          )}
         </div>
       )}
     </div>

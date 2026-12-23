@@ -598,3 +598,136 @@ def test_local_trim_keeps_unfinished_and_the_newest_finished(kind):
                 assert {key for key, _ in store.items()} == {
                     f"{kind}:{job_id}" for job_id in newest
                 }, case
+
+
+# === Outside workers that die, arrive late or run slowly ===
+
+
+@pytest.mark.parametrize("kind", ["core", "simulation"])
+@pytest.mark.parametrize(
+    ("status", "silent_for", "ends"),
+    [
+        ("running", 110, False),
+        # Modal stopped the worker at its 15-minute limit two minutes ago.
+        ("running", 121, True),
+        ("queued", 890, False),
+        ("queued", 901, True),
+    ],
+)
+def test_a_lost_worker_ends_its_job_as_failed(kind, status, silent_for, ends):
+    store = MemorySnapshotStore()
+    manager = _manager_with_external_runner(kind, store, 3600, 100)
+    manager.set_external_runner(lambda job_id, params: None)
+    job_id = _submit(kind, manager).job_id
+    key = f"{kind}:{job_id}"
+    then = _iso(datetime.now(UTC) - timedelta(seconds=silent_for))
+    store.put(key, {**store.get(key), "status": status, "updated_at": then})
+
+    data = manager.get(job_id)
+
+    assert data.status == ("failed" if ends else status)
+    assert (data.completed_at is not None) == ends
+    assert bool(data.error) == ends
+    # Stored, so another container gives the same answer.
+    assert store.get(key)["status"] == data.status
+
+
+@pytest.mark.parametrize("kind", ["core", "simulation"])
+def test_a_late_worker_leaves_a_failed_job_alone(kind):
+    """A worker that starts after its job was given up on neither simulates
+    nor changes what the client was told."""
+    store = MemorySnapshotStore()
+    manager = _manager_with_external_runner(kind, store, 3600, 100)
+    run_worker = manager._external_runner
+    started = {}
+    manager.set_external_runner(lambda job_id, params: started.update({job_id: params}))
+    job_id = _submit(kind, manager).job_id
+    key = f"{kind}:{job_id}"
+    then = _iso(datetime.now(UTC) - timedelta(seconds=901))
+    store.put(key, {**store.get(key), "updated_at": then})
+    told = manager.get(job_id)
+    assert told.status == "failed"
+
+    run_worker(job_id, started[job_id])
+
+    assert manager.get(job_id) == told
+
+
+def test_a_slow_worker_stops_once_its_job_has_ended(monkeypatch):
+    """The job is given up on halfway; the worker stops at its next step."""
+    store = MemorySnapshotStore()
+    steps = []
+
+    class SlowSimulator:
+        def __init__(self, params):
+            pass
+
+        def run_with_progress(self):
+            for year in range(1, 5):
+                steps.append(year)
+                if year == 2:
+                    snapshot = store.get("simulation:slow")
+                    store.put("simulation:slow", {**snapshot, "status": "failed"})
+                yield {"type": "progress", "year": year, "total_years": 4}
+
+    monkeypatch.setattr("eggnest.simulation_jobs.MonteCarloSimulator", SlowSimulator)
+
+    run_simulation_job_to_store("slow", small_input(), store)
+
+    assert steps == [1, 2]
+    assert store.get("simulation:slow")["status"] == "failed"
+
+
+def test_a_worker_with_a_long_silent_step_keeps_reporting(monkeypatch):
+    """The step outlasts several heartbeats without reporting progress."""
+    store = MemorySnapshotStore()
+    monkeypatch.setattr("eggnest.simulation_jobs.WORKER_HEARTBEAT_SECONDS", 0.02)
+    beats = set()
+
+    class SilentSimulator:
+        def __init__(self, params):
+            pass
+
+        def run_with_progress(self):
+            deadline = time.monotonic() + 10
+            while len(beats) < 3 and time.monotonic() < deadline:
+                beats.add(store.get("simulation:silent")["updated_at"])
+                time.sleep(0.005)
+            raise ValueError("Cannot simulate this")
+            yield
+
+    monkeypatch.setattr("eggnest.simulation_jobs.MonteCarloSimulator", SilentSimulator)
+
+    run_simulation_job_to_store("silent", small_input(), store)
+
+    assert len(beats) == 3
+    ended = store.get("simulation:silent")
+    assert ended["status"] == "failed"
+    assert ended["error"] == "Cannot simulate this"
+    time.sleep(0.1)
+    assert store.get("simulation:silent") == ended
+
+
+def test_an_interrupted_worker_leaves_its_job_to_the_restart(monkeypatch):
+    """Modal restarts a preempted input elsewhere, so an interrupt is not a
+    failure: the next attempt carries the job to its end."""
+    store = MemorySnapshotStore()
+
+    class InterruptedSimulator:
+        def __init__(self, params):
+            pass
+
+        def run_with_progress(self):
+            raise KeyboardInterrupt
+            yield
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "eggnest.simulation_jobs.MonteCarloSimulator", InterruptedSimulator
+        )
+        with pytest.raises(KeyboardInterrupt):
+            run_simulation_job_to_store("moved", small_input(), store)
+    assert store.get("simulation:moved")["status"] == "running"
+
+    run_simulation_job_to_store("moved", small_input(), store)
+    assert store.get("simulation:moved")["status"] == "succeeded"
