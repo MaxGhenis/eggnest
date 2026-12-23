@@ -194,17 +194,30 @@ def test_one_tolerance_a_draw_does_what_one_for_all_does(case, tolerance):
 
 def test_a_coarse_tolerance_at_large_draws_leaves_small_draws_exact():
     """A tax with four small changes of rate below $15,000, rounded at each
-    draw to four times the spacing of 32-bit floats there. The rounding looks
-    like changes of rate to a $2 tolerance, and an $8 one misses the changes."""
+    draw to four times the spacing of 32-bit floats there: $4 from $8.4
+    million, $8 from $16.8 million. The rounding looks like changes of rate to
+    a $2 tolerance, and an $8 one misses the real changes.
+
+    By hand: past $13,850 the tax is 0.311 of the draw less $479 (0.01 of the
+    four kinks' sum). Each $100,000 adds $31,100, which is 4 more than a
+    multiple of 8, so from $16.8 million the tax is by turns 1 and 5 past a
+    multiple of 8 and rounds by -$1 and +$3. A line through any two of those
+    points misses one between them by at least $2.66, so a $2 tolerance breaks
+    at every one. A rate of 0.31 would add $31,000, a multiple of 8: every
+    point would round by the same -$1 and leave a straight line."""
     draws = _grid(40_000.0, 250.0, 25_000_000.0, 100_000.0)
     kinks = [10_100.0, 11_350.0, 12_600.0, 13_850.0]
     spacing = np.spacing(draws.astype(np.float32)).astype(float)
-    tax = _line(draws, kinks, [0.27, 0.28, 0.29, 0.30, 0.31])
-    tax = np.where(spacing >= 1.0, np.round(tax / (4 * spacing)) * 4 * spacing, tax)
+    exact = _line(draws, kinks, [0.271, 0.281, 0.291, 0.301, 0.311])
+    tax = np.where(
+        spacing >= 1.0, np.round(exact / (4 * spacing)) * 4 * spacing, exact
+    )
+    coarse = draws >= 2.0**24
+    assert set(np.round((tax - exact)[coarse], 3)) == {-1.0, 3.0}
 
     right = pytest.approx([0.0, *kinks, 25_000_000.0], abs=1.0)
     assert band_edges(draws, [(tax, np.maximum(2.0, 4 * spacing))]) == right
-    assert len(band_edges(draws, [(tax, 2.0)])) > 6
+    assert np.isin(draws[coarse], band_edges(draws, [(tax, 2.0)])).all()
     assert len(band_edges(draws, [(tax, 8.0)])) < 6
 
 
