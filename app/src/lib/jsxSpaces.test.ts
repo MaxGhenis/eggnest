@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // Next's production build drops the space after a {value} when the text that
-// follows it on the line also holds an entity such as &apos;. The page then says
-// "2.5%a year". Vitest compiles JSX another way, so rendering here can't show it.
-const DROPPED_SPACE = /\} [^<>{}\n]*&#?\w+;/;
+// follows it runs to the end of the line and holds an entity such as &apos;. The
+// page then says "2.5%a year". Vitest compiles JSX another way, so rendering here can't show it.
+const DROPPED_SPACE = /\} [^<>{}\n]*&#?\w+;[^<{}\n]*$/;
 
 const source = join(process.cwd(), "src");
 const files = readdirSync(source, { recursive: true, encoding: "utf8" })
