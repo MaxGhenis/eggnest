@@ -1,8 +1,8 @@
 """Earnings levels for the earnings-grid comparison.
 
 Pure arithmetic with no PolicyEngine import, so the input model's validator
-and ``compare_earnings_grid`` share it, and the row limit counts the grid's
-own levels.
+and ``compare_earnings_grid`` share it. The model also rejects levels too close
+together to compare.
 """
 
 from __future__ import annotations

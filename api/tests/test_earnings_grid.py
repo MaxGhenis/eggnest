@@ -1,13 +1,15 @@
 """Earnings levels for the earnings grid (no PolicyEngine).
 
-Invariants, for finite inputs the grid model accepts with amounts up to $2
-billion, the range the property strategies draw:
+Invariants of the levels, for finite inputs up to $2 billion, the range the
+property strategies draw:
 1. The levels strictly increase: no row is computed twice.
 2. They start at income_min and end at income_max, both rounded to cents.
 3. Every level is a whole number of cents.
 4. Consecutive levels are at most step + 1 cent apart.
-5. An accepted grid lists at most 501 rows. For whole-cent inputs, the model
-   rejects a grid exactly when it lists more than 501 rows.
+5. A grid lists at most 501 rows. For whole-cent inputs, it is rejected exactly
+   when it would list more.
+The input model accepts such a grid exactly when the household's total stays
+within $100 million and every pair of levels is far enough apart to compare.
 """
 
 import math
@@ -19,7 +21,12 @@ from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from eggnest.earnings_grid import MAX_GRID_ROWS, earnings_grid_values
-from eggnest.models import EarningsGridInput, HouseholdInput, PersonInput
+from eggnest.models import (
+    MAX_ANNUAL_AMOUNT,
+    EarningsGridInput,
+    HouseholdInput,
+    PersonInput,
+)
 
 # Pure arithmetic: cheap enough for many more examples than the profile's 20.
 MANY = settings(max_examples=500)
@@ -99,10 +106,9 @@ def test_whole_cent_grids_match_integer_arithmetic(
     income_min, income_max, step = min_cents / 100, max_cents / 100, step_cents / 100
 
     if len(expected) > MAX_GRID_ROWS:
-        with pytest.raises(ValidationError, match="cannot exceed 501 rows"):
-            _grid_input(income_min, income_max, step)
+        with pytest.raises(ValueError, match="cannot exceed 501 rows"):
+            earnings_grid_values(income_min, income_max, step)
     else:
-        _grid_input(income_min, income_max, step)
         assert earnings_grid_values(income_min, income_max, step) == [
             cents_value / 100 for cents_value in expected
         ]
@@ -116,10 +122,72 @@ def test_whole_cent_grids_match_integer_arithmetic(
 def test_accepted_grids_list_at_most_the_limit(income_min, span, step):
     income_max = income_min + span
     try:
-        _grid_input(income_min, income_max, step)
-    except ValidationError:
+        values = earnings_grid_values(income_min, income_max, step)
+    except ValueError:
         return
-    assert len(earnings_grid_values(income_min, income_max, step)) <= MAX_GRID_ROWS
+    assert len(values) <= MAX_GRID_ROWS
+
+
+@MANY
+@example(min_cents=0, step_cents=100, n_steps=3, tail_cents=0, other_cents=0)
+@example(min_cents=0, step_cents=99, n_steps=3, tail_cents=0, other_cents=0)
+@example(min_cents=0, step_cents=100_000, n_steps=2, tail_cents=1, other_cents=0)
+@example(
+    min_cents=0, step_cents=100_000, n_steps=1, tail_cents=0, other_cents=9_999_900_000
+)
+@example(
+    min_cents=0, step_cents=99_999, n_steps=1, tail_cents=0, other_cents=9_999_900_001
+)
+@example(
+    min_cents=0, step_cents=100_000, n_steps=1, tail_cents=0, other_cents=9_999_900_001
+)
+@given(
+    min_cents=st.integers(0, 10_000_000_000),
+    step_cents=st.integers(1, 1_000_000),
+    n_steps=st.integers(0, 20),
+    tail_cents=st.integers(0, 1_000_000),
+    other_cents=st.integers(0, 10_000_000_000),
+)
+def test_the_model_accepts_exactly_the_grids_it_can_compare(
+    min_cents, step_cents, n_steps, tail_cents, other_cents
+):
+    # Integer cents decide which grids to accept, without floating point.
+    tail_cents %= step_cents
+    top_cents = min_cents + n_steps * step_cents + tail_cents
+    gaps = [step_cents] * (n_steps > 0) + [tail_cents] * (tail_cents > 0)
+    total_cents = top_cents + other_cents
+    accepted = total_cents <= MAX_ANNUAL_AMOUNT * 100 and all(
+        gap >= 100 and gap * 100_000 >= total_cents for gap in gaps
+    )
+    try:
+        EarningsGridInput(
+            base_input=HouseholdInput(
+                state="TX",
+                people=[
+                    PersonInput(age=40),
+                    PersonInput(age=70, capital_gains=other_cents / 100),
+                ],
+            ),
+            income_min=min_cents / 100,
+            income_max=top_cents / 100,
+            step=step_cents / 100,
+        )
+    except ValidationError:
+        assert not accepted
+    else:
+        assert accepted
+
+
+def test_the_wages_a_grid_replaces_do_not_count_toward_its_total():
+    grid = EarningsGridInput(
+        base_input=HouseholdInput(
+            state="TX",
+            people=[PersonInput(age=40, employment_income=MAX_ANNUAL_AMOUNT)],
+        ),
+        income_max=2_000,
+        step=1_000,
+    )
+    assert grid.income_max == 2_000
 
 
 def test_wages_plus_a_thousand_is_two_rows():
@@ -161,7 +229,7 @@ def test_limit_includes_the_income_max_row():
 
 @pytest.mark.parametrize(
     ("income_max", "step"),
-    [(1.0, 5e-324), (1e10, 1e-300)],
+    [(1.0, 5e-324), (1e8, 1e-302)],
 )
 def test_unbounded_grids_fail_validation(income_max, step):
     # A non-finite step count used to raise OverflowError (a 500), not a 422.

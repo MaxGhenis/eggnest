@@ -291,15 +291,7 @@ class HouseholdCalculator:
         year = household.year
         sim = Simulation(situation=self._build_situation(household))
 
-        total_income = sum(
-            p.employment_income
-            + p.self_employment_income
-            + p.social_security
-            + p.pension_income
-            + p.investment_income
-            + p.capital_gains
-            for p in household.people
-        )
+        total_income = household.total_income
 
         # Taxes, all before refundable credits. PolicyEngine-US applies state
         # elections, such as Wisconsin's retirement income exclusion (from
