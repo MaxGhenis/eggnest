@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["api-limits--full6", "api-limits--lint6", "comparisons--f2-lint", "comparisons--f2-mutants", "comparisons--f2-mutants-page", "comparisons--f2-page", "comparisons--f2-page-base", "comparisons--f2-py311", "comparisons--f2-stack", "comparisons--f2-suite-a", "comparisons--f2-suite-b", "comparisons--f2-suite-heavy", "sim-accounts--r1-figures", "sim-accounts--r1-heavy", "sim-accounts--r1-mutants", "sim-accounts--r1-mutants-page", "sim-accounts--r1-page", "sim-accounts--r1-repro-base", "sim-accounts--r1-suite-1", "sim-accounts--r1-suite-2"]
+        req: ["uk-age--c3-lint", "uk-age--c3-mut-props", "uk-age--c3-new-tests", "uk-age--c3-suite-1", "uk-age--c3-suite-2", "uk-age--c3-suite-h0", "uk-age--c3-suite-h1", "uk-age--c3-suite-h2", "uk-allowance--review2-oracle", "uk-allowance--review2-sim", "us-update--page1", "us-update--states-new", "us-update--states-old"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
