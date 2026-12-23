@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["api-limits--tol-0", "api-limits--tol-4", "api-limits--tol-6", "api-limits--tol-8"]
+        req: ["sim-accounts--review1-base", "sim-accounts--review1-fix", "sim-accounts--review1-mutants", "uk-age--review2-api2", "uk-age--review2-mut2", "uk-allowance--review1-mutants", "uk-allowance--review1-oracle"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
