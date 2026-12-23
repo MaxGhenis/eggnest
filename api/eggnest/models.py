@@ -750,9 +750,12 @@ class HistoricalCohortComparisonResult(BaseModel):
 # at least 1/100,000 of the household's total income apart, rounding moved the
 # marginal rate by 0.6 of a percentage point at most in 192 measured cases.
 # Eggnest's own marginal rate compares incomes $1,000 apart (MARGINAL_RATE_DELTA
-# in household.py), so $100 million is the most a household can have in total.
-# Amounts far above that would also overflow to NaN.
-MAX_ANNUAL_AMOUNT = 100_000_000
+# in household.py), so a household's total is capped too. Above $33.5 million
+# (2**25) these floats are $4 or more apart. From $67.1 million (2**26) of capital
+# gains, that made PolicyEngine-US take turns between itemizing and the standard
+# deduction as wages rose, which reported cliffs of $1,204 to $3,017 that the
+# law doesn't have. $25 million stays below both.
+MAX_ANNUAL_AMOUNT = 25_000_000
 COMPARABLE_STEPS = 100_000
 
 
@@ -823,6 +826,26 @@ class PersonInput(BaseModel):
             object.__setattr__(self, "is_tax_unit_dependent", True)
 
 
+def _with_head(people: list[PersonInput]) -> list[PersonInput]:
+    """The people, one of them made tax unit head.
+
+    The first who is neither a dependent nor a spouse; failing that, the first
+    spouse; failing that, the first person, such as a 17-year-old on their own.
+    """
+    index = min(
+        range(len(people)),
+        key=lambda i: (people[i].is_tax_unit_dependent, people[i].is_tax_unit_spouse),
+    )
+    head = people[index].model_copy(
+        update={
+            "is_tax_unit_head": True,
+            "is_tax_unit_spouse": False,
+            "is_tax_unit_dependent": False,
+        }
+    )
+    return [*people[:index], head, *people[index + 1 :]]
+
+
 class HouseholdInput(BaseModel):
     """Input for a household tax calculation."""
 
@@ -859,7 +882,10 @@ class HouseholdInput(BaseModel):
         return self
 
     def model_post_init(self, __context) -> None:
-        """Auto-infer filing status from household composition."""
+        """Name a tax unit head, then infer filing status from the household."""
+        if not any(person.is_tax_unit_head for person in self.people):
+            object.__setattr__(self, "people", _with_head(self.people))
+
         spouses = sum(1 for p in self.people if p.is_tax_unit_spouse)
         dependents = sum(1 for p in self.people if p.is_tax_unit_dependent)
 
