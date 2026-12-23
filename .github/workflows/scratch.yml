@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["uk-age--c4-lint", "uk-age--c4-mut-all", "uk-age--c4-mut-props", "uk-age--c4-new-tests", "uk-age--c4-suite-1", "uk-age--c4-suite-2", "uk-age--c4-suite-h0", "uk-age--c4-suite-h1", "uk-age--c4-suite-h2", "us-update--final-py311", "us-update--final-suite", "us-update--lint2", "us-update--page2"]
+        req: ["api-limits--r2-accept-base", "api-limits--r2-accept-new", "api-limits--r2-bands", "api-limits--r2-full", "api-limits--r2-lint", "api-limits--r2-living-base", "api-limits--r2-living-new", "api-limits--r2-misc", "api-limits--r2-mix", "api-limits--r2-py311", "api-limits--r2-scan", "api-limits--r2-tests", "api-limits--r2-tests-old", "api-limits--r2-tol", "comparisons--g1-lint", "comparisons--g1-mutants-1", "comparisons--g1-mutants-2", "comparisons--g1-mutants-3", "comparisons--g1-py311", "comparisons--g1-repro", "comparisons--g1-review-tests", "comparisons--g1-suite-a", "comparisons--g1-suite-b", "comparisons--g1-suite-heavy", "sim-accounts--review2-hash-base", "sim-accounts--review2-hash-fix", "sim-accounts--review2-mutants"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
