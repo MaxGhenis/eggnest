@@ -84,6 +84,7 @@ describe("Withdrawal rate", () => {
     vi.mocked(useScenarioContext).mockReturnValue({ linkCopied: false } as ReturnType<typeof useScenarioContext>);
     vi.mocked(useComparisonContext).mockReturnValue({
       selectedCompareStates: [], birthYear: 1960, piaMonthly: 0,
+      stateComparisonOptions: [], ssTimingOptions: [], allocationOptions: [],
     } as unknown as ReturnType<typeof useComparisonContext>);
     render(<ResultsPanel onEditInputs={() => {}} onWhatIf={() => {}} />);
     return screen.getByText("Withdrawal rate").nextSibling;
