@@ -154,6 +154,8 @@ The simulator runs {eval}`r.n_simulations` independent paths, each representing 
 5. **Check mortality** using Eggnest's embedded annual death probabilities for each person's age and sex
 6. **Record outcome**: Track whether portfolio depleted before death
 
+A path fails in the first year that it ends with no balance after using or needing the portfolio. Someone who starts with no savings succeeds only while other income leaves nothing for a portfolio to pay. Income and its tax continue after the portfolio runs out.
+
 Returns are modeled as log-normal with parameters calibrated to historical data {cite:p}`shiller2015,damodaran2024`:
 
 | Asset Class | Mean Return | Standard Deviation |
@@ -233,6 +235,12 @@ PolicyEngine is an open-source microsimulation model that computes accurate fede
    - Dividends → Dividend income
 3. Computes federal and state income tax
 4. Returns total tax liability
+
+The results report tax in three ways, each a median across paths:
+
+- **Total taxes**: Every living year's tax, including tax on wages after the portfolio runs out
+- **Withdrawals after tax**: Each year's withdrawals less that year's tax, or zero if the tax is larger. The portfolio pays tax first, and other income pays any tax the withdrawals can't
+- **Tax rate**: The year's tax as a share of income plus withdrawals
 
 Critically, we use the **calendar year** for each simulation year. If a simulation starts in 2025 and runs 30 years, year 20 uses 2045 tax brackets. PolicyEngine automatically inflates brackets for future years, so the same nominal income faces lower effective tax rates.
 

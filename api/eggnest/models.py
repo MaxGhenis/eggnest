@@ -307,14 +307,22 @@ class YearBreakdown(BaseModel):
     pension: float = Field(default=0, description="Pension income")
     dividends: float = Field(default=0, description="Dividend income from portfolio")
     annuity: float = Field(default=0, description="Annuity payments")
-    total_income: float = Field(..., description="Total income for the year")
+    total_income: float = Field(
+        ..., description="Total income for the year, before portfolio withdrawals"
+    )
 
     # Withdrawals and taxes
     withdrawal: float = Field(..., description="Amount withdrawn from portfolio")
     federal_tax: float = Field(default=0, description="Federal income tax")
     state_tax: float = Field(default=0, description="State income tax")
     total_tax: float = Field(..., description="Total taxes paid")
-    effective_tax_rate: float = Field(default=0, description="Effective tax rate")
+    effective_tax_rate: float = Field(
+        default=0,
+        description=(
+            "Median of each path's total tax as a share of its income plus "
+            "withdrawals; 0 on a path with neither"
+        ),
+    )
 
     # Net
     net_income: float = Field(
@@ -340,12 +348,20 @@ class SimulationResult(BaseModel):
     total_withdrawn_median: float = Field(
         ..., description="Median total withdrawals over simulation"
     )
-    total_taxes_median: float = Field(..., description="Median total taxes paid")
+    total_taxes_median: float = Field(
+        ...,
+        description=(
+            "Median total taxes paid while alive, including tax on other income "
+            "after the portfolio runs out"
+        ),
+    )
     net_withdrawn_median: float | None = Field(
         default=None,
         description=(
-            "Median of each path's total withdrawals minus its total taxes. "
-            "Subtracting the two medians above can give a different figure. "
+            "Median of each path's withdrawals after tax. Each year's tax comes "
+            "out of that year's withdrawals first; other income pays any tax "
+            "they can't, which isn't subtracted here. Subtracting the two "
+            "medians above can give a different figure. "
             "Null only in a result saved by a release without this field."
         ),
     )
@@ -363,7 +379,11 @@ class SimulationResult(BaseModel):
 
     # Withdrawal rate info
     initial_withdrawal_rate: float = Field(
-        ..., description="Initial withdrawal rate as percentage"
+        ...,
+        description=(
+            "First-year spending not met by other income, before dividends and "
+            "taxes, as a percentage of the starting portfolio; 0 without one"
+        ),
     )
 
     # Additional statistics
@@ -439,7 +459,9 @@ class AnnuityComparisonResult(BaseModel):
     simulation_result: SimulationResult
     annuity_total_guaranteed: float
     probability_simulation_beats_annuity: float
-    simulation_median_total_income: float
+    simulation_median_total_income: float = Field(
+        ..., description="Median withdrawals after tax, as net_withdrawn_median"
+    )
     comparison_summary: str
 
 
@@ -489,7 +511,9 @@ class StateResult(BaseModel):
     median_final_value: float
     total_taxes_median: float
     total_withdrawn_median: float
-    net_after_tax_median: float
+    net_after_tax_median: float = Field(
+        ..., description="Median withdrawals after tax, as net_withdrawn_median"
+    )
 
 
 class StateComparisonResult(BaseModel):
