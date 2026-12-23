@@ -89,8 +89,13 @@ def test_withdrawal_accounting(strategy, case):
         result = tracker.withdraw(need, age, alive=alive, apply_rmd=apply_rmd)
 
         assert_allclose(
-            before - result["total"], tracker.total_balance, rtol=0, atol=ATOL
+            before - result["total"] + result["reinvested"],
+            tracker.total_balance,
+            rtol=0,
+            atol=ATOL,
         )
+        surplus = np.maximum(0, result["traditional_rmd"] - np.where(alive, need, 0))
+        assert_allclose(result["reinvested"], surplus, rtol=0, atol=ATOL)
         assert all(np.all(h.balance >= 0) for h in tracker.holdings)
         ending = by_category(tracker, (h.balance for h in tracker.holdings))
         for key, starting in categories.items():
@@ -98,8 +103,11 @@ def test_withdrawal_accounting(strategy, case):
             if key == "traditional":
                 drawn = drawn + result["traditional_rmd"]
             assert np.all((drawn >= 0) & (drawn <= starting + ATOL))
-            assert_allclose(starting - drawn, ending[key], rtol=0, atol=ATOL)
-        flows = sum(value for key, value in result.items() if key != "total")
+            returned = result["reinvested"] if key == "taxable" else 0
+            assert_allclose(starting - drawn + returned, ending[key], rtol=0, atol=ATOL)
+        flows = sum(
+            value for key, value in result.items() if key not in ("total", "reinvested")
+        )
         assert_allclose(result["total"], flows, rtol=0, atol=ATOL)
         assert np.all(result["total"] <= before + ATOL)
 
@@ -196,18 +204,27 @@ def test_pro_rata_handles_empty_paths_without_invalid_division(case):
         tracker.withdraw(taxes, age, alive=alive, apply_rmd=False)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="The portfolio loses the entire excess RMD (issue #32).",
-)
-def test_portfolio_retains_some_excess_rmd():
+def test_surplus_rmd_goes_to_the_taxable_holding():
     holdings = [
         Holding(account_type="traditional_ira", fund="vt", balance=2650.0),
         Holding(account_type="taxable", fund="vt", balance=500.0),
     ]
     case = holdings, [(50.0, 0.0, True, 1.0)], 73
     tracker, amount, _, alive, age = tracker_for(case, "taxable_first")
-    tracker.withdraw(amount, age, alive=alive)
-    # With a $100 RMD and $50 of spending, losing the full surplus leaves $3,050.
-    assert np.all(tracker.total_balance > 3050.0 + ATOL)
+    result = tracker.withdraw(amount, age, alive=alive)
+    # The $100 RMD pays the $50 need, and the other $50 is reinvested.
+    assert_allclose(result["traditional_rmd"], 100.0, rtol=0, atol=ATOL)
+    assert_allclose(result["reinvested"], 50.0, rtol=0, atol=ATOL)
+    assert_allclose(tracker.traditional_balance, 2550.0, rtol=0, atol=ATOL)
+    assert_allclose(tracker.taxable_balance, 550.0, rtol=0, atol=ATOL)
+    assert_allclose(tracker.total_balance, 3100.0, rtol=0, atol=ATOL)
+
+
+@given(case=withdrawal_cases(), data=st.data())
+def test_each_path_uses_its_own_age(case, data):
+    tracker, _, _, _, _ = tracker_for(case, "taxable_first")
+    n = tracker.n_simulations
+    ages = data.draw(st.lists(st.integers(60, 100), min_size=n, max_size=n))
+    actual = tracker.calculate_rmd(np.array(ages))
+    expected = [tracker.calculate_rmd(age)[i] for i, age in enumerate(ages)]
+    assert_allclose(actual, expected, rtol=0, atol=ATOL)
