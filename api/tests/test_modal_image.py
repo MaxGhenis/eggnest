@@ -23,7 +23,9 @@ paste into IMAGE_PACKAGES.
 """
 
 import importlib
+import os
 import re
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -272,6 +274,18 @@ def test_image_installs_axiom_with_the_script_ci_runs(image_calls):
     shell, script, root = commands[0].split()
     assert (shell, script) == ("bash", copies[0])
 
+    # Modal runs the steps in order: the script's tools and the script itself
+    # must be in the image before the step that runs it. Git stays in the
+    # image, since the API reads the rulespec-uk version with it.
+    steps = [method for method, _, _ in calls]
+    before = calls[: steps.index("run_commands")]
+    assert copies[0] in [a[1] for m, a, _ in before if m == "add_local_file"]
+    assert {p for m, a, _ in before if m == "apt_install" for p in a} == {
+        "curl",
+        "git",
+        "xz-utils",
+    }
+
     # The image sets the variables the script prints, at the image's root.
     printed = re.findall(r'^echo "(\w+)=\$root(/\S+)"$', AXIOM_SCRIPT.read_text(), re.M)
     env = {
@@ -285,3 +299,18 @@ def test_image_installs_axiom_with_the_script_ci_runs(image_calls):
     ci = CI.read_text()
     assert ci.count("bash scripts/install_axiom.sh") == 2
     assert ci.count("EGGNEST_REQUIRE_AXIOM=1") == 2
+
+
+@pytest.mark.parametrize("existing", ["engine", "rulespec-uk"])
+def test_axiom_script_refuses_to_install_over_an_earlier_copy(tmp_path, existing):
+    """It stops before downloading, so an old engine can't stay in use."""
+    (tmp_path / existing).mkdir()
+    run = subprocess.run(
+        ["bash", str(AXIOM_SCRIPT), str(tmp_path)],
+        capture_output=True,
+        text=True,
+        env={"PATH": os.environ["PATH"], "https_proxy": "http://127.0.0.1:9"},
+    )
+    assert run.returncode != 0
+    assert run.stdout == ""
+    assert "File exists" in run.stderr

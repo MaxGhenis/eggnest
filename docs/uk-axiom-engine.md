@@ -165,7 +165,10 @@ UK simulator page then shows. The image leaves `EGGNEST_UK_TAX_ENGINE` unset:
 PolicyEngine still computes the simulator's tax.
 
 The API is deployed by hand, so production can run older code than `main`. To
-see what is live, post a `uk_retirement` scenario to `/core/simulate`: its
+see what is live, post a `uk_retirement` scenario that reaches Pension Credit
+age, such as one from age 70 to 71, to `/core/simulate`. Once an image with the
+engine is live, `pension_credit.status` is `screened` and
 `reproducibility.tax_engine_versions` lists `axiom-rules-engine` and
-`rulespec-uk` once an image with the engine is live. Until then the homepage
+`rulespec-uk`. A scenario that ends before that age lists neither, engine or
+no engine, because nothing was screened. Until it is live the homepage
 must not mention Pension Credit screening.

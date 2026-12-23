@@ -7,7 +7,8 @@
 # gets the engine and rules the tests ran. To change either version, change it
 # here and re-record the UK fixture (record_uk_drawdown_fixture.py).
 #
-# Leaves DIRECTORY/engine/axiom-rules-engine and DIRECTORY/rulespec-uk, and
+# DIRECTORY must not hold an earlier install. Leaves
+# DIRECTORY/engine/axiom-rules-engine and DIRECTORY/rulespec-uk, and
 # prints the two environment variables that point Eggnest at them. The engine
 # takes only the canonical path of a real directory named rulespec-uk.
 set -euo pipefail
@@ -20,15 +21,16 @@ mkdir -p "$1"
 root="$(cd "$1" && pwd -P)"
 cd "$root"
 
+# Stop here if either is already installed, so an old copy can't stay in use.
+mkdir engine rulespec-uk
+
 name=axiom-rules-engine-x86_64-unknown-linux-gnu
 curl -fsSL --retry 3 -o engine.tar.xz \
   "https://github.com/TheAxiomFoundation/axiom-rules-engine/releases/download/${ENGINE_TAG}/${name}.tar.xz"
 echo "${ENGINE_SHA256}  engine.tar.xz" | sha256sum --check >&2
-tar -xJf engine.tar.xz
+tar -xJf engine.tar.xz --strip-components=1 -C engine
 rm engine.tar.xz
-mv "$name" engine
 
-mkdir rulespec-uk
 git -C rulespec-uk init -q
 git -C rulespec-uk remote add origin https://github.com/TheAxiomFoundation/rulespec-uk.git
 git -C rulespec-uk fetch -q --depth 1 origin "$RULESPEC_UK_SHA"
