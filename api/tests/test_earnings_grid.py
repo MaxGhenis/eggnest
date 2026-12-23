@@ -161,7 +161,7 @@ def test_limit_includes_the_income_max_row():
 
 @pytest.mark.parametrize(
     ("income_max", "step"),
-    [(1.0, 5e-324), (1e300, 1e-10)],
+    [(1.0, 5e-324), (1e10, 1e-300)],
 )
 def test_unbounded_grids_fail_validation(income_max, step):
     # A non-finite step count used to raise OverflowError (a 500), not a 422.

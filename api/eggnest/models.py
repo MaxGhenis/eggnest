@@ -1,6 +1,6 @@
 """Pydantic models for API requests and responses."""
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -737,24 +737,31 @@ class HistoricalCohortComparisonResult(BaseModel):
 # === Household Tax Calculator Models ===
 
 
+# PolicyEngine holds amounts as 32-bit floats, so one large enough overflows
+# and the answer comes back as NaN. This ceiling is far below that.
+MAX_ANNUAL_AMOUNT = 10_000_000_000
+
+AnnualAmount = Annotated[float, Field(ge=0, le=MAX_ANNUAL_AMOUNT, allow_inf_nan=False)]
+
+
 class PersonInput(BaseModel):
     """Input for a single person in a household."""
 
     age: int = Field(..., ge=0, le=120, description="Person's age")
-    employment_income: float = Field(
-        default=0, ge=0, description="Annual employment income"
+    employment_income: AnnualAmount = Field(
+        default=0, description="Annual employment income"
     )
-    self_employment_income: float = Field(
-        default=0, ge=0, description="Annual self-employment income"
+    self_employment_income: AnnualAmount = Field(
+        default=0, description="Annual self-employment income"
     )
-    social_security: float = Field(
-        default=0, ge=0, description="Annual Social Security benefits"
+    social_security: AnnualAmount = Field(
+        default=0, description="Annual Social Security benefits"
     )
-    pension_income: float = Field(default=0, ge=0, description="Annual pension income")
-    investment_income: float = Field(
-        default=0, ge=0, description="Annual investment income (dividends, interest)"
+    pension_income: AnnualAmount = Field(default=0, description="Annual pension income")
+    investment_income: AnnualAmount = Field(
+        default=0, description="Annual investment income (dividends, interest)"
     )
-    capital_gains: float = Field(default=0, ge=0, description="Annual capital gains")
+    capital_gains: AnnualAmount = Field(default=0, description="Annual capital gains")
 
     # Tax unit roles
     is_tax_unit_head: bool = Field(
@@ -986,14 +993,9 @@ class EarningsGridInput(BaseModel):
         ge=0,
         description="Index of the person whose employment income varies.",
     )
-    income_min: float = Field(
-        default=0, ge=0, allow_inf_nan=False, description="Lowest annual earnings."
-    )
-    income_max: float = Field(
-        default=80_000,
-        ge=0,
-        allow_inf_nan=False,
-        description="Highest annual earnings.",
+    income_min: AnnualAmount = Field(default=0, description="Lowest annual earnings.")
+    income_max: AnnualAmount = Field(
+        default=80_000, description="Highest annual earnings."
     )
     step: float = Field(
         default=1_000,

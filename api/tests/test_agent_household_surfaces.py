@@ -19,6 +19,7 @@ from eggnest.core import (
 )
 from eggnest.household import compare_earnings_grid, validate_household_payload
 from eggnest.models import (
+    MAX_ANNUAL_AMOUNT,
     EarningsGridInput,
     HouseholdInput,
     HouseholdResult,
@@ -223,6 +224,102 @@ def test_compare_earnings_grid_endpoint_rejects_nonfinite_numbers(field, value):
     error = response.json()["detail"][0]
     assert error["loc"] == ["body", field]
     assert error["type"] == "finite_number"
+
+
+@pytest.mark.parametrize("value", ["1e100", "1e300", "1e309", "Infinity", "NaN"])
+@pytest.mark.parametrize(
+    "path", ["/calculate-household", "/compare-earnings-grid", "/compare-life-event"]
+)
+def test_household_endpoints_reject_amounts_too_large_to_calculate(path, value):
+    """These reached PolicyEngine, whose NaN answers became a 500."""
+    household = household_input().model_dump(mode="json")
+    household["people"][0]["pension_income"] = "AMOUNT"
+    body = {
+        "/calculate-household": household,
+        "/compare-earnings-grid": {"base_input": household, "income_max": 0},
+        "/compare-life-event": {"before": household, "after": household},
+    }[path]
+    response = client.post(
+        path,
+        content=json.dumps(body).replace('"AMOUNT"', value),
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 422
+    error = response.json()["detail"][0]
+    assert error["loc"][-1] == "pension_income"
+    assert error["type"] in {"finite_number", "less_than_equal"}
+
+
+@pytest.mark.parametrize("field", ["income_min", "income_max"])
+def test_earnings_grid_rejects_earnings_too_large_to_calculate(field):
+    grid = {"income_min": 0, "income_max": 1e300, "step": 1e300, field: 1e300}
+    response = client.post(
+        "/compare-earnings-grid",
+        json={"base_input": household_input().model_dump(mode="json"), **grid},
+    )
+
+    assert response.status_code == 422
+    assert ["body", field] in [error["loc"] for error in response.json()["detail"]]
+
+
+def test_the_largest_accepted_amount_is_calculated():
+    """The ceiling is low enough that PolicyEngine's answer is a number."""
+    household = household_input().model_dump(mode="json")
+    amounts = [name for name in household["people"][0] if name.endswith("income")]
+    for name in [*amounts, "social_security", "capital_gains"]:
+        household["people"][0][name] = MAX_ANNUAL_AMOUNT
+    response = client.post(
+        "/compare-earnings-grid",
+        json={
+            "base_input": household,
+            "income_min": MAX_ANNUAL_AMOUNT,
+            "income_max": MAX_ANNUAL_AMOUNT,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["rows"][0]["total_taxes"] > MAX_ANNUAL_AMOUNT
+
+
+@pytest.mark.parametrize("path", ["/core/simulate", "/core/jobs"])
+def test_core_scenarios_reject_amounts_too_large_to_calculate(path):
+    household = household_input().model_dump(mode="json")
+    household["people"][0]["pension_income"] = "AMOUNT"
+    scenario = {
+        "engine": "us_household_resources",
+        "country": "USA",
+        "inputs": household,
+    }
+    response = client.post(
+        path,
+        content=json.dumps(scenario).replace('"AMOUNT"', "Infinity"),
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 422
+    assert "pension_income" in response.text
+
+
+def test_validation_errors_keep_fastapis_shape():
+    """The API-wide handler changes nothing but numbers JSON cannot encode."""
+    response = client.post("/household/resources", json={"state": 5})
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == [
+        {
+            "type": "string_type",
+            "loc": ["body", "state"],
+            "msg": "Input should be a valid string",
+            "input": 5,
+        },
+        {
+            "type": "missing",
+            "loc": ["body", "people"],
+            "msg": "Field required",
+            "input": {"state": 5},
+        },
+    ]
 
 
 def test_programs_list_cli_outputs_json():
