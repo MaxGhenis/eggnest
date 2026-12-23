@@ -11,12 +11,19 @@ Those household totals add modeled benefits (Universal Credit, Pension Credit,
 Housing Benefit) computed without the person's ISA/SIPP/GIA capital, plus
 consumption taxes such as VAT, neither of which is a cost or proceed of
 drawing income.
+
+The engine sets the Personal Allowance against non-savings income, then
+savings, then dividends, whatever tax that gives. ITA 2007 s.25(2) deducts it
+where it saves most, so this module takes the allowance off first (see
+``split_allowance``) and has the engine charge what is left, with no allowance
+of its own.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from functools import cache
 
 import numpy as np
 import pandas as pd
@@ -26,7 +33,11 @@ from policyengine_uk_compiled.engine import (
     HOUSEHOLD_DEFAULTS,
     PERSON_DEFAULTS,
 )
-from policyengine_uk_compiled.models import StatePensionParams
+from policyengine_uk_compiled.models import (
+    IncomeTaxParams,
+    LabourSupplyParams,
+    StatePensionParams,
+)
 
 # PE-UK-rust ships parameters through 2029/30. Later years are clipped to the
 # latest available — parameters are assumed to persist (a reasonable default
@@ -41,16 +52,35 @@ LATEST_PARAMETER_YEAR = 2029
 # user's State Pension through the pension-income column: income tax treats
 # State Pension and private pension alike as non-savings income, and neither
 # attracts National Insurance.
-_NO_IMPUTED_STATE_PENSION = Parameters(
+#
+# The Personal Allowance is switched off too, because the incomes we pass have
+# already had it taken off (see ``split_allowance``). To the engine that is a tax
+# rise, which by default makes people under 60 earn less, so its labour supply
+# responses are off as well.
+_ENGINE_OVERLAY = Parameters(
     state_pension=StatePensionParams(
         new_state_pension_weekly=0.0, old_basic_pension_weekly=0.0
-    )
+    ),
+    income_tax=IncomeTaxParams(personal_allowance=0.0),
+    labour_supply=LabourSupplyParams(enabled=False),
 )
 
 # The engine must see exactly the income we pass. A larger gap means it
 # imputed or dropped income (as it does with State Pension above), which
 # would silently mis-state the tax.
 _INCOME_TOLERANCE = 0.01
+
+# ITA 2007 s.12B(3)-(4): the savings allowance, £500 for someone with income in
+# the higher rate band, £1,000 below it and nothing above it. The engine has
+# these amounts in its code, not its parameters.
+_SAVINGS_ALLOWANCE = 1_000.0
+_SAVINGS_ALLOWANCE_HIGHER_RATE = 500.0
+
+# ITA 2007 s.25(3A), inserted for 2027-28 onwards by Finance Act 2026 s.6(6), (8).
+_NON_SAVINGS_FIRST_FROM = 2027
+
+# Differences below this (£) are float noise, not a lower tax.
+_TAX_NOISE = 1e-6
 
 
 # A tax year's pay by the week is a 52nd of it, whatever day or two are left.
@@ -121,6 +151,182 @@ def gross_income(inputs: UKYearInputs) -> np.ndarray:
     )
 
 
+@cache
+def _income_tax_parameters(year: int) -> dict:
+    """The income tax parameters the engine uses for a tax year."""
+    return Simulation(year=year).get_baseline_params()["income_tax"]
+
+
+def _tax_in_bands(amount: np.ndarray, bands: list[tuple[float, float]]) -> np.ndarray:
+    """Tax on ``amount`` stacked from £0 through (rate, lower limit) bands."""
+    tax = np.zeros_like(amount)
+    rate_below = 0.0
+    for rate, limit in bands:
+        tax += (rate - rate_below) * np.maximum(amount - limit, 0.0)
+        rate_below = rate
+    return tax
+
+
+def _savings_top_limits(
+    first: np.ndarray, savings: np.ndarray, dividends: np.ndarray, taxable: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """How low and how high taxable savings can end, stacked on ``first``, with
+    no income over-relieved and dividends making up the rest of ``taxable``."""
+    return np.maximum(first, taxable - dividends), np.minimum(first + savings, taxable)
+
+
+def split_allowance(
+    non_savings: np.ndarray,
+    savings: np.ndarray,
+    dividends: np.ndarray,
+    *,
+    year: int,
+    scottish: bool,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Take off the Personal Allowance in the order the law sets, and return
+    the non-savings, savings and dividend income left taxable.
+
+    ITA 2007 s.25(2): the order that reduces income tax most. s.25(3A), from
+    2027/28: non-savings income first, then the better of savings and dividends.
+    Where orders tie, the allowance comes off non-savings income, then savings.
+
+    Every order leaves the same total taxable, so the choice is two numbers:
+    where taxable non-savings income ends (``first``) and where savings stacked
+    on it end (``second``), with dividends on top (s.16). The tax is continuous
+    in the two, and linear except across the straight lines where a band, a 0%
+    rate or an income starts or ends. So it is lowest where two lines cross, and
+    this charges every crossing. It decides only the split: the engine charges
+    the tax. axiom_uk.allowance_splits needs fewer points because it has no
+    Scottish bands to cover.
+    """
+    params = _income_tax_parameters(min(year, LATEST_PARAMETER_YEAR))
+    total = non_savings + savings + dividends
+    # s.35(2), without the rounding up to a pound of s.35(3), as the engine has it.
+    allowance = np.maximum(
+        params["personal_allowance"]
+        - params["pa_taper_rate"]
+        * np.maximum(total - params["pa_taper_threshold"], 0.0),
+        0.0,
+    )
+    taxable = np.maximum(total - allowance, 0.0)
+
+    # Start from non-savings income first, then savings, then dividends.
+    first = np.maximum(taxable - savings - dividends, 0.0)
+    second, highest = _savings_top_limits(first, savings, dividends, taxable)
+    most = np.minimum(non_savings, taxable)
+    if year >= _NON_SAVINGS_FIRST_FROM:
+        most = first
+    open_ = np.flatnonzero((most > first) | (highest > second))
+    if open_.size:
+        first[open_], second[open_] = _least_tax_split(
+            first[open_],
+            most[open_],
+            savings[open_],
+            dividends[open_],
+            taxable[open_],
+            params=params,
+            scottish=scottish,
+        )
+    return first, second - first, taxable - second
+
+
+def _least_tax_split(
+    least: np.ndarray,
+    most: np.ndarray,
+    savings: np.ndarray,
+    dividends: np.ndarray,
+    taxable: np.ndarray,
+    *,
+    params: dict,
+    scottish: bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    """The (first, second) of ``split_allowance`` that bear the least tax, with
+    ``first`` between ``least`` and ``most``."""
+    main = [(band["rate"], band["threshold"]) for band in params["uk_brackets"]]
+    # Scottish rates cover non-savings income only (s.11A). Savings, dividends
+    # and the size of the savings allowance keep the UK limits (ss.12B(8), 13(5)).
+    non_savings_bands = (
+        [(band["rate"], band["threshold"]) for band in params["scottish_brackets"]]
+        if scottish
+        else main
+    )
+    (_, bottom), (_, basic_limit), (_, higher_limit) = main
+    dividend_bands = [
+        (params["dividend_basic_rate"], bottom),
+        (params["dividend_higher_rate"], basic_limit),
+        (params["dividend_additional_rate"], higher_limit),
+    ]
+    starting_limit = params["savings_starter_rate_band"]
+    dividend_nil = params["dividend_allowance"]
+    savings_allowance = np.where(
+        taxable > higher_limit + _TAX_NOISE,
+        0.0,
+        np.where(
+            taxable > basic_limit + _TAX_NOISE,
+            _SAVINGS_ALLOWANCE_HIGHER_RATE,
+            _SAVINGS_ALLOWANCE,
+        ),
+    )
+    all_dividend_tax = _tax_in_bands(taxable, dividend_bands)
+
+    def charge(first, second):
+        # ss.12-12A: savings are free up to the starting rate limit, and then
+        # for the savings allowance. s.13A: the first dividends are free.
+        free_savings = np.minimum(
+            np.maximum(first, starting_limit) + savings_allowance, second
+        )
+        free_dividends = np.minimum(second + dividend_nil, taxable)
+        return (
+            _tax_in_bands(first, non_savings_bands)
+            + _tax_in_bands(second, main)
+            - _tax_in_bands(free_savings, main)
+            + all_dividend_tax
+            - _tax_in_bands(free_dividends, dividend_bands)
+        )
+
+    # The lines: ``first`` at a value, ``second`` at a value, and ``second`` a
+    # set distance above ``first``.
+    firsts = [
+        least,
+        most,
+        starting_limit,
+        *(limit for _, limit in non_savings_bands[1:]),
+        basic_limit - savings_allowance,
+        higher_limit - savings_allowance,
+    ]
+    seconds = [
+        taxable - dividends,
+        taxable,
+        taxable - dividend_nil,
+        starting_limit + savings_allowance,
+        basic_limit,
+        higher_limit,
+        basic_limit - dividend_nil,
+        higher_limit - dividend_nil,
+    ]
+    gaps = [0.0, savings, savings_allowance]
+    crossings = [(first, second) for first in firsts for second in seconds]
+    crossings += [(first, first + gap) for first in firsts for gap in gaps]
+    crossings += [(second - gap, second) for second in seconds for gap in gaps]
+
+    best_first = least
+    best_second, _ = _savings_top_limits(least, savings, dividends, taxable)
+    best_tax = charge(best_first, best_second)
+    for first, second in crossings:
+        # A crossing outside what can be taxable moves to the nearest that can.
+        first = np.clip(first, least, most)
+        lowest, highest = _savings_top_limits(first, savings, dividends, taxable)
+        second = np.clip(second, lowest, highest)
+        tax = charge(first, second)
+        better = (tax < best_tax - _TAX_NOISE) | (
+            (tax < best_tax + _TAX_NOISE) & (first < best_first - _TAX_NOISE)
+        )
+        best_first = np.where(better, first, best_first)
+        best_second = np.where(better, second, best_second)
+        best_tax = np.where(better, tax, best_tax)
+    return best_first, best_second
+
+
 def _engine_direct_tax(
     inputs: UKYearInputs, rows: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -130,6 +336,14 @@ def _engine_direct_tax(
     ids = np.arange(n)
     id_strs = ids.astype(str)
     state_pension, private_pension, savings, dividends, employment = rows.T
+    non_savings = state_pension + private_pension + employment
+    taxable_non_savings, taxable_savings, taxable_dividends = split_allowance(
+        non_savings,
+        savings,
+        dividends,
+        year=inputs.year,
+        scottish=inputs.region == "Scotland",
+    )
 
     persons = _defaults_frame(PERSON_DEFAULTS, n)
     persons.update(
@@ -139,9 +353,12 @@ def _engine_direct_tax(
         age=np.full(n, int(inputs.age)),
         state_pension=np.zeros(n),
         private_pension_income=state_pension + private_pension,
-        savings_interest=savings,
-        dividend_income=dividends,
+        savings_interest=taxable_savings,
+        dividend_income=taxable_dividends,
+        # In full, because NI has no Personal Allowance. The allowance taken off
+        # non-savings income goes in as a negative line, which NI ignores.
         employment_income=employment,
+        other_income=taxable_non_savings - non_savings,
     )
 
     benunits = _defaults_frame(BENUNIT_DEFAULTS, n)
@@ -161,18 +378,21 @@ def _engine_direct_tax(
         benunits=pd.DataFrame(benunits),
         households=pd.DataFrame(households),
     )
-    result = sim.run_microdata(policy=_NO_IMPUTED_STATE_PENSION)
+    result = sim.run_microdata(policy=_ENGINE_OVERLAY)
 
     person = result.persons.sort_values("person_id").reset_index(drop=True)
-    gross = rows.sum(axis=1)
-    engine_income = person["reform_total_income"].to_numpy(dtype=float)
-    if not np.allclose(engine_income, gross, rtol=0.0, atol=_INCOME_TOLERANCE):
-        worst = int(np.argmax(np.abs(engine_income - gross)))
-        raise RuntimeError(
-            "policyengine-uk-compiled total income differs from the modeled "
-            f"income (row {worst}: engine £{engine_income[worst]:,.2f}, "
-            f"modeled £{gross[worst]:,.2f}); refusing to use its tax."
-        )
+    taxable = taxable_non_savings + taxable_savings + taxable_dividends
+    # With no allowance, the engine's total income and what it taxes are both
+    # the taxable income we passed.
+    for column in ("reform_total_income", "reform_taxable_income"):
+        engine_income = person[column].to_numpy(dtype=float)
+        if not np.allclose(engine_income, taxable, rtol=0.0, atol=_INCOME_TOLERANCE):
+            worst = int(np.argmax(np.abs(engine_income - taxable)))
+            raise RuntimeError(
+                f"policyengine-uk-compiled {column} differs from the modeled "
+                f"taxable income (row {worst}: engine £{engine_income[worst]:,.2f}, "
+                f"modeled £{taxable[worst]:,.2f}); refusing to use its tax."
+            )
     return (
         person["reform_income_tax"].to_numpy(dtype=float),
         person["reform_employee_ni"].to_numpy(dtype=float),

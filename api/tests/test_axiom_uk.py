@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from eggnest import axiom_uk
-from eggnest.tax_uk import UKYearInputs, calculate_uk_tax
+from eggnest.tax_uk import UKYearInputs, calculate_uk_tax, split_allowance
 
 REQUIRED = os.environ.get("EGGNEST_REQUIRE_AXIOM") == "1"
 
@@ -336,6 +336,35 @@ class TestAllowanceOrder:
         # £9,360, £3,000 and £3,210, the dividends still pay nothing.
         tax = self.tax([49_770.0, 9_360.0], [0.0, 3_000.0], [1_000.0, 3_210.0], 2027)
         assert tax.income_tax == pytest.approx([7_618.75, 0.0], abs=0.005)
+
+
+class TestDefaultEngineAllowanceOrder:
+    """The default backend's split of the allowance, charged by Axiom, bears the
+    tax Axiom's own split does. Each backend finds its split its own way. In
+    2026/27 and later policyengine-uk-compiled's dividend rates are behind the
+    Act's, so only 2025/26 has the same rates in both."""
+
+    def test_the_two_backends_agree_on_the_split(self):
+        non_savings, savings, dividends = _random_households(45, 1_500)
+        # Totals of an even number of pounds, so a tapered allowance is whole
+        # pounds: policyengine-uk-compiled leaves out s.35(3)'s rounding up.
+        non_savings += -(non_savings + savings + dividends) % 2
+        incomes = (non_savings, savings, dividends)
+        split = split_allowance(*incomes, year=2025, scottish=False)
+        charged = axiom_uk._income_tax_by_kind(
+            2025, *split, axiom_uk._savings_allowance(2025, np.round(sum(split), 6))
+        )
+        axiom = TestAllowanceOrder.tax(*incomes, year=2025).income_tax
+        assert sum(charged) == pytest.approx(axiom, abs=0.005)
+
+    def test_the_example_in_issue_45(self):
+        inputs = _inputs(
+            private_pension_income=np.array([9_360.0]),
+            savings_interest=np.array([3_000.0]),
+            dividend_income=np.array([3_210.0]),
+        )
+        assert axiom_uk.calculate_uk_tax_axiom(inputs).income_tax[0] == 0.0
+        assert calculate_uk_tax(inputs).income_tax[0] == 0.0
 
 
 class TestPolicyEngineAgreement:

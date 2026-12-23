@@ -129,17 +129,19 @@ policyengine-uk-compiled deviations from the statute:
    straddles a band edge.
 2. Personal savings allowance sized before dividend stacking; s.12B(3)
    counts income charged at the dividend upper/additional rates.
-3. Personal allowance taken off non-savings income, then savings, then
-   dividends; ITA 2007 s.25(2) takes the order that saves most. For £11,502
-   of State Pension, £2,000 of interest and £5,000 of dividends in 2025/26
-   that saves £93.45: £1,068 of allowance comes off dividends taxed at 8.75%
-   instead of interest the starting rate leaves untaxed. The report works out
-   what the order saves in each case and excuses exactly that.
 
-Two former deviations are gone: the simulator now switches off
-policyengine-uk-compiled's imputed State Pension, and both backends stop
-employee NI at State Pension age. Remaining encoding gap: Scottish and
-Welsh rates (the Axiom backend ignores region).
+Three former deviations are gone: the simulator now switches off
+policyengine-uk-compiled's imputed State Pension, both backends stop employee NI
+at State Pension age, and both take the Personal Allowance off income in the
+order ITA 2007 s.25 sets. policyengine-uk-compiled always sets it against
+non-savings income, then savings, then dividends. So `split_allowance` in
+`api/eggnest/tax_uk.py` picks the order first, and the engine charges what is
+left with its own allowance switched off. For £9,360 of pension, £3,000 of
+interest and £3,210 of dividends in 2025/26 that takes the tax from £218.75 to
+nothing. It covers Scottish rates, which the Axiom backend doesn't.
+
+Remaining encoding gap: Scottish and Welsh rates (the Axiom backend ignores
+region).
 
 Upstream issue to track: rulespec-uk's ITA s.8 encoding dates the Finance
 Act 2026 dividend rates (10.75%/35.75%) from 2024-04-06, while Finance Act
