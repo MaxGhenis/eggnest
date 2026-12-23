@@ -6,6 +6,7 @@ import dynamic from "next/dynamic";
 import type { SimulationInput, SimulationResult } from "../../lib/api";
 import { colors, chartColors } from "../../lib/design-tokens";
 import {
+  ASSUMED_INFLATION,
   formatCurrency,
   formatPercent,
   getSuccessRateInterpretation,
@@ -102,6 +103,10 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
           <div className="mt-1 text-xs text-[var(--color-text-muted)]">{hasTenYearHorizon ? "Depletion within 10 years" : "Requires a horizon of at least 10 years"}</div>
         </div>
       </div>
+
+      <p className="text-xs text-[var(--color-text-muted)]">
+        Spending and Social Security rise {formatPercent(ASSUMED_INFLATION)} a year with inflation. Pensions and annuity payments don&apos;t. Balances are in future dollars, so they buy less than the same amount today.
+      </p>
 
       {/* Portfolio chart */}
       {medianPath.length > 0 && (
@@ -285,7 +290,7 @@ function OutcomeDistribution({ result }: { result: SimulationResult }) {
   );
 }
 
-function TaxSummary({ result, state }: { result: SimulationResult; state: string }) {
+export function TaxSummary({ result, state }: { result: SimulationResult; state: string }) {
   return (
     <div className={sectionCls}>
       <h3 className="text-lg font-semibold mb-4">Tax summary (median)</h3>
@@ -293,7 +298,9 @@ function TaxSummary({ result, state }: { result: SimulationResult; state: string
         {[
           ["Total withdrawals", formatCurrency(result.total_withdrawn_median)],
           ["Total taxes paid", formatCurrency(result.total_taxes_median)],
-          ["Net after-tax income", formatCurrency(result.total_withdrawn_median - result.total_taxes_median)],
+          ...(result.net_withdrawn_median == null
+            ? []
+            : [["Withdrawals after tax", formatCurrency(result.net_withdrawn_median)]]),
         ].map(([label, value]) => (
           <div key={label} className="flex justify-between py-1.5 text-sm">
             <span className="text-[var(--color-text-muted)]">{label}</span>

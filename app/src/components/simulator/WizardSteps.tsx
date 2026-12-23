@@ -13,7 +13,9 @@ import { MAX_AGE, MIN_AGE, US_STATES } from "../../lib/constants";
 import { isValidRetirementAge } from "../../lib/validation";
 import type { PortfolioMode, WithdrawalStrategy } from "../../hooks/usePortfolio";
 import {
+  ASSUMED_INFLATION,
   formatCurrency,
+  formatPercent,
   getWithdrawalRateContext,
   getErrorInfo,
 } from "../../lib/simulatorUtils";
@@ -254,7 +256,7 @@ function MoneyStep({ params, updateParam, portfolioMode, setPortfolioMode, holdi
             min={0} step={1000}
             className="w-full border-none bg-transparent px-2 py-2.5 text-sm focus:outline-none" />
         </div>
-        <div className={hintCls}>That's ${(params.annual_spending / 12).toLocaleString()} per month</div>
+        <div className={hintCls}>That's ${(params.annual_spending / 12).toLocaleString()} per month, in today&apos;s dollars. The simulation raises it {formatPercent(ASSUMED_INFLATION)} a year for inflation.</div>
       </div>
 
       {totalPortfolio > 0 && params.annual_spending > 0 && (
