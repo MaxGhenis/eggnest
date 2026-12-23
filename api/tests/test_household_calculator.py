@@ -468,7 +468,8 @@ def test_calworks_never_rises_with_wages_or_comes_back(wages):
     [
         (2025, (12_088.46, 0, 396.97), (20_262.57, 0), 1, 21_948),
         (2025, (20_000, 0, 0), (12_748, 0), 1, 21_948),
-        # A year's 32-bit rounding put these on the wrong side.
+        # Rounding PolicyEngine's 32-bit sums, by year or by month, put each of
+        # these on the wrong side.
         (2025, (36_363.51, 2_507.31, 0), (2_971.86, 8_929.32), 6, 39_972),
         (2026, (1_686.75, 32_937.58, 0), (1_244.86, 12_922.81), 5, 37_992),
         (2025, (49_404.53, 3_059.47, 0), None, 9, 47_064),
