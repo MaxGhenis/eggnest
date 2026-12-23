@@ -224,6 +224,19 @@ class TestWorkedExamples:
         assert first == pytest.approx(9_243.77, abs=0.005)
         assert moved == pytest.approx(9_180.02, abs=0.005)
 
+    def test_a_scottish_order_that_stops_at_a_scottish_band(self):
+        # £43,200 taxable. Pension first leaves £30,900. £192 of allowance moves
+        # to the dividends, because pension costs 21% and dividends 33.75%. It
+        # stops at £31,092, where pension starts to cost 42%.
+        incomes = (43_470, 6_300, 6_000)
+        split = np.concatenate(_split(*incomes, region="Scotland"))
+        assert split == pytest.approx([31_092, 6_300, 5_808], abs=0.005)
+        # 537.13 + 2,418.80 + 3,395.91 on pension, 1,160 on interest, 1,791.45
+        # on dividends.
+        assert _tax(*incomes, region="Scotland").income_tax[0] == pytest.approx(
+            9_303.29, abs=0.006
+        )
+
     def test_a_tapered_allowance_is_not_rounded_up(self):
         # Scotland, £40,000 of pension and £75,139.98 of dividends: £5,000.01 of
         # allowance, all off the pension. £2,827 at 19%, £12,094 at 20%, £16,171
@@ -383,11 +396,12 @@ class TestEverySplit:
 
 
 class TestTaxRisesSmoothly:
-    """The simulator sizes a SIPP draw on the footing that tax rises by less than
-    the draw does. With dividends but no interest the law has no jumps, so £10
-    more pension never costs more than the top marginal rate on £10: 40%, or
-    Scotland's 45%, half as much again where the allowance tapers. (Interest
-    does bring jumps: s.12B's allowance falls by £500 at each limit.)"""
+    """The simulator sizes a SIPP draw on the footing that tax rises without
+    jumps. With dividends but no interest the law has none, and in these cases
+    £10 more pension costs at most 40% of it, or Scotland's 45%, half as much
+    again where the allowance tapers. More dividends than these can cost more,
+    because a pension pushes them into a higher band. (Interest does bring
+    jumps: s.12B's allowance falls by £500 at each limit.)"""
 
     @pytest.mark.parametrize("year", [2025, 2026, 2027])
     @pytest.mark.parametrize("dividends", [0, 400, 1_000, 5_000, 30_000])
