@@ -30,7 +30,6 @@ itemized in ``non_refundable_credit_breakdown`` for reference only.
 
 from types import SimpleNamespace
 
-import numpy as np
 from policyengine_us import Simulation
 from pydantic import ValidationError
 
@@ -49,12 +48,25 @@ from eggnest.models import (
     HouseholdResult,
     HouseholdValidationResult,
     LifeEventComparison,
+    PersonInput,
 )
+from eggnest.money import cents
 
 # household_benefits entries that are not added to total_benefits:
 # Social Security is user input, already in total_income; health coverage is
 # excluded from net income (PolicyEngine's default as well).
 EXCLUDED_BENEFITS = frozenset({"social_security", "household_health_benefits"})
+
+# The PersonInput amount behind each PolicyEngine-US income variable that
+# _build_situation enters, by the name PolicyEngine's lists of sources use.
+ENTERED_AMOUNTS = {
+    "employment_income": "employment_income",
+    "self_employment_income": "self_employment_income",
+    "social_security_retirement": "social_security",
+    "taxable_pension_income": "pension_income",
+    "dividend_income": "investment_income",
+    "capital_gains": "capital_gains",
+}
 
 # Extra wages, in dollars, used to measure the marginal tax rate.
 MARGINAL_RATE_DELTA = 1_000
@@ -87,7 +99,34 @@ def _parameter_list(sim: Simulation, path: str, year: int) -> list[str]:
     return list(node)
 
 
-def _set_calworks_countable_income(sim: Simulation, year: int) -> None:
+def _calworks_countable_income(
+    people: list[PersonInput],
+    earned: list[str],
+    unearned: list[str],
+    disregards: list[float],
+) -> float:
+    """A family's CalWORKs applicant income for a year, in dollars.
+
+    ``earned`` and ``unearned`` name the PersonInput amounts that count, and
+    ``disregards`` is what each month takes from each worker's earnings. The sum
+    is in whole cents, so it is exact: earnings spread evenly over the year,
+    less a disregard, are counted in twelfths of a cent until the end.
+    """
+
+    def entered(person: PersonInput, fields: list[str]) -> int:
+        return sum(cents(getattr(person, field)) for field in fields)
+
+    twelfths = sum(
+        max(entered(person, earned) - 12 * cents(disregard), 0)
+        for person in people
+        for disregard in disregards
+    )
+    return (twelfths / 12 + sum(entered(p, unearned) for p in people)) / 100
+
+
+def _set_calworks_countable_income(
+    sim: Simulation, household: HouseholdInput, year: int
+) -> None:
     """Give each California worker their own CalWORKs earnings disregard.
 
     The law takes $450 a month ($90 before July 2022) from each employed
@@ -97,24 +136,33 @@ def _set_calworks_countable_income(sim: Simulation, year: int) -> None:
     32-bit floats can set them a fraction of a cent apart, so some couples who
     both work lost the second disregard, and some of those their whole grant: at
     many whole-dollar wages in 2.145.6, and still at others, such as $18,333.33
-    and $17,000, in 2.239.25. Eggnest enters earnings person by person, so the
-    sum over people is always the right one.
+    and $17,000, in 2.239.25.
 
-    A family whose income is exactly the limit qualifies, so a stray fraction of
-    a cent must not put it over. PolicyEngine's yearly total of the monthly
-    earnings can be half a cent out, so the months are added here in 64 bits
-    and the sum is rounded to whole cents.
+    The income here comes from the amounts entered, not from PolicyEngine's
+    rounded ones, whose sum can land a cent to either side of the limit. The
+    limit is a whole number of dollars. PolicyEngine-US accepts income exactly
+    at it, though the law asks for less than it.
     """
-    earned = sum(
-        sim.calculate(
-            "ca_tanf_earned_income_after_disregard_person", f"{year}-{month:02d}"
-        ).sum(dtype=np.float64)
-        for month in range(1, 13)
+    path = "gov.states.ca.cdss.tanf.cash.income"
+
+    def fields(kind: str) -> list[str]:
+        sources = _parameter_list(sim, f"{path}.sources.{kind}", year)
+        return [ENTERED_AMOUNTS[name] for name in sources if name in ENTERED_AMOUNTS]
+
+    parameters = sim.tax_benefit_system.parameters
+    countable = _calworks_countable_income(
+        household.people,
+        earned=fields("earned"),
+        unearned=fields("db_unearned") + fields("other_unearned"),
+        disregards=[
+            float(
+                parameters(
+                    f"{year}-{month:02d}-01"
+                ).gov.states.ca.cdss.tanf.cash.income.disregards.applicant.flat
+            )
+            for month in range(1, 13)
+        ],
     )
-    unearned = _sum(sim, "ca_tanf_db_unearned_income", year) + _sum(
-        sim, "ca_tanf_other_unearned_income", year
-    )
-    countable = round(float(earned) + unearned, 2)
     sim.set_input("ca_tanf_countable_income_applicant", year, [countable])
 
 
@@ -318,7 +366,7 @@ class HouseholdCalculator:
         year = household.year
         sim = Simulation(situation=self._build_situation(household))
         if household.state == "CA":
-            _set_calworks_countable_income(sim, year)
+            _set_calworks_countable_income(sim, household, year)
 
         total_income = household.total_income
 
