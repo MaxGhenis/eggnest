@@ -1,10 +1,13 @@
 """Eggnest API - Main FastAPI application."""
 
 import json
+import math
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
 from eggnest.comparisons import (
@@ -135,6 +138,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _json_errors(exc: ValidationError) -> list[dict]:
+    """The error list, with any NaN or infinity in the input shown as null."""
+    return json.loads(exc.json(), parse_constant=lambda _: None)
 
 
 def _cap_comparison_simulations(params):
@@ -590,6 +598,22 @@ def compare_earnings_grid_endpoint(grid_input: EarningsGridInput):
     return compare_earnings_grid(grid_input)
 
 
+@app.exception_handler(RequestValidationError)
+async def handle_request_validation(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """FastAPI's own 422 response, but with NaN and infinity shown as null.
+
+    FastAPI echoes the invalid input, and fails with a 500 when that input
+    holds a number JSON cannot encode.
+    """
+    errors = jsonable_encoder(
+        exc.errors(),
+        custom_encoder={float: lambda value: value if math.isfinite(value) else None},
+    )
+    return JSONResponse(status_code=422, content={"detail": errors})
+
+
 # === Household Tax Calculator Endpoints ===
 
 
@@ -702,7 +726,7 @@ def run_core_simulation_endpoint(scenario: EngineScenario):
         else:
             parsed = None
     except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=json.loads(exc.json())) from exc
+        raise HTTPException(status_code=422, detail=_json_errors(exc)) from exc
 
     if (
         parsed is not None
@@ -744,7 +768,7 @@ def create_core_job(scenario: EngineScenario):
         else:
             parsed = None
     except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=json.loads(exc.json())) from exc
+        raise HTTPException(status_code=422, detail=_json_errors(exc)) from exc
 
     if (
         parsed is not None

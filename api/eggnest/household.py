@@ -38,6 +38,7 @@ from eggnest.citations import (
     household_resource_output_citations,
 )
 from eggnest.constants import FILING_STATUS_PE_SITUATION, STATE_FIPS
+from eggnest.earnings_grid import earnings_grid_values
 from eggnest.models import (
     EarningsGridCliff,
     EarningsGridComparisonResult,
@@ -47,12 +48,25 @@ from eggnest.models import (
     HouseholdResult,
     HouseholdValidationResult,
     LifeEventComparison,
+    PersonInput,
 )
+from eggnest.money import cents
 
 # household_benefits entries that are not added to total_benefits:
 # Social Security is user input, already in total_income; health coverage is
 # excluded from net income (PolicyEngine's default as well).
 EXCLUDED_BENEFITS = frozenset({"social_security", "household_health_benefits"})
+
+# The PersonInput amount behind each PolicyEngine-US income variable that
+# _build_situation enters, by the name PolicyEngine's lists of sources use.
+ENTERED_AMOUNTS = {
+    "employment_income": "employment_income",
+    "self_employment_income": "self_employment_income",
+    "social_security_retirement": "social_security",
+    "taxable_pension_income": "pension_income",
+    "dividend_income": "investment_income",
+    "capital_gains": "capital_gains",
+}
 
 # Extra wages, in dollars, used to measure the marginal tax rate.
 MARGINAL_RATE_DELTA = 1_000
@@ -83,6 +97,78 @@ def _parameter_list(sim: Simulation, path: str, year: int) -> list[str]:
     for name in path.split("."):
         node = getattr(node, name)
     return list(node)
+
+
+def _calworks_countable_income(
+    people: list[PersonInput],
+    earned: list[str],
+    unearned: list[str],
+    disregards: list[float],
+) -> float:
+    """A family's CalWORKs applicant income for a year, in dollars.
+
+    ``earned`` and ``unearned`` name the PersonInput amounts that count, and
+    ``disregards`` is what each month takes from each worker's earnings. The sum
+    is in whole cents, so it is exact: earnings spread evenly over the year,
+    less a disregard, are counted in twelfths of a cent until the end.
+    """
+
+    def entered(person: PersonInput, fields: list[str]) -> int:
+        return sum(cents(getattr(person, field)) for field in fields)
+
+    twelfths = sum(
+        max(entered(person, earned) - 12 * cents(disregard), 0)
+        for person in people
+        for disregard in disregards
+    )
+    return (twelfths / 12 + sum(entered(p, unearned) for p in people)) / 100
+
+
+def _set_calworks_countable_income(
+    sim: Simulation, household: HouseholdInput, year: int
+) -> None:
+    """Give each California worker their own CalWORKs earnings disregard.
+
+    The law takes $450 a month ($90 before July 2022) from each employed
+    person's earnings (Cal. Welf. & Inst. Code 11450.12(a)(1)). PolicyEngine-US
+    takes it once for the whole family if its earnings differ from the sum of
+    its members' earnings. It compares the two exactly, though rounding to
+    32-bit floats can set them a fraction of a cent apart, so some couples who
+    both work lost the second disregard, and some of those their whole grant: at
+    many whole-dollar wages in 2.145.6, and still at others, such as $18,333.33
+    and $17,000, in 2.239.25.
+
+    The income here comes from the amounts entered, not from PolicyEngine's
+    rounded ones, whose sum can land a cent to either side of the limit. The
+    limit is a whole number of dollars. PolicyEngine-US accepts income exactly
+    at it, though the law asks for less than it.
+
+    Review this when PolicyEngine-US is updated. This sum leaves out sources
+    that PolicyEngine computes itself, which are zero for these households in
+    2.145.6, and it counts the income of people who get SSI, which 2.239.25
+    doesn't.
+    """
+    path = "gov.states.ca.cdss.tanf.cash.income"
+
+    def fields(kind: str) -> list[str]:
+        sources = _parameter_list(sim, f"{path}.sources.{kind}", year)
+        return [ENTERED_AMOUNTS[name] for name in sources if name in ENTERED_AMOUNTS]
+
+    parameters = sim.tax_benefit_system.parameters
+    countable = _calworks_countable_income(
+        household.people,
+        earned=fields("earned"),
+        unearned=fields("db_unearned") + fields("other_unearned"),
+        disregards=[
+            float(
+                parameters(
+                    f"{year}-{month:02d}-01"
+                ).gov.states.ca.cdss.tanf.cash.income.disregards.applicant.flat
+            )
+            for month in range(1, 13)
+        ],
+    )
+    sim.set_input("ca_tanf_countable_income_applicant", year, [countable])
 
 
 def _add_nonzero(values: dict[str, float], key: str, value: float) -> None:
@@ -207,11 +293,6 @@ class HouseholdCalculator:
 
             people[person_id] = person_data
 
-        # If no explicit head, set the first adult as head
-        if not head_id and members:
-            head_id = members[0]
-            people[head_id]["is_tax_unit_head"] = {year: True}
-
         # Build tax unit
         tax_unit = {
             "members": tax_unit_members,
@@ -289,16 +370,10 @@ class HouseholdCalculator:
         """Taxes, benefits and net income, without the marginal tax rate."""
         year = household.year
         sim = Simulation(situation=self._build_situation(household))
+        if household.state == "CA":
+            _set_calworks_countable_income(sim, household, year)
 
-        total_income = sum(
-            p.employment_income
-            + p.self_employment_income
-            + p.social_security
-            + p.pension_income
-            + p.investment_income
-            + p.capital_gains
-            for p in household.people
-        )
+        total_income = household.total_income
 
         # Taxes, all before refundable credits. PolicyEngine-US applies state
         # elections, such as Wisconsin's retirement income exclusion (from
@@ -550,7 +625,7 @@ def compare_earnings_grid(
     summarizes the resource curve for agents.
     """
     calc = HouseholdCalculator()
-    incomes = _grid_values(
+    incomes = earnings_grid_values(
         grid_input.income_min,
         grid_input.income_max,
         grid_input.step,
@@ -650,17 +725,6 @@ def _with_person_employment_income(
         update={"employment_income": employment_income}
     )
     return household.model_copy(update={"people": people})
-
-
-def _grid_values(income_min: float, income_max: float, step: float) -> list[float]:
-    values = []
-    current = income_min
-    while current <= income_max + 1e-9:
-        values.append(round(current, 2))
-        current += step
-    if values[-1] != income_max:
-        values.append(round(income_max, 2))
-    return values
 
 
 def _union_of_nonzero(dicts) -> dict[str, float]:
