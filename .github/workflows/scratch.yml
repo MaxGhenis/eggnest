@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["uk-age--hello"]
+        req: ["uk-age--r1-api", "uk-age--r1-base-tests", "uk-age--r1-figures", "uk-age--r1-figures-base", "uk-age--r1-page"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
