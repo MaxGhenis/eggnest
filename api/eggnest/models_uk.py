@@ -194,8 +194,8 @@ class UKYearBreakdown(BaseModel):
     # £1 of unmet spending (the denominator includes paths that have died).
     shortfall_share: float = 0.0
     # Share of all simulated paths that are alive this year with unmet
-    # spending while their SIPP held money they could not draw before
-    # Minimum Pension Age.
+    # spending while their SIPP held money they were under the Minimum Pension
+    # Age to draw (55, or 57 from 6 April 2028).
     sipp_locked_shortfall_share: float = 0.0
     # GIA dividends not needed for spending, reinvested in the GIA.
     reinvested_dividends: float = 0.0
@@ -301,8 +301,9 @@ class UKSimulationResult(BaseModel):
         default=0.0,
         description=(
             "Share of paths with a year, while alive, of unmet spending while "
-            "their SIPP held money they could not draw before Minimum Pension "
-            "Age. These paths also count as failures in success_rate."
+            "their SIPP held money they were under the Minimum Pension Age to "
+            "draw (55, or 57 from 6 April 2028). These paths also count as "
+            "failures in success_rate."
         ),
     )
     median_final_value: float

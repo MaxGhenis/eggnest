@@ -15,8 +15,65 @@ export interface UKOutcomeSummary {
   sippLockedNote: string | null;
 }
 
-/** Age from which this model lets the SIPP be drawn (Minimum Pension Age). */
-export const UK_MINIMUM_PENSION_AGE = 55;
+/** Minimum Pension Age, Finance Act 2004 s.279(1): 55, and 57 from 6 April 2028. */
+const MINIMUM_PENSION_AGE = 55;
+const LATER_MINIMUM_PENSION_AGE = 57;
+const MINIMUM_PENSION_AGE_RISES = new Date(2028, 3, 6);
+
+/**
+ * The ages from `currentAge` at which the simulator keeps the SIPP shut. Like
+ * the API, it takes today as the birthday and draws on each birthday, so the
+ * minimum age in force that day decides.
+ */
+export function sippShutAges(currentAge: number, today: Date): number[] {
+  const shut: number[] = [];
+  for (let age = currentAge; age < LATER_MINIMUM_PENSION_AGE; age++) {
+    const birthday = new Date(
+      today.getFullYear() + age - currentAge,
+      today.getMonth(),
+      today.getDate(),
+    );
+    const minimum =
+      birthday < MINIMUM_PENSION_AGE_RISES ? MINIMUM_PENSION_AGE : LATER_MINIMUM_PENSION_AGE;
+    if (age < minimum) shut.push(age);
+  }
+  return shut;
+}
+
+/** Whether the SIPP opens at 55, then shuts at 56 because the minimum age rises. */
+function sippShutsAgain(currentAge: number, shut: number[]): boolean {
+  return currentAge <= 55 && !shut.includes(55) && shut.includes(56);
+}
+
+/** When the SIPP can be drawn, for the hint under its balance. */
+export function sippAccessHint(currentAge: number, today: Date): string {
+  const shut = sippShutAges(currentAge, today);
+  if (shut.length === 0) return "you can draw it now";
+  if (sippShutsAgain(currentAge, shut)) {
+    return currentAge === 55
+      ? "you can draw it now, not at 56, and again from 57"
+      : "you can draw it at 55, not at 56, and again from 57";
+  }
+  return `you can draw it from age ${shut[shut.length - 1] + 1}`;
+}
+
+/** Warns, under the retirement age, that the SIPP is shut for some years after it. */
+export function sippGapHint(
+  currentAge: number,
+  retirementAge: number,
+  today: Date,
+): string | undefined {
+  const gap = sippShutAges(currentAge, today).filter((age) => age >= retirementAge);
+  if (gap.length === 0) return undefined;
+  const last = gap[gap.length - 1];
+  const ages =
+    gap.length === 1
+      ? `at ${last}`
+      : gap.length === 2
+        ? `at ${gap[0]} or ${last}`
+        : `from ${gap[0]} to ${last}`;
+  return `You can’t draw your SIPP ${ages}, so you’ll need other money then`;
+}
 
 export function formatGBP(value: number): string {
   if (Math.abs(value) >= 1_000_000) return `£${(value / 1_000_000).toFixed(1)}M`;
@@ -66,11 +123,16 @@ export function scoresUnmetSpending(result: UKSimulationResult): boolean {
 export function summarizeUKOutcome(
   input: UKSimulationInput,
   result: UKSimulationResult,
+  today: Date = new Date(),
 ): UKOutcomeSummary {
   const withMortality = input.include_mortality ?? true;
   const tenYear = hasTenYearHorizon(result);
   const lifetimeTax = result.year_breakdown.reduce((sum, row) => sum + row.total_tax, 0);
   const locked = result.sipp_locked_shortfall_rate ?? 0;
+  const shutsAgain = sippShutsAgain(
+    input.current_age,
+    sippShutAges(input.current_age, today),
+  );
   const unmet = scoresUnmetSpending(result);
 
   return {
@@ -118,8 +180,12 @@ export function summarizeUKOutcome(
     sippLockedNote:
       locked > 0
         ? `${locked < 0.1 ? formatShare1(locked) : formatShare(locked)} of paths fall short ` +
-          `before age ${UK_MINIMUM_PENSION_AGE} while money is still in the SIPP, ` +
-          `which can't be drawn until then.`
+          `before age ${LATER_MINIMUM_PENSION_AGE} while money is still in the SIPP, which you can't draw yet. ` +
+          `The minimum age rises from 55 to 57 on 6 April 2028` +
+          (shutsAgain
+            ? `, so you can draw it at 55, not at 56, and again from 57. We don't draw extra at 55 to cover the year at 56. `
+            : `. `) +
+          `A protected pension age or ill health can open a pot sooner, but we don't cover that.`
         : null,
   };
 }

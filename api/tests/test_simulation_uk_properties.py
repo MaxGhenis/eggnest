@@ -10,22 +10,25 @@ the ones that depend on the actual UK rules against policyengine-uk-compiled.
 
 from __future__ import annotations
 
+from datetime import date
+
 import numpy as np
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from eggnest.models_uk import UKSimulationInput
+from eggnest.models_uk_drawdown import minimum_pension_age_date
 from eggnest.simulation_uk import (
     _SIPP_SOLVER_TOLERANCE,
     LSA_CAP,
-    MPA,
     TFC_FRACTION,
     UNMET_TOLERANCE,
     _solve_sipp_draw,
     iterate_uk_year_flows,
     run_uk_simulation,
 )
+from eggnest.state_pension_age import anniversary, assumed_birth_date
 from eggnest.tax_uk import UKYearInputs, UKYearResults, calculate_uk_tax
 
 REGIONS = [
@@ -184,9 +187,9 @@ def test_each_wrapper_conserves_money_every_year(inputs):
         assert np.all(f.withdrawal_gia <= f.gia_start + ATOL)
         assert np.all(f.withdrawal_isa <= f.isa_start + f.contribution_isa + ATOL)
         assert np.all(f.withdrawal_sipp <= f.sipp_start + f.contribution_sipp + ATOL)
-        # SIPP rules: locked before MPA; UFPLS tax-free cash is at most 25 %
+        # SIPP rules: shut below Minimum Pension Age; UFPLS tax-free cash is at most 25 %
         # of each draw and never exceeds the lifetime allowance.
-        if f.age < MPA:
+        if not f.sipp_open:
             assert np.all(f.withdrawal_sipp == 0.0)
         assert np.all(f.sipp_tax_free_cash <= TFC_FRACTION * f.withdrawal_sipp + ATOL)
         tfc_taken = tfc_taken + f.sipp_tax_free_cash
@@ -242,12 +245,43 @@ def test_spending_identity_holds_every_year(inputs):
         sipp_left = f.sipp_start + f.contribution_sipp - f.withdrawal_sipp
         assert np.all(gia_left[short] <= ATOL)
         assert np.all(isa_left[short] <= ATOL)
-        if f.age >= MPA:
+        if f.sipp_open:
             assert np.all(sipp_left[short] <= ATOL)
         assert np.array_equal(
             f.sipp_locked,
-            f.failed & (f.age < MPA) & (sipp_left > 0),
+            f.failed & (not f.sipp_open) & (sipp_left > 0),
         )
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    current_age=st.integers(min_value=18, max_value=100),
+    today=st.dates(min_value=date(2026, 4, 6), max_value=date(2040, 12, 31)),
+)
+def test_sipp_opens_on_the_one_year_calculators_date(current_age, today):
+    """The SIPP first opens in the year that starts on the day the one-year
+    calculator says the pot opens. After that the only year it shuts again is
+    age 56, for someone who turned 55 before 6 April 2028 and 56 from it."""
+    inputs = UKSimulationInput(
+        current_age=current_age,
+        max_age=max(current_age, 60),
+        annual_spending=0.0,
+        n_simulations=100,
+        include_mortality=False,
+    )
+    born = assumed_birth_date(current_age, today)
+    opens = minimum_pension_age_date(born)
+    open_at = {
+        f.age: f.sipp_open
+        for f in iterate_uk_year_flows(inputs, progressive_tax, today)
+    }
+    turns = {age: anniversary(born, age) for age in open_at}
+    # No date from the calculator means 55 came before 6 April 2010.
+    reached = {a for a, day in turns.items() if opens is None or day >= opens}
+    shut_again = {a for a in reached if not open_at[a]}
+    assert {a for a, is_open in open_at.items() if is_open} <= reached
+    in_the_gap = anniversary(born, 55) < date(2028, 4, 6) <= anniversary(born, 56)
+    assert shut_again == ({56} & set(open_at) if in_the_gap else set())
 
 
 @PROPERTY_SETTINGS

@@ -5,6 +5,9 @@ import {
   formatShare1,
   hasTenYearHorizon,
   scoresUnmetSpending,
+  sippAccessHint,
+  sippGapHint,
+  sippShutAges,
   summarizeUKOutcome,
 } from "./uk-outcome";
 
@@ -123,6 +126,17 @@ describe("summarizeUKOutcome", () => {
     expect(hasTenYearHorizon(resultWithYears(11))).toBe(true);
   });
 
+  it("says when a SIPP that opens at 55 shuts again at 56", () => {
+    const locked = resultWithYears(26, { sipp_locked_shortfall_rate: 0.12 });
+    const noteAt = (age: number) =>
+      summarizeUKOutcome({ ...input, current_age: age }, locked, new Date(2026, 11, 23))
+        .sippLockedNote;
+    // 55 on 23 December 2027 and 56 on 23 December 2028.
+    expect(noteAt(54)).toMatch(/so you can draw it at 55, not at 56, and again from 57\. We don't draw extra at 55/);
+    // 55 on 23 December 2036, after the rise.
+    expect(noteAt(45)).not.toMatch(/not at 56/);
+  });
+
   it("notes SIPP-locked shortfalls only when there are some", () => {
     expect(summarizeUKOutcome(input, resultWithYears(26)).sippLockedNote).toBeNull();
     expect(
@@ -133,7 +147,7 @@ describe("summarizeUKOutcome", () => {
       summarizeUKOutcome(input, resultWithYears(26, { sipp_locked_shortfall_rate: 0.12 }))
         .sippLockedNote,
     ).toBe(
-      "12% of paths fall short before age 55 while money is still in the SIPP, which can't be drawn until then.",
+      "12% of paths fall short before age 57 while money is still in the SIPP, which you can't draw yet. The minimum age rises from 55 to 57 on 6 April 2028. A protected pension age or ill health can open a pot sooner, but we don't cover that.",
     );
     // Small shares keep a decimal rather than rounding to 0%.
     expect(
@@ -178,6 +192,36 @@ describe("summarizeUKOutcome", () => {
       resultWithYears(26, { prob_10_year_failure: 1 / 50_000 }),
     );
     expect(rareShortfall.metrics[0].value).toBe("<0.1%");
+  });
+});
+
+describe("when the SIPP opens", () => {
+  // Finance Act 2004 s.279(1): 55 before 6 April 2028, 57 from then. The same
+  // cases as test_sipp_opens_at_the_minimum_age_in_force in the API's tests.
+  it.each([
+    // 55 on 5 April 2028, the last day that 55 is enough, then 56 after it.
+    [54, new Date(2027, 3, 5), [54, 56], "you can draw it at 55, not at 56, and again from 57"],
+    [54, new Date(2027, 3, 6), [54, 55, 56], "you can draw it from age 57"],
+    [55, new Date(2027, 3, 6), [56], "you can draw it now, not at 56, and again from 57"],
+    [55, new Date(2027, 3, 5), [], "you can draw it now"],
+    [56, new Date(2028, 3, 6), [56], "you can draw it from age 57"],
+    [56, new Date(2028, 3, 5), [], "you can draw it now"],
+    [57, new Date(2028, 3, 6), [], "you can draw it now"],
+    [65, new Date(2026, 11, 23), [], "you can draw it now"],
+  ])("at %i on %s", (age, today, shut, hint) => {
+    expect(sippShutAges(age, today)).toEqual(shut);
+    expect(sippAccessHint(age, today)).toBe(hint);
+  });
+
+  it("warns about the years between stopping work and drawing the SIPP", () => {
+    const today = new Date(2026, 11, 23);
+    expect(sippGapHint(45, 50, today)).toMatch(/^You can’t draw your SIPP from 50 to 56,/);
+    expect(sippGapHint(45, 55, today)).toMatch(/^You can’t draw your SIPP at 55 or 56,/);
+    expect(sippGapHint(45, 56, today)).toMatch(/^You can’t draw your SIPP at 56,/);
+    expect(sippGapHint(45, 57, today)).toBeUndefined();
+    // 55 before the rise: only the year at 56 is shut.
+    expect(sippGapHint(54, 55, today)).toMatch(/^You can’t draw your SIPP at 56,/);
+    expect(sippGapHint(65, 67, today)).toBeUndefined();
   });
 });
 

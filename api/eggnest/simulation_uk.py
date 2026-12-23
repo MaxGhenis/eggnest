@@ -14,7 +14,9 @@ Each simulated year, per path:
 3. Any shortfall between that net income (less contributions) and the
    spending target is withdrawn from the GIA, then the ISA, then (from
    Minimum Pension Age) the SIPP. SIPP draws are sized against the actual tax
-   they trigger.
+   they trigger. The draw leaves at the start of the year, on the person's
+   birthday, so the minimum age in force that day decides whether the SIPP is
+   open: 55 before 6 April 2028, 57 from then.
 4. Spending the accounts cannot cover is recorded as unmet spending. A path
    fails in the first year it is alive with more than ``UNMET_TOLERANCE`` of
    unmet spending.
@@ -44,6 +46,7 @@ from .models_uk import (
     UKSimulationResult,
     UKYearBreakdown,
 )
+from .models_uk_drawdown import minimum_pension_age_on
 from .mortality import generate_alive_mask
 from .state_pension_age import (
     PENSION_CREDIT_QUALIFYING_AGE_URL,
@@ -65,11 +68,6 @@ from .tax_uk import (
 UKTaxCalculator = Callable[[UKYearInputs], UKYearResults]
 
 logger = logging.getLogger(__name__)
-
-# Minimum Pension Age — earliest age at which SIPP funds can be accessed.
-# Currently 55 in the UK, rising to 57 from April 2028. We use 55 as a simple
-# default; the rise affects only paths where current_age is 55/56 in 2028+.
-MPA = 55
 
 # Lifetime Lump Sum Allowance — total tax-free cash a person can take across
 # their whole retirement (2024/25 figure, £268,275). Cross-path accumulation
@@ -107,7 +105,7 @@ class _PathState:
     # First year with unmet spending, ignoring mortality, -1 if none.
     horizon_failure_year: np.ndarray
     # Whether a living path ever had unmet spending while its SIPP held
-    # money it could not yet draw (before Minimum Pension Age).
+    # money it could not draw (under the Minimum Pension Age that year).
     sipp_locked_shortfall: np.ndarray
 
 
@@ -136,6 +134,7 @@ class UKYearFlows:
 
     year_index: int
     age: int
+    sipp_open: bool  # old enough to draw the SIPP this year
     alive: np.ndarray
     spending_target: np.ndarray
     employment_income: np.ndarray
@@ -435,6 +434,19 @@ def _solve_sipp_draw(
     return draw, income_tax, employee_ni
 
 
+def _sipp_open(birth_date: date, age: int) -> bool:
+    """Whether the SIPP can pay out in the simulated year that starts at ``age``.
+
+    The year's draw leaves on its first day, the birthday, so the minimum age
+    in force that day decides. Each draw is a new lump sum from uncrystallised
+    funds, payable only to someone who has reached the minimum age when it is
+    paid (Finance Act 2004 Sch 29 para 4A(1)(c)). So someone aged 55 just
+    before 6 April 2028 draws at 55, not at 56, and again from 57. Protected
+    pension ages (Sch 36 paras 21-23ZC) and ill health are not inputs.
+    """
+    return age >= minimum_pension_age_on(anniversary(birth_date, age))
+
+
 def _iterate_years(
     inputs: UKSimulationInput,
     rng: np.random.Generator,
@@ -502,6 +514,7 @@ def _iterate_years(
         age = inputs.current_age + year_idx
         calendar_year = start_year + year_idx
         alive = alive_mask[:, year_idx]
+        sipp_open = _sipp_open(birth_date, age)
 
         cumulative_inflation = cumulative_inflation * (
             1.0 + inflation_paths[:, year_idx]
@@ -560,12 +573,12 @@ def _iterate_years(
         _, per_account = _withdraw(state, shortfall, ("gia", "isa"))
         still_short = shortfall - per_account["gia"] - per_account["isa"]
 
-        # SIPP is locked until Minimum Pension Age. From MPA, draw enough
-        # that the proceeds after the tax the draw triggers cover the rest.
+        # Once the person is old enough to draw the SIPP, draw enough that the
+        # proceeds after the tax the draw triggers cover the rest.
         sipp_draw = zeros.copy()
         tax_free_cash = zeros.copy()
         tax = base_tax
-        if age >= MPA and np.any((still_short > 0) & (state.sipp > 0)):
+        if sipp_open and np.any((still_short > 0) & (state.sipp > 0)):
             tfc_available = np.maximum(LSA_CAP - state.tfc_used, 0.0)
             sipp_draw, income_tax, employee_ni = _solve_sipp_draw(
                 still_short,
@@ -597,9 +610,9 @@ def _iterate_years(
         excess_income = surplus - reinvested
 
         # A living year with unmet spending fails the path. It is
-        # SIPP-locked when the SIPP held money the person could not draw yet.
+        # SIPP-locked when the SIPP held money the person was too young to draw.
         failed = unmet > UNMET_TOLERANCE
-        sipp_locked = failed & (age < MPA) & (state.sipp > 0)
+        sipp_locked = failed & (not sipp_open) & (state.sipp > 0)
         state.horizon_failure_year = np.where(
             failed & (state.horizon_failure_year == -1),
             year_idx,
@@ -631,6 +644,7 @@ def _iterate_years(
         flows = UKYearFlows(
             year_index=year_idx,
             age=age,
+            sipp_open=sipp_open,
             alive=alive,
             spending_target=spending_target,
             employment_income=employment,
@@ -990,6 +1004,7 @@ def _assemble_result(
 def run_uk_simulation_with_progress(
     inputs: UKSimulationInput,
     tax_calculator: UKTaxCalculator | None = None,
+    today: date | None = None,
 ):
     """Generator yielding per-year progress events then a final ``result`` event.
 
@@ -1009,7 +1024,7 @@ def run_uk_simulation_with_progress(
     year_breakdown: list[UKYearBreakdown] = []
     final_state: _PathState | None = None
     start_years: np.ndarray | None = None
-    today = date.today()
+    today = today or date.today()
     pension_credit_sample = _pension_credit_sample(n_sims)
     pension_credit_years: list[_PensionCreditYear] = []
 
@@ -1055,6 +1070,7 @@ def run_uk_simulation_with_progress(
 def run_uk_simulation(
     inputs: UKSimulationInput,
     tax_calculator: UKTaxCalculator | None = None,
+    today: date | None = None,
 ) -> UKSimulationResult:
     """Run the full UK Monte Carlo simulation and return the aggregated result.
 
@@ -1062,7 +1078,7 @@ def run_uk_simulation(
     one place (``_assemble_result``).
     """
     result: UKSimulationResult | None = None
-    for event in run_uk_simulation_with_progress(inputs, tax_calculator):
+    for event in run_uk_simulation_with_progress(inputs, tax_calculator, today):
         if event["type"] == "result":
             result = UKSimulationResult.model_validate(event["result"])
     assert result is not None

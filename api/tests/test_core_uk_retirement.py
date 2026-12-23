@@ -61,3 +61,16 @@ def test_core_simulate_endpoint_returns_envelope():
     assert data["country"] == "GBR"
     assert OUTPUT_KEY in data["outputs"]
     assert data["outputs"][OUTPUT_KEY]["metadata"]["n_simulations"] == 100
+
+
+def test_core_uk_retirement_states_both_minimum_pension_ages():
+    """Finance Act 2004 s.279(1): 55, then 57 from 6 April 2028."""
+    result = run_core_scenario(build_uk_retirement_scenario(small_uk_input()))
+
+    rules = result.assumptions["account_rules"]
+    assert rules["sipp_minimum_pension_age"] == 55
+    assert rules["sipp_later_minimum_pension_age"] == 57
+    assert rules["sipp_minimum_pension_age_rises"] == "2028-04-06"
+    caveats = " ".join(result.caveats)
+    assert "57 from 6 April 2028 (Finance Act 2004 s.279(1))" in caveats
+    assert "protected pension ages" in caveats
