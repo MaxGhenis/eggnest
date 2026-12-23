@@ -209,9 +209,7 @@ def test_a_coarse_tolerance_at_large_draws_leaves_small_draws_exact():
     kinks = [10_100.0, 11_350.0, 12_600.0, 13_850.0]
     spacing = np.spacing(draws.astype(np.float32)).astype(float)
     exact = _line(draws, kinks, [0.271, 0.281, 0.291, 0.301, 0.311])
-    tax = np.where(
-        spacing >= 1.0, np.round(exact / (4 * spacing)) * 4 * spacing, exact
-    )
+    tax = np.where(spacing >= 1.0, np.round(exact / (4 * spacing)) * 4 * spacing, exact)
     coarse = draws >= 2.0**24
     assert set(np.round((tax - exact)[coarse], 3)) == {-1.0, 3.0}
 
