@@ -432,8 +432,9 @@ class MonteCarloSimulator:
 
             # A path fails in the first year it ends with nothing. One that
             # started with nothing fails once it needs a portfolio, as it
-            # would with a single cent.
-            needed = net_need + estimated_taxes > 0
+            # would with a single cent. A smaller need is rounding: incomes
+            # that add up to spending can miss it by a trillionth of a dollar.
+            needed = net_need + estimated_taxes >= 0.01
             depleted = alive & (new_value <= 0) & ((current_value > 0) | needed)
             depleted_mask = depleted & (failure_year > year)
             failure_year[depleted_mask] = year + 1
@@ -545,8 +546,9 @@ class MonteCarloSimulator:
         prob_10_year_failure = float(np.mean(failure_year <= min(10, n_years)))
 
         # Each figure below is a median across paths. Net income, tax rate and
-        # return are worked out on each path first: combining the medians of their parts
-        # would mix different paths and can give a figure that no path had.
+        # return are worked out on each path first: combining the medians of
+        # their parts would mix different paths and can give a figure that no
+        # path had.
         year_breakdown = []
         for year in range(n_years):
             current_age = p.current_age + year

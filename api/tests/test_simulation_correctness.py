@@ -336,9 +336,7 @@ class TestLifetimeTax:
             return_paths=self._growth(),
         )
         _run_with_gain_taxes(simulator, wage_rate=0.10)
-        np.testing.assert_allclose(
-            simulator._total_taxes, [1_200] * 60 + [2_400] * 40
-        )
+        np.testing.assert_allclose(simulator._total_taxes, [1_200] * 60 + [2_400] * 40)
 
     @settings(max_examples=25)
     @given(
@@ -439,10 +437,16 @@ class TestEffectiveTaxRate:
         assert second.effective_tax_rate == 0
 
     def test_is_a_median_of_each_paths_own_rate(self):
-        # Rates: $1,200 on $20,000 and on $29,200 (wages plus $17,200 drawn).
+        # $12,000 of wages taxed at 10%, and gains at 15%. The $16,000 gap is
+        # funded as far as the balance allows, then tax takes what is left.
+        #   40 paths, $8,000 left:  $2,400 of tax on $20,000, 12.0%
+        #   30 paths, $17,000 left: $3,600 of tax on $29,000, 12.4%
+        #   30 paths, $20,000 left: $3,600 of tax on $31,600, 11.4%
+        # Median tax over median cash is $3,600 on $29,000, so it gives 12.4%.
         growth = np.zeros((100, 1))
-        growth[:60, 0] = -0.2  # $8,000 left, all drawn.
-        growth[60:, 0] = 1.0
+        growth[:40, 0] = -0.2
+        growth[40:70, 0] = 0.7
+        growth[70:, 0] = 1.0
         params = _flat_market_input(
             initial_capital=10_000,
             annual_spending=28_000,
@@ -453,8 +457,11 @@ class TestEffectiveTaxRate:
         simulator = MonteCarloSimulator(
             params, return_paths=(growth, np.zeros_like(growth))
         )
-        row = _run_with_gain_taxes(simulator, wage_rate=0.10).year_breakdown[0]
-        assert row.effective_tax_rate == pytest.approx(1_200 / 20_000)
+        row = _run_with_gain_taxes(
+            simulator, federal_rate=0.15, wage_rate=0.10
+        ).year_breakdown[0]
+        assert row.total_tax == pytest.approx(3_600)
+        assert row.effective_tax_rate == pytest.approx(2_400 / 20_000)
 
     @pytest.mark.parametrize("holdings", [False, True])
     def test_policyengine_rate_stays_below_the_top_of_the_scale(self, holdings):
@@ -536,6 +543,32 @@ class TestEmptyPortfolio:
     def test_pension_that_covers_spending_succeeds(self):
         for balance in (0, 0.01):
             _, result = self._run(balance, pension_annual=40_000)
+            assert result.success_rate == 1
+            assert result.median_depletion_age is None
+
+    def test_two_cents_short_fails(self):
+        for balance in (0, 0.01):
+            simulator, _ = self._run(balance, pension_annual=39_999.98)
+            np.testing.assert_array_equal(simulator._failure_year, 1)
+
+    @settings(max_examples=15)
+    @example(benefit=2_000, spouse_benefit=1_000)
+    @example(benefit=1_700, spouse_benefit=800)
+    @given(benefit=st.integers(500, 3_500), spouse_benefit=st.integers(500, 3_500))
+    def test_benefits_that_add_up_to_spending_succeed(self, benefit, spouse_benefit):
+        # Each figure grows with inflation, so their sum can round differently.
+        for balance in (0, 0.01):
+            _, result = self._run(
+                balance,
+                current_age=67,
+                max_age=77,
+                annual_spending=12 * (benefit + spouse_benefit),
+                inflation_rate=0.025,
+                filing_status="married_filing_jointly",
+                social_security_monthly=benefit,
+                has_spouse=True,
+                spouse=SpouseInput(age=67, social_security_monthly=spouse_benefit),
+            )
             assert result.success_rate == 1
             assert result.median_depletion_age is None
 

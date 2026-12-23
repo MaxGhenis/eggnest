@@ -1,7 +1,17 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { useComparisonContext } from "../../contexts/ComparisonContext";
+import { useScenarioContext } from "../../contexts/ScenarioContext";
+import { useSimulationContext } from "../../contexts/SimulationContext";
 import type { SimulationResult } from "../../lib/api";
-import { TaxSummary, YearBreakdownTable, YearDetailPanel } from "./ResultsPanel";
+import { DEFAULT_ANNUITY, DEFAULT_PARAMS } from "../../lib/constants";
+import { ResultsPanel, TaxSummary, YearBreakdownTable, YearDetailPanel } from "./ResultsPanel";
+
+vi.mock("../../contexts/ComparisonContext", () => ({ useComparisonContext: vi.fn() }));
+vi.mock("../../contexts/ScenarioContext", () => ({ useScenarioContext: vi.fn() }));
+vi.mock("../../contexts/SimulationContext", () => ({ useSimulationContext: vi.fn() }));
+// Leave out the Plotly chart, which these tests don't cover.
+vi.mock("next/dynamic", () => ({ default: () => function Chart() { return null; } }));
 
 const result = {
   total_withdrawn_median: 900_000,
@@ -51,5 +61,43 @@ describe("Yearly tax rate", () => {
 
     expect(screen.getByText("Tax rate", { selector: "th" })).toBeInTheDocument();
     expect(screen.getByText("Tax rate is tax as a share of income plus withdrawals.")).toBeInTheDocument();
+  });
+});
+
+describe("Withdrawal rate", () => {
+  function renderPanel(balance: number, rate: number) {
+    const path = [balance, 0];
+    const panelResult = {
+      ...result,
+      success_rate: 0,
+      median_final_value: 0,
+      percentiles: { p5: 0, p25: 0, p50: 0, p75: 0, p95: 0 },
+      percentile_paths: { p5: path, p25: path, p50: path, p75: path, p95: path },
+      initial_withdrawal_rate: rate,
+      year_breakdown: [],
+    };
+    vi.mocked(useSimulationContext).mockReturnValue({
+      params: DEFAULT_PARAMS,
+      annuity: DEFAULT_ANNUITY,
+      simulation: { result: panelResult, annuityResult: null, selectedYearIndex: null, setSelectedYearIndex: vi.fn() },
+    } as unknown as ReturnType<typeof useSimulationContext>);
+    vi.mocked(useScenarioContext).mockReturnValue({ linkCopied: false } as ReturnType<typeof useScenarioContext>);
+    vi.mocked(useComparisonContext).mockReturnValue({
+      selectedCompareStates: [], birthYear: 1960, piaMonthly: 0,
+    } as unknown as ReturnType<typeof useComparisonContext>);
+    render(<ResultsPanel onEditInputs={() => {}} onWhatIf={() => {}} />);
+    return screen.getByText("Withdrawal rate").nextSibling;
+  }
+
+  it("shows a dash when there is no starting portfolio", () => {
+    expect(renderPanel(0, 0)).toHaveTextContent(/^—$/);
+    expect(screen.getByText("No starting portfolio")).toBeInTheDocument();
+    expect(screen.queryByText("From portfolio in year 1")).not.toBeInTheDocument();
+  });
+
+  it.each([[0.01, 0, "0.0%"], [500_000, 4.2, "4.2%"]])("shows the rate for a balance of %s", (balance, rate, text) => {
+    expect(renderPanel(balance, rate)).toHaveTextContent(text);
+    expect(screen.getByText("From portfolio in year 1")).toBeInTheDocument();
+    expect(screen.queryByText("No starting portfolio")).not.toBeInTheDocument();
   });
 });
