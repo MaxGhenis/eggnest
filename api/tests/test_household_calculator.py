@@ -407,3 +407,102 @@ class TestCompareEndpoint:
         assert data["tax_change"] > 0
         # But also higher net income
         assert data["net_income_change"] > 0
+
+
+def _two_earner_grid(state, wages, **grid):
+    """A couple with an 8-year-old; the second earner's wages vary."""
+    response = client.post(
+        "/compare-earnings-grid",
+        json={
+            "base_input": {
+                "state": state,
+                "people": [
+                    {"age": 40, "employment_income": wages},
+                    {"age": 38, "is_tax_unit_spouse": True},
+                    {"age": 8},
+                ],
+            },
+            "person_index": 1,
+            **grid,
+        },
+    )
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_each_california_worker_gets_a_calworks_disregard():
+    """PolicyEngine-US dropped CalWORKs to zero at $8,000 and $11,000 here.
+
+    Its 32-bit sum of the couple's earnings differed from the exact one by a
+    fraction of a cent, so it took one $450 disregard instead of two.
+    """
+    grid = _two_earner_grid("CA", 20_000, income_min=7_000, income_max=14_000)
+
+    # The last step, off the program, is the law's own.
+    assert [row["benefits"].get("tanf", 0) for row in grid["rows"]] == pytest.approx(
+        [4_200, 3_700, 3_200, 2_700, 2_200, 1_700, 0, 0], abs=1
+    )
+    assert [cliff["from_income"] for cliff in grid["cliffs"]] == [12_000]
+
+
+@pytest.mark.parametrize("wages", [10_000, 15_100, 22_345.67])
+def test_calworks_never_rises_with_wages_or_comes_back(wages):
+    grid = _two_earner_grid("CA", wages, income_min=6_000, income_max=30_000)
+    grants = [row["benefits"].get("tanf", 0) for row in grid["rows"]]
+
+    assert grants[0] > 0
+    assert grants == sorted(grants, reverse=True)
+
+
+def test_calworks_counts_unearned_income():
+    """The correction keeps income other than wages in the test."""
+    base = {
+        "state": "CA",
+        "people": [{"age": 40, "employment_income": 6_000}, {"age": 8}],
+    }
+    grants = []
+    for dividends in (0, 3_000, 60_000):
+        base["people"][0]["investment_income"] = dividends
+        response = client.post("/calculate-household", json=base)
+        assert response.status_code == 200
+        grants.append(response.json()["benefits"].get("tanf", 0))
+
+    assert grants[0] > grants[1] > grants[2] == 0
+
+
+ADULT = {"age": 35, "employment_income": 30_000}
+
+
+@pytest.mark.parametrize(
+    ("people", "head", "filing_status"),
+    [
+        ([{"age": 6}, ADULT], 1, "head_of_household"),
+        ([{"age": 17, "employment_income": 3_000}], 0, "single"),
+        ([{"age": 33, "is_tax_unit_spouse": True}, ADULT], 1, "married_filing_jointly"),
+        ([{"age": 25, "is_tax_unit_dependent": True}, ADULT], 1, "head_of_household"),
+        ([{"age": 6}, {"age": 33, "is_tax_unit_spouse": True}], 1, "head_of_household"),
+    ],
+)
+def test_the_order_people_are_listed_in_does_not_matter(people, head, filing_status):
+    """A child or a spouse listed first, with no head named, used to be a 500."""
+    household = {"state": "TX", "people": people}
+    parsed = HouseholdInput.model_validate(household)
+    assert [person.is_tax_unit_head for person in parsed.people] == [
+        i == head for i in range(len(people))
+    ]
+    assert parsed.filing_status == filing_status
+
+    result = client.post("/calculate-household", json=household)
+    # The head first, and named: the request that always worked.
+    named = [{**people[head], "is_tax_unit_head": True}]
+    named[0].pop("is_tax_unit_spouse", None)
+    named += [person for i, person in enumerate(people) if i != head]
+    expected = client.post("/calculate-household", json={**household, "people": named})
+
+    assert result.status_code == expected.status_code == 200
+    assert result.json()["net_income"] == pytest.approx(
+        expected.json()["net_income"], abs=0.01
+    )
+    assert result.json()["marginal_tax_rate"] == pytest.approx(
+        expected.json()["marginal_tax_rate"], abs=1e-4
+    )

@@ -340,6 +340,31 @@ def test_the_largest_accepted_household_is_calculated():
     assert rate == pytest.approx(0.37 + 0.133 + 0.013 + 0.0235, abs=0.01)
 
 
+@pytest.mark.parametrize("state", ["DC", "NM", "GA"])
+def test_large_capital_gains_report_no_false_cliffs(state):
+    """From $67.1 million of gains, wages used to flip the itemizing choice."""
+    response = client.post(
+        "/compare-earnings-grid",
+        json={
+            "base_input": {
+                "state": state,
+                "people": [
+                    {"age": 45, "capital_gains": MAX_ANNUAL_AMOUNT - 12_000},
+                    {"age": 45, "is_tax_unit_spouse": True},
+                ],
+            },
+            # In New Mexico and Georgia, SNAP starts at $12,000 of wages.
+            "income_max": 11_000,
+            "step": 1_000,
+        },
+    )
+
+    assert response.status_code == 200
+    rates = [row["effective_marginal_rate"] for row in response.json()["rows"][1:]]
+    assert all(0.4 < rate < 0.9 for rate in rates)
+    assert response.json()["cliffs"] == []
+
+
 @pytest.mark.parametrize(
     "path", ["/calculate-household", "/household/resources", "/core/simulate"]
 )
@@ -359,7 +384,7 @@ def test_household_income_is_capped_in_total(path):
     response = client.post(path, json=body)
 
     assert response.status_code == 422
-    assert "cannot total more than $100,000,000 a year" in response.text
+    assert "cannot total more than $25,000,000 a year" in response.text
 
 
 @pytest.mark.parametrize(
@@ -368,11 +393,11 @@ def test_household_income_is_capped_in_total(path):
         # At $10 billion, $1 of wages used to report a $543 cliff.
         (
             {"income_min": 9_999_999_488, "income_max": 9_999_999_489, "step": 1},
-            "less than or equal to 100000000",
+            "less than or equal to 25000000",
         ),
         (
-            {"income_min": 99_999_998, "income_max": 99_999_999, "step": 1},
-            "at least $1,000.00 apart",
+            {"income_min": 24_999_999, "income_max": 25_000_000, "step": 1},
+            "at least $250.00 apart",
         ),
         # The last row, not the step, is what is too close.
         (

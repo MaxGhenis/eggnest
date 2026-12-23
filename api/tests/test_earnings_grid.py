@@ -9,7 +9,7 @@ property strategies draw:
 5. A grid lists at most 501 rows. For whole-cent inputs, it is rejected exactly
    when it would list more.
 The input model accepts such a grid exactly when the household's total stays
-within $100 million and every pair of levels is far enough apart to compare.
+within $25 million and every pair of levels is far enough apart to compare.
 """
 
 import math
@@ -133,20 +133,20 @@ def test_accepted_grids_list_at_most_the_limit(income_min, span, step):
 @example(min_cents=0, step_cents=99, n_steps=3, tail_cents=0, other_cents=0)
 @example(min_cents=0, step_cents=100_000, n_steps=2, tail_cents=1, other_cents=0)
 @example(
-    min_cents=0, step_cents=100_000, n_steps=1, tail_cents=0, other_cents=9_999_900_000
+    min_cents=0, step_cents=100_000, n_steps=1, tail_cents=0, other_cents=2_499_900_000
 )
 @example(
-    min_cents=0, step_cents=99_999, n_steps=1, tail_cents=0, other_cents=9_999_900_001
+    min_cents=0, step_cents=24_999, n_steps=1, tail_cents=0, other_cents=2_499_975_001
 )
 @example(
-    min_cents=0, step_cents=100_000, n_steps=1, tail_cents=0, other_cents=9_999_900_001
+    min_cents=0, step_cents=100_000, n_steps=1, tail_cents=0, other_cents=2_499_900_001
 )
 @given(
-    min_cents=st.integers(0, 10_000_000_000),
+    min_cents=st.integers(0, 2_500_000_000),
     step_cents=st.integers(1, 1_000_000),
     n_steps=st.integers(0, 20),
     tail_cents=st.integers(0, 1_000_000),
-    other_cents=st.integers(0, 10_000_000_000),
+    other_cents=st.integers(0, 2_500_000_000),
 )
 def test_the_model_accepts_exactly_the_grids_it_can_compare(
     min_cents, step_cents, n_steps, tail_cents, other_cents
@@ -229,7 +229,7 @@ def test_limit_includes_the_income_max_row():
 
 @pytest.mark.parametrize(
     ("income_max", "step"),
-    [(1.0, 5e-324), (1e8, 1e-302)],
+    [(1.0, 5e-324), (1e7, 1e-302)],
 )
 def test_unbounded_grids_fail_validation(income_max, step):
     # A non-finite step count used to raise OverflowError (a 500), not a 422.

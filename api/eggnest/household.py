@@ -86,6 +86,28 @@ def _parameter_list(sim: Simulation, path: str, year: int) -> list[str]:
     return list(node)
 
 
+def _set_calworks_countable_income(sim: Simulation, year: int) -> None:
+    """Give each California worker their own CalWORKs earnings disregard.
+
+    The law takes $450 a month from each employed person's earnings (Cal. Welf.
+    & Inst. Code 11450.12(a)(1)). PolicyEngine-US 2.145.6 and 2.239.25 take one
+    $450 for the whole family if its earnings differ from the sum of its
+    members' earnings. They compare the two exactly, and one of them has been
+    rounded to a 32-bit float, so many couples who both work lost the second
+    disregard, and some their whole grant. Eggnest enters earnings person by
+    person, so the sum over people is always the right one.
+    """
+    countable = sum(
+        _sum(sim, variable, year)
+        for variable in (
+            "ca_tanf_earned_income_after_disregard_person",
+            "ca_tanf_db_unearned_income",
+            "ca_tanf_other_unearned_income",
+        )
+    )
+    sim.set_input("ca_tanf_countable_income_applicant", year, [countable])
+
+
 def _add_nonzero(values: dict[str, float], key: str, value: float) -> None:
     if abs(value) > CENT:
         values[key] = values.get(key, 0.0) + value
@@ -208,11 +230,6 @@ class HouseholdCalculator:
 
             people[person_id] = person_data
 
-        # If no explicit head, set the first adult as head
-        if not head_id and members:
-            head_id = members[0]
-            people[head_id]["is_tax_unit_head"] = {year: True}
-
         # Build tax unit
         tax_unit = {
             "members": tax_unit_members,
@@ -290,6 +307,8 @@ class HouseholdCalculator:
         """Taxes, benefits and net income, without the marginal tax rate."""
         year = household.year
         sim = Simulation(situation=self._build_situation(household))
+        if household.state == "CA":
+            _set_calworks_countable_income(sim, year)
 
         total_income = household.total_income
 
