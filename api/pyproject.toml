@@ -27,6 +27,10 @@ dependencies = [
     "pandas>=2.0.0",
     "scipy>=1.10.0",
     "httpx>=0.26.0",
+    # From 3.37.2, core builds only the parameters a calculation reads. Before,
+    # it built the whole tree for every month of every simulated year, and the
+    # default US simulation ran past Modal's 15-minute limit.
+    "policyengine-core>=3.37.2",
     "policyengine-us>=2.145.6",
     "policyengine-uk-compiled>=0.20.0",
     # CLI dependencies
