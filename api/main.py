@@ -51,6 +51,7 @@ from eggnest.models import (
     WithdrawalStrategyComparisonInput,
     WithdrawalStrategyComparisonResult,
 )
+from eggnest.models_uk import UKSimulationInput
 from eggnest.mortality import calculate_survival_curve, interpolate_mortality_rate
 from eggnest.programs import list_programs
 from eggnest.returns import get_historical_stats
@@ -708,7 +709,6 @@ def run_core_simulation_endpoint(scenario: EngineScenario):
     from eggnest.core.router import run_core_scenario
     from eggnest.drawdown_uk import DrawdownEngineUnavailable
     from eggnest.models import HouseholdInput, SimulationInput
-    from eggnest.models_uk import UKSimulationInput
     from eggnest.models_uk_drawdown import UKDrawdownYearInput
     from eggnest.models_us_drawdown import USDrawdownYearInput
 
@@ -750,7 +750,6 @@ def run_core_simulation_endpoint(scenario: EngineScenario):
 def create_core_job(scenario: EngineScenario):
     """Start a stable core engine scenario as a background job."""
     from eggnest.models import HouseholdInput, SimulationInput
-    from eggnest.models_uk import UKSimulationInput
     from eggnest.models_uk_drawdown import UKDrawdownYearInput
     from eggnest.models_us_drawdown import USDrawdownYearInput
 
@@ -793,7 +792,7 @@ def get_core_job(job_id: str):
 
 
 @app.post("/simulate-uk", response_model=None)
-def run_uk_simulation_endpoint(params: dict):
+def run_uk_simulation_endpoint(params: UKSimulationInput):
     """Run a UK Monte Carlo retirement simulation (ISA/SIPP/GIA + State Pension).
 
     UK income tax, NI, and dividend tax are computed per-sim via
@@ -805,34 +804,30 @@ def run_uk_simulation_endpoint(params: dict):
         extract_uk_simulation_result,
         run_uk_retirement,
     )
-    from eggnest.models_uk import UKSimulationInput
 
-    parsed = UKSimulationInput.model_validate(params)
-    if parsed.n_simulations > settings.max_n_simulations:
+    if params.n_simulations > settings.max_n_simulations:
         raise HTTPException(
             status_code=400,
             detail=f"n_simulations cannot exceed {settings.max_n_simulations}",
         )
-    core_result = run_uk_retirement(parsed)
+    core_result = run_uk_retirement(params)
     result = extract_uk_simulation_result(core_result)
     return result.model_dump()
 
 
 @app.post("/simulate-uk/stream")
-async def run_uk_simulation_stream(params: dict):
+async def run_uk_simulation_stream(params: UKSimulationInput):
     """UK simulation with SSE progress streaming."""
-    from eggnest.models_uk import UKSimulationInput
     from eggnest.simulation_uk import run_uk_simulation_with_progress
 
-    parsed = UKSimulationInput.model_validate(params)
-    if parsed.n_simulations > settings.max_n_simulations:
+    if params.n_simulations > settings.max_n_simulations:
         raise HTTPException(
             status_code=400,
             detail=f"n_simulations cannot exceed {settings.max_n_simulations}",
         )
 
     def generate():
-        for event in run_uk_simulation_with_progress(parsed):
+        for event in run_uk_simulation_with_progress(params):
             yield f"data: {json.dumps(event)}\n\n"
 
     return StreamingResponse(

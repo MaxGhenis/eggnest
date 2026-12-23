@@ -640,3 +640,69 @@ def test_a_household_that_names_no_head_gets_one(people, head, filing_status):
     assert result.json()["marginal_tax_rate"] == pytest.approx(
         expected.json()["marginal_tax_rate"], abs=1e-4
     )
+
+
+@pytest.mark.parametrize(
+    "roles",
+    [
+        {"is_tax_unit_spouse": True, "is_tax_unit_dependent": True},
+        {"is_tax_unit_head": True, "is_tax_unit_dependent": True},
+        {"is_tax_unit_head": True, "is_tax_unit_spouse": True},
+    ],
+)
+def test_a_person_cannot_hold_two_roles(roles):
+    """Two 40-year-olds, both spouse and dependent, kept $55,410.00 or
+    $55,272.50 in Texas by the order they were listed in."""
+    adult = {"age": 40, "employment_income": 30_000}
+    people = [{**adult, **roles}, {**adult, "is_tax_unit_dependent": True}]
+    for listed in (people, people[::-1]):
+        response = client.post(
+            "/calculate-household", json={"state": "TX", "people": listed}
+        )
+        assert response.status_code == 422
+        assert "only one of tax unit head, spouse and dependent" in response.text
+
+
+dependents = st.builds(
+    PersonInput,
+    age=st.integers(16, 18),
+    is_tax_unit_dependent=st.just(True),
+    **{
+        kind: st.sampled_from([0, 10_000, 20_000])
+        for kind in (
+            "employment_income",
+            "self_employment_income",
+            "social_security",
+            "pension_income",
+            "investment_income",
+            "capital_gains",
+        )
+    },
+)
+
+
+@given(st.lists(dependents, min_size=2, max_size=4), st.randoms())
+def test_the_head_does_not_depend_on_the_order_people_are_listed_in(people, random):
+    shuffled = random.sample(people, len(people))
+
+    def head(listed):
+        household = HouseholdInput(state="NY", people=listed)
+        (chosen,) = [person for person in household.people if person.is_tax_unit_head]
+        return chosen
+
+    assert head(people) == head(shuffled)
+
+
+def test_tied_dependents_get_one_answer_in_either_order():
+    """The first listed used to become head: $40,849.69 or $40,906.21."""
+    people = [
+        {"age": 18, "employment_income": 20_000},
+        {"age": 18, "self_employment_income": 20_000},
+    ]
+    results = [
+        client.post(
+            "/calculate-household", json={"state": "NY", "people": listed}
+        ).json()["net_income"]
+        for listed in (people, people[::-1])
+    ]
+    assert results[0] == pytest.approx(results[1], abs=0.01)

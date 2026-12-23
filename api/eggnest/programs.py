@@ -70,6 +70,7 @@ PROGRAMS: list[ProgramSpec] = [
             "Policy logic is delegated to PolicyEngine-US.",
             "Current household surface captures annual income and the benefits PolicyEngine-US models; detailed monthly expenses are not yet modeled.",
             "Health coverage is excluded from net income.",
+            "PolicyEngine-US holds amounts as 32-bit floats, which put $400,000 up to 2 cents off and $25 million up to $1 off, so an income that close to a threshold can land on the wrong side of it.",
             "The household input has no county, so PolicyEngine-US places the household in the alphabetically first county in its state (for example Albany County, NY, or Alameda County, CA); county- and city-specific rules are that county's, so New York City income tax and city wage taxes such as Philadelphia's do not apply.",
         ],
     ),

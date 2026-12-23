@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .citations import Citation
 from .constants import STATE_FIPS
+from .models import MAX_ANNUAL_AMOUNT
 from .money import Money, cents
 from .rmd import RMD_START_AGE, calculate_rmd
 
@@ -40,6 +41,10 @@ MEDICARE_PREMIUM_LAG_YEARS = 2
 # (26 CFR 1.401(a)(9)-5(c)(2), -9; IRS Publication 590-B).
 JOINT_TABLE_AGE_GAP = 10
 
+# The most for one amount, such as a balance. MAX_ANNUAL_AMOUNT caps the year's
+# income in total, with the draw: PolicyEngine's 32-bit floats are $4 or more
+# apart above $33.5 million, which the bands took for changes of rate. The sweep
+# reaches 125% of the draw, so PolicyEngine sees $31.25 million at most.
 _MAX_DOLLARS = 100_000_000.0
 
 
@@ -248,7 +253,35 @@ class USDrawdownYearInput(BaseModel):
                 f"draw_amount (${self.draw_amount:,.2f}) exceeds the "
                 f"{self.draw_source} balance{after} (${balance:,.2f})"
             )
+        if self._income_cents() > cents(MAX_ANNUAL_AMOUNT):
+            raise ValueError(
+                "household income, with withdrawals, Roth conversions and the draw, "
+                f"cannot total more than ${MAX_ANNUAL_AMOUNT:,} for the year"
+            )
         return self
+
+    def _income_cents(self) -> int:
+        """The year's income as PolicyEngine-US counts it, in whole cents: all of
+        a retirement account's draw, the gain on a sale, none of a cash draw."""
+        counted_share = {"taxable": self.taxable_gain_share, "cash": 0.0}.get(
+            self.draw_source, 1.0
+        )
+        amounts = [
+            self.taxable_interest,
+            self.tax_exempt_interest,
+            self.dividends,
+            self.draw_amount * counted_share,
+        ]
+        for _, person in self.people:
+            amounts += [
+                person.social_security,
+                person.pension_income,
+                person.government_pension_income,
+                person.earnings,
+                person.other_traditional_withdrawals,
+                person.roth_conversion,
+            ]
+        return sum(cents(amount) for amount in amounts)
 
     def person(self, who: USDrawdownOwner) -> USDrawdownPerson:
         if who == "spouse":

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .money import SimulatedAmount
 
 UKAccountType = Literal["isa", "sipp", "gia"]
 UKReturnSource = Literal[
@@ -33,6 +35,8 @@ UKRegion = Literal[
 class UKSimulationInput(BaseModel):
     """Input parameters for a UK retirement simulation."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     # Demographics
     current_age: int = Field(ge=18, le=100)
     max_age: int = Field(ge=25, le=120)
@@ -40,17 +44,16 @@ class UKSimulationInput(BaseModel):
     region: UKRegion = "London"
 
     # Accounts (GBP)
-    isa_balance: float = Field(ge=0.0, default=0.0)
-    sipp_balance: float = Field(ge=0.0, default=0.0)
-    gia_balance: float = Field(ge=0.0, default=0.0)
+    isa_balance: SimulatedAmount = Field(default=0.0)
+    sipp_balance: SimulatedAmount = Field(default=0.0)
+    gia_balance: SimulatedAmount = Field(default=0.0)
 
     # Spending
-    annual_spending: float = Field(ge=0.0)
+    annual_spending: SimulatedAmount
     spending_mode: Literal["real", "nominal"] = "real"
 
     # Income sources (annual, GBP)
-    state_pension_annual: float = Field(
-        ge=0.0,
+    state_pension_annual: SimulatedAmount = Field(
         default=12547.60,
         description=(
             "Annual State Pension. Default: the full new State Pension for "
@@ -58,8 +61,7 @@ class UKSimulationInput(BaseModel):
         ),
     )
     state_pension_start_age: int = Field(ge=55, le=75, default=67)
-    employment_income: float = Field(
-        ge=0.0,
+    employment_income: SimulatedAmount = Field(
         default=0.0,
         description=(
             "Gross employment earnings. If earnings_model='stochastic', this "
@@ -156,7 +158,7 @@ class UKSimulationInput(BaseModel):
 
     # Monte Carlo controls
     n_simulations: int = Field(ge=100, le=50000, default=5000)
-    random_seed: int = Field(default=42)
+    random_seed: int = Field(ge=0, default=42)
     include_mortality: bool = True
 
     @model_validator(mode="after")

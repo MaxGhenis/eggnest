@@ -903,6 +903,34 @@ export const OLDEST_BIRTH_YEAR = 1906;
 /** 65 at the end of 2026, the youngest the calculator covers. */
 export const YOUNGEST_BIRTH_YEAR = 1961;
 const LARGEST_AMOUNT = 100_000_000;
+/** The API's limit on a year's income with the draw (models.py MAX_ANNUAL_AMOUNT). */
+const LARGEST_INCOME = 25_000_000;
+
+/**
+ * The year's income as the API's limit counts it, in whole cents: all of a
+ * retirement account's draw, the gain on a sale, none of a cash draw
+ * (models_us_drawdown.py _income_cents).
+ */
+function incomePennies(inputs: USDrawdownYearInput): number {
+  const { draw_source: source, draw_amount: draw } = inputs;
+  const counted =
+    source === "cash" ? 0 : source === "taxable" ? draw * inputs.taxable_gain_share : draw;
+  const people = inputs.spouse ? [inputs.you, inputs.spouse] : [inputs.you];
+  return [
+    inputs.taxable_interest,
+    inputs.tax_exempt_interest,
+    inputs.dividends,
+    counted,
+    ...people.flatMap((person) => [
+      person.social_security,
+      person.pension_income,
+      person.government_pension_income,
+      person.earnings,
+      person.other_traditional_withdrawals,
+      person.roth_conversion,
+    ]),
+  ].reduce((sum, amount) => sum + pennies(amount), 0);
+}
 
 /** What stops the calculation running, in words someone can act on. */
 export function inputProblem(inputs: USDrawdownYearInput): string | null {
@@ -939,6 +967,9 @@ export function inputProblem(inputs: USDrawdownYearInput): string | null {
     if (taken > pennies(person.traditional_balance)) {
       return `${whose === "your" ? "Your" : "Your spouse’s"} other traditional withdrawals and Roth conversion add up to more than ${whose === "your" ? "your" : "their"} traditional balance. Enter a balance that covers them.`;
     }
+  }
+  if (incomePennies(inputs) > pennies(LARGEST_INCOME)) {
+    return "We can’t work out a year with more than $25 million of income, counting withdrawals, Roth conversions and the draw. Enter less.";
   }
   return null;
 }

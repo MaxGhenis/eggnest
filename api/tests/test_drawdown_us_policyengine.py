@@ -152,6 +152,28 @@ def test_federal_tax_matches_2026_law_worked_by_hand(
     assert arrays.state_income_tax[0] == 0.0  # Texas has no income tax.
 
 
+def test_the_largest_income_has_no_false_bands():
+    """Above $33.5 million PolicyEngine-US's floats are $4 or more apart, and a
+    $35 million Texas pension came back with 1,875 bands of rounding. At the
+    $25 million cap every dollar pays the 37% top rate and no more: a pension
+    isn't wages or investment income, so neither Medicare's extra taxes nor a
+    Texas income tax applies."""
+    inputs = USDrawdownYearInput.model_validate(
+        {
+            "state": "TX",
+            "you": {
+                "birth_year": 1955,
+                "pension_income": 24_900_000.0,
+                "traditional_balance": 1_000_000.0,
+            },
+            "draw_amount": 100_000.0,
+        }
+    )
+    result = run_us_drawdown_year(inputs)
+    assert len(result.bands) == 1
+    assert result.next_1000.tax_rate == pytest.approx(0.37, abs=0.005)
+
+
 def test_medicare_steps_follow_projected_2028_lines_and_amounts():
     """Once all $20,400 of taxable Social Security counts, Medicare income is
     the draw plus $20,400, so it reaches $115,001 at a draw of $94,601 and
