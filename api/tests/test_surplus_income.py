@@ -138,6 +138,19 @@ class TestSurplusDividends:
         np.testing.assert_allclose(seen[0].total("wages"), wages)
         np.testing.assert_allclose(seen[0].total("long_term_gains"), 0)
 
+    @pytest.mark.parametrize("portfolio", [{}, {"holdings": [taxable(100)]}])
+    def test_the_worked_case_in_the_appendix(self, portfolio):
+        # $100 of wages pays for $90 of spending and $5 of tax, so the $2
+        # dividend goes back and nothing leaves the $100.
+        simulator = make_simulator(
+            0.02,
+            **{"initial_capital": 100, **portfolio},
+            employment_income=100,
+            annual_spending=90,
+            max_age=61,
+        )
+        assert closing_balances(run(simulator, wages=0.05)) == pytest.approx([102])
+
     def test_each_holding_gets_its_share_of_what_it_paid(self):
         # Dividends of $600 and $1,600. Spending takes $1,100, half of them.
         simulator = make_simulator(

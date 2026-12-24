@@ -154,7 +154,7 @@ The simulator runs {eval}`r.n_simulations` independent paths, each representing 
 5. **Check mortality** using Eggnest's embedded annual death probabilities for each person's age and sex
 6. **Record outcome**: Track whether portfolio depleted before death
 
-A path fails in the first year that it ends with no balance after using or needing the portfolio. At the end of each year, a balance under half a cent counts as $0: it is a rounding error, not money. Small balances in several holdings that add up to more than that move to the largest holding, so no real cent is lost. Someone who starts with no savings succeeds only while other income leaves nothing for a portfolio to pay. Income and its tax continue after the portfolio runs out.
+A path fails in the first year that it ends with no balance after using or needing the portfolio. At the end of each year, a balance under half a cent counts as $0: it is a rounding error, not money. The rule applies to each holding, which is all of one fund in one account type. There are at most 20, so it never clears as much as ten cents in a year. Someone who starts with no savings succeeds only while other income leaves nothing for a portfolio to pay. Income and its tax continue after the portfolio runs out.
 
 Returns are modeled as log-normal with parameters calibrated to historical data {cite:p}`shiller2015,damodaran2024`:
 
@@ -179,6 +179,8 @@ Unlike traditional simulators that model a single portfolio balance, Eggnest tra
 - Treasury
 
 Each fund has distinct expected return, dividend yield, and volatility characteristics.
+
+Holdings of the same fund in the same account type count as one, and the simulator keeps them in a fixed order. So neither the order in which someone lists their holdings nor how they split them changes any result.
 
 ### Withdrawal Strategies
 
@@ -325,7 +327,7 @@ For the reference case at age 75 with ${eval}`f"{r.rmd_example.traditional_balan
 
 {eval}`r.rmd_example.calculation`
 
-RMDs are **mandatory** regardless of the withdrawal strategy. When an RMD exceeds the amount needed for spending, the excess is taxed but not spent. The simulator taxes the full distribution and puts the excess into the taxable holdings, in proportion to their balances. If they are all empty, the first one takes it. A portfolio with no taxable holding gets a new one, in the same fund as its first traditional holding.
+RMDs are **mandatory** regardless of the withdrawal strategy. When an RMD exceeds the amount needed for spending, the excess is taxed but not spent. The simulator taxes the full distribution and puts the excess into taxable holdings of the same funds that it came out of, in proportion. If 80% of the RMD came out of VT, 80% of the excess goes into a taxable holding of VT. A portfolio without that holding gets a new one.
 
 RMDs follow the primary person's age and starting age while they live, then the surviving spouse's. Two limits apply:
 
@@ -336,7 +338,7 @@ RMDs follow the primary person's age and starting age while they live, then the 
 
 Guaranteed income (wages, Social Security, pensions and annuities) pays for spending first, then taxable dividends, then withdrawals. Dividends that spending doesn't use go back to the holdings that paid them. Guaranteed income beyond spending pays the year's tax before the portfolio does. What is left after that stays outside the portfolio, because the simulator doesn't model saving from income. The portfolio therefore pays $\max(0, \text{Spending} + \text{Tax} - \text{Guaranteed income})$, from dividends and withdrawals.
 
-The part of the tax that the portfolio pays leaves it as a withdrawal, so the full excess goes back. Apart from market growth, each year balances to within half a cent:
+The part of the tax that the portfolio pays leaves it as a withdrawal, so the full excess goes back. Apart from market growth, each year balances to within half a cent for each holding:
 
 $$\text{Closing} = \text{Opening} - \text{Withdrawn} + \text{Reinvested}$$
 
@@ -347,6 +349,23 @@ The simulator doesn't track cost basis, and taxes every taxable withdrawal as a 
 The simulator taxes pensions and annuity payments, for the primary person and the spouse, as PolicyEngine-US's `taxable_private_pension_income`. The one-year US drawdown calculator uses the same input. They count toward the taxable share of Social Security, and each state gives them the relief it gives private pensions. A pension stops being income and being taxed when its owner dies, and an annuity does when nobody in the household is alive.
 
 **The simulator taxes annuity payments in full.** A payment from an annuity bought inside a traditional IRA or 401(k) is fully taxable. One bought with after-tax money is partly a return of that money, which isn't taxed again. The inputs ask for the monthly payment but not the price, so the untaxed part can't be worked out. Taxing it all needs no made-up price, and it matches how the simulator treats taxable withdrawals, which it taxes with no allowance for what was paid.
+
+### Annuity comparison
+
+The simulator runs the plan twice, with its annuity and without it, through the same markets and deaths. On each path it then compares two totals over the plan's years:
+
+- **Portfolio**: withdrawals after tax, in the plan without the annuity
+- **Annuity**: what the annuity pays, before tax
+
+| Type | Pays |
+|------|------|
+| Life only | While the primary person lives |
+| Life with guarantee | While the primary person lives, and until the guarantee ends |
+| Fixed period | For the period, whether or not anyone is alive |
+
+Guaranteed payments after a death go to the estate. They count here, though they aren't the household's income in the plan's own results. The guaranteed total is a separate figure. It covers only the plan's years, and a life-only annuity has none.
+
+The comparison leaves out the annuity's price, the tax on its payments, and any savings left over.
 
 ### Mortality Modeling
 
@@ -453,7 +472,7 @@ This aligns with the "4% rule" literature {cite:p}`bengen1994,finke2013`, though
 
 5. **PolicyEngine limitations**: While comprehensive, PolicyEngine may not capture every tax provision perfectly.
 
-6. **Annuities bought with after-tax money**: The simulator taxes every annuity payment in full, which overstates tax on these. The annuity comparison also shows the guaranteed total before tax beside withdrawals after tax, and leaves out the annuity's price.
+6. **Annuities bought with after-tax money**: The simulator taxes every annuity payment in full, which overstates tax on these. The annuity comparison sets payments before tax against withdrawals after tax, which favors the annuity. It also leaves out the annuity's price.
 
 7. **Pensions**: Every pension is taxed as a private one, so a government pension misses the extra relief some states give. Any part that returns after-tax contributions is taxed too.
 

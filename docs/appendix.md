@@ -110,74 +110,115 @@ All 50 US states plus DC are supported via PolicyEngine's state tax modules. Sta
 
 ## E. Simulation Algorithm
 
-Pseudocode for the core simulation loop:
+This is what `api/eggnest/simulation.py` and `api/eggnest/holdings.py` do for a plan with a list of holdings. The code works on every path at once, and here each path has its own loop.
 
 ```
-function simulate(params, n_simulations):
-    paths = zeros(n_simulations, n_years + 1)
-    paths[:, 0] = initial_capital
+function simulate(plan):
+    # Holdings of one fund in one account type are one holding, in a fixed
+    # order. Each fund in a traditional account also gets a taxable holding,
+    # empty if the household has none.
+    holdings = merge(plan.holdings)
+    set each holding under $0.005 to $0
 
-    for sim in range(n_simulations):
-        for year in range(n_years):
-            age = current_age + year
-            calendar_year = START_YEAR + year
+    # A price return and a dividend yield for each fund, path and year. Then
+    # who is alive at the start of each year. Everyone is in year 0.
+    price, yield = draw_returns(funds, paths, years)
+    alive = draw_deaths(people, paths, years)
 
-            # Calculate income
-            spending_need = annual_spending
-            other_income = social_security + pension + annuity + employment
-            net_need = max(0, spending_need - other_income - dividends)
+    for each path:
+        for year in 0 .. max_age - current_age - 1:
+            if nobody is alive:
+                leave every balance as it is, and go to the next year
+
+            # The primary holds the accounts while alive, then the spouse
+            holder = primary if alive, otherwise spouse
+            inflation = (1 + inflation_rate) ^ year
+
+            # 1. Income and spending
+            spending = annual_spending * inflation
+            wages = each living person's, until their retirement age
+            social_security = each living person's from their start age,
+                times inflation. Someone who outlives a spouse gets the
+                larger of the two.
+            pensions = each living person's
+            annuity = its payment, if the primary is alive (not for a
+                fixed period) or its guarantee hasn't ended
+            guaranteed = wages + social_security + pensions + annuity
+            dividends = sum of balance * yield over taxable holdings
+
+            # 2. Spending uses guaranteed income, then dividends, then
+            #    withdrawals
+            spare_income = max(0, guaranteed - spending)
             surplus_dividends = max(
-                0, dividends - max(0, spending_need - other_income))
+                0, dividends - max(0, spending - guaranteed))
+            net_need = max(0, spending - guaranteed - dividends)
 
-            # Calculate RMD if applicable
-            # (age is the surviving spouse's once the primary dies)
-            # (75 if born in 1960 or later, otherwise 73; birth_year is
-            # START_YEAR minus that person's age at the start)
-            if age >= rmd_start_age(birth_year):
-                rmd = traditional_balance / rmd_factor(age)
-                rmd = min(rmd, traditional_balance)
-
-            # Determine withdrawals by strategy
-            withdrawals = withdraw_by_strategy(
-                net_need, rmd, strategy, balances)
+            # 3. The required withdrawal. The factor is 0 before the holder's
+            #    start age, which their birth year sets:
+            #    START_YEAR - age at the start of the plan
+            rmd = traditional balance * rmd_factor(holder's age, birth year)
+            take rmd from traditional holdings, by balance
             surplus_rmd = max(0, rmd - net_need)
+            put surplus_rmd into taxable holdings of the funds that rmd came
+                out of, in proportion
 
-            # Calculate taxes using PolicyEngine
-            # Wages, Social Security and pensions belong to each person. The
-            # rest goes to the primary while alive, then to the survivor.
-            # Two people file jointly. A survivor files as single.
-            taxes = calculate_taxes(
-                people=living_members(sim, year),
-                wages=wages,
-                social_security=ss_income,
-                private_pension=pension + annuity,
-                ira=withdrawals.from_iras,             # RMD included
-                workplace_plan=withdrawals.from_plans,  # RMD included
-                long_term_gains=withdrawals.taxable,
-                qualified_dividends=stock_fund_dividends,
-                ordinary_dividends=bond_fund_income,
-                year=calendar_year
-            )
+            # 4. The rest of what spending needs, as far as balances allow
+            spending_draw = withdraw(max(0, net_need - rmd), strategy)
 
-            # Other income left after spending pays tax first
-            tax_from_portfolio = max(
-                0, taxes - max(0, other_income - spending_need))
-            gross_withdrawal = withdrawals.total + tax_from_portfolio
+            # 5. Tax on the year's income, for whoever is alive. Two people
+            #    file jointly. PolicyEngine-US works it out.
+            tax = max(0, policyengine_tax(
+                calendar year = START_YEAR + year,
+                each person's wages, social security and pension,
+                and for the holder:
+                    private pension income      = annuity
+                    traditional withdrawals     = rmd + the traditional part
+                                                  of spending_draw, split
+                                                  into IRAs and workplace
+                                                  plans
+                    long-term gains             = the taxable part of
+                                                  spending_draw
+                    qualified dividends         = stock funds' dividends
+                    ordinary dividends          = bond funds' dividends))
 
-            # Apply returns
-            returns = sample_returns(year)
-            new_balance = (balance - gross_withdrawal + surplus_rmd) * (1 + returns)
-            new_balance += surplus_dividends
+            # 6. Spare income pays tax first, then the portfolio does. No tax
+            #    is worked out on this second withdrawal.
+            tax_need = max(0, tax - spare_income)
+            tax_draw = withdraw(tax_need, strategy)
 
-            # Apply mortality
-            if random() < mortality_prob(age, gender):
-                mark_death(sim, year)
-                break
+            # 7. Growth, on what is left
+            each taxable holding *= 1 + price
+            each other holding *= 1 + price + yield
 
-            paths[sim, year + 1] = new_balance
+            # 8. Unspent dividends join after growth, in the holdings that
+            #    paid them, and pay any tax the rest couldn't
+            add surplus_dividends to taxable holdings, by dividends paid
+            late_draw = withdraw(tax_need - tax_draw, strategy)
+            set each holding under $0.005 to $0
 
-    return compute_statistics(paths)
+            # 9. The year's record
+            withdrawn = rmd + spending_draw + tax_draw + late_draw
+            reinvested = surplus_dividends + surplus_rmd
+            closing = sum of all holdings
+            if closing is 0 and net_need + tax_need is over $0.005:
+                the path fails, if it hasn't failed already
+
+    success_rate = share of paths that never fail
+    every other figure = a median or percentile across paths
+
+
+function withdraw(amount, strategy):
+    # Never more than the balance. Returns what it took.
+    taxable_first:      taxable, then traditional, then Roth
+    traditional_first:  traditional, then taxable, then Roth
+    roth_first:         Roth, then taxable, then traditional
+    pro_rata:           all three, by balance
+    within each of the three, take from its holdings by balance
 ```
+
+**The portfolio pays tax only when other income can't.** Take $100 of savings in a taxable account, $100 of wages, $90 of spending, $2 of dividends and $5 of tax, with flat prices. Wages cover spending and leave $10, which pays the $5. The $2 of dividends goes back into the account, so it closes with $102. The other $5 of wages stays outside, because the simulator has no saving from income.
+
+**A single savings figure** (`initial_capital`) follows the same steps with one taxable balance and three differences. It has no required withdrawals. The stock and bond parts' yields are kept apart for tax. Growth comes before withdrawals: the balance grows by its price return, surplus dividends join it, and then spending and tax come out, as far as it allows.
 
 ## F. Validation
 
