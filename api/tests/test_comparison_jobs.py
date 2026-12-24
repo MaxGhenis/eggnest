@@ -168,11 +168,11 @@ def test_submit_returns_before_any_option_runs(manager, workers):
     status = compare_states(manager, ["TX", "FL"])
 
     assert status.status == "queued"
-    assert option_states(status) == {"CA": "queued", "TX": "queued", "FL": "queued"}
+    assert option_states(status) == {"CA": "queued", "FL": "queued", "TX": "queued"}
     assert status.result is None
     assert FakeSimulator.runs == []
     # One worker each, so they run side by side.
-    assert [p.state for p in workers.spawned.values()] == ["CA", "TX", "FL"]
+    assert [p.state for p in workers.spawned.values()] == ["CA", "FL", "TX"]
 
 
 def test_partial_results_arrive_as_options_finish(manager, workers):
@@ -195,7 +195,7 @@ def test_partial_results_arrive_as_options_finish(manager, workers):
     assert status.status == "succeeded"
     assert status.progress == 1
     assert status.completed_at is not None
-    assert [row.state for row in status.result.results] == ["CA", "TX", "FL"]
+    assert [row.state for row in status.result.results] == ["CA", "FL", "TX"]
 
 
 def test_one_failed_option_keeps_the_others(manager, workers):
@@ -341,6 +341,53 @@ def test_a_comparison_that_lost_an_option_can_run_again(manager, workers):
 def test_a_repeated_option_runs_once(manager, workers):
     compare_states(manager, ["TX", "CA", "TX"])
     assert [p.state for p in workers.spawned.values()] == ["CA", "TX"]
+
+
+@pytest.mark.parametrize(
+    ("comparison", "field", "orders", "rows"),
+    [
+        (
+            STATE_COMPARISON,
+            "compare_states",
+            [["WA", "TX", "FL"], ["fl", "WA", "TX"], ["TX", "CA", "FL", "WA", "TX"]],
+            ["CA", "FL", "TX", "WA"],
+        ),
+        (
+            SS_TIMING_COMPARISON,
+            "claiming_ages",
+            [[70, 62, 67], [62, 67, 70], [67, 70, 62, 70]],
+            [62, 67, 70],
+        ),
+        (
+            ALLOCATION_COMPARISON,
+            "allocations",
+            [[1.0, 0.0, 0.6], [0.6, 1.0, 0.0], [0.0, 0.6, 1.0, 0.6]],
+            [0.0, 0.6, 1.0],
+        ),
+    ],
+    ids=["states", "ages", "mixes"],
+)
+def test_the_order_of_the_options_makes_no_difference(
+    manager, workers, comparison, field, orders, rows
+):
+    """One comparison, one place of the four, and one order of rows."""
+    extra = {}
+    if comparison is SS_TIMING_COMPARISON:
+        extra = {"birth_year": 1960, "pia_monthly": 2000}
+
+    def submit(order):
+        request = comparison.input_model.model_validate(
+            {"base_input": base_input().model_dump(), field: order, **extra}
+        )
+        return manager.submit(comparison, request, "a")
+
+    first = submit(orders[0])
+    assert [option.option for option in first.options] == rows
+    for order in orders[1:]:
+        assert submit(order).job_id == first.job_id
+    assert len(workers.spawned) == len(rows)
+    # Another choice is still another comparison.
+    assert submit(orders[0][:2]).job_id != first.job_id
 
 
 def test_a_caller_is_limited_until_one_finishes(workers):
@@ -645,6 +692,260 @@ def test_a_submitter_that_dies_leaves_a_comparison_that_ends(monkeypatch):
     assert len(containers.workers.spawned) == 2
 
 
+# === A store that fails while a comparison starts ===
+
+
+class StoreDown(Exception):
+    pass
+
+
+class FailingStore(StagedStore):
+    """A store that fails for a while.
+
+    ``landed`` says that the writes which fail were carried out, and only
+    their answers were lost.
+    """
+
+    failures_left = 0
+    landed = False
+    # Writing an end or a claim with this prefix fails, as long as it is set.
+    broken_prefix: str | None = None
+
+    def _run(self, operation, key="", *value):
+        self._step("put" if value else operation, key, *value)
+        down = self.failures_left > 0 or (
+            self.broken_prefix is not None
+            and operation == "put_if_absent"
+            and key.startswith(self.broken_prefix)
+        )
+        self.failures_left = max(self.failures_left - 1, 0)
+        answer = None
+        if not down or self.landed:
+            plain = InMemorySnapshotStore()
+            plain._data = self.data
+            answer = getattr(plain, operation)(*([key] if key else []), *value)
+        if down:
+            raise StoreDown
+        return answer
+
+    def put(self, key, value):
+        return self._run("put", key, value)
+
+    def put_if_absent(self, key, value):
+        return self._run("put_if_absent", key, value)
+
+    def get(self, key):
+        return self._run("get", key)
+
+    def delete(self, key):
+        return self._run("delete", key)
+
+    def items(self):
+        return self._run("items")
+
+
+@pytest.fixture
+def no_pauses(monkeypatch):
+    monkeypatch.setattr(
+        "eggnest.comparison_jobs.END_RETRY_PAUSES_SECONDS", (0, 0, 0), raising=False
+    )
+
+
+def failing_containers() -> Containers:
+    containers = Containers(max_active_per_caller=1)
+    containers.store = FailingStore()
+    containers.workers.store = containers.store
+    for manager in (containers.a, containers.b):
+        manager.set_snapshot_store(containers.store)
+    return containers
+
+
+@pytest.mark.parametrize("landed", [False, True])
+# Five in a row can be every try to record that one worker didn't start.
+@pytest.mark.parametrize("failures", [1, 2, 4])
+@pytest.mark.parametrize("spawns", [True, False])
+def test_a_store_that_fails_leaves_no_comparison_that_nobody_runs(
+    no_pauses, landed, failures, spawns
+):
+    """Wherever the store fails while a comparison starts, for one operation
+    or for several, the next try gets a comparison whose workers run, and
+    nothing that has no worker uses the caller's one place."""
+    step = 0
+    raised = 0
+    while True:
+        containers = failing_containers()
+        store, workers = containers.store, containers.workers
+        store.landed = landed
+
+        def fail(store=store):
+            store.failures_left = failures
+
+        def cannot_spawn(job_id, params):
+            raise RuntimeError("no capacity")
+
+        if not spawns:
+            containers.a.set_external_runner(cannot_spawn)
+        store.stop_at_step(step, fail)
+        try:
+            compare_states(containers.a, ["TX"])
+        except Exception:
+            raised += 1
+        reached = not store.stops_left
+        store.failures_left = 0
+        if not reached:
+            break
+
+        # Every option of every comparison has a worker or has ended.
+        for entry in containers.entries():
+            for option in containers.b.get(entry["job_id"]).options:
+                job_id = next(
+                    o["job_id"]
+                    for o in entry["options"]
+                    if o["option"] == option.option
+                )
+                assert option.status == "failed" or job_id in workers.spawned
+
+        again = compare_states(containers.b, ["TX"])
+        for worker_job in list(workers.spawned):
+            workers.run(worker_job)
+        assert containers.b.get(again.job_id).status == "succeeded"
+        assert containers.a._options._jobs == {}
+        step += 1
+    assert step > 10
+    assert raised > 3
+
+
+def test_an_option_whose_end_cannot_be_written_is_deleted(no_pauses):
+    """The worker didn't start, and the store refuses to record it."""
+    containers = failing_containers()
+
+    def cannot_spawn(job_id, params):
+        # Its end can't be written, but its record can be deleted.
+        containers.store.broken_prefix = f"{OPTION_PREFIX}{job_id}:end"
+        raise RuntimeError("no capacity")
+
+    containers.a.set_external_runner(cannot_spawn)
+    status = compare_states(containers.a, ["CA"])
+
+    assert status.status == "failed"
+    containers.store.broken_prefix = None
+    assert compare_states(containers.b, ["CA"]).job_id != status.job_id
+
+
+def test_when_the_store_stays_down_the_comparison_ends_after_15_minutes(
+    monkeypatch, no_pauses
+):
+    """Nothing can be written, not even that the workers didn't start. What is
+    left is a comparison that waits, as after a crash."""
+    clock = Clock(monkeypatch)
+    containers = failing_containers()
+    store = containers.store
+
+    def claimed(operation, key, value):
+        return operation == "get" and any(
+            k.startswith("comparison-claim:") and v["job_id"]
+            for k, v in store.data.items()
+        )
+
+    def go_down():
+        store.failures_left = 10_000
+
+    store.stop(claimed, go_down)
+    with pytest.raises(Exception, match="couldn't start"):
+        compare_states(containers.a, ["TX"])
+    store.failures_left = 0
+
+    left = compare_states(containers.b, ["TX"])
+    assert left.status == "queued"
+    assert containers.workers.spawned == {}
+    clock.move(901)
+    assert containers.b.get(left.job_id).status == "failed"
+    assert compare_states(containers.b, ["TX"]).job_id != left.job_id
+    assert len(containers.workers.spawned) == 2
+
+
+def test_a_comparison_that_could_not_start_says_so(monkeypatch, no_pauses):
+    containers = failing_containers()
+    store = containers.store
+    monkeypatch.setattr(main, "comparison_jobs", containers.a)
+    body = REQUESTS[0][2].model_dump(mode="json")
+
+    def go_down():
+        store.failures_left = 1
+
+    # The write of the comparison itself.
+    store.stop(lambda _, key, __: key.startswith("comparison:"), go_down)
+    api = TestClient(main.app, raise_server_exceptions=False)
+    response = api.post("/compare-states/jobs", json=body)
+
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "5"
+    assert response.json()["detail"] == (
+        "The calculation couldn't start. Please try again."
+    )
+    assert api.post("/compare-states/jobs", json=body).status_code == 202
+
+
+# === The ids that an address accepts ===
+
+
+def test_only_ids_the_server_makes_reach_the_store(monkeypatch):
+    """An id becomes part of a key, so ``<id>:end`` would read a job's end as
+    a job, and store another copy of it."""
+    store = StagedStore()
+    runs = {"/simulate/jobs/{job_id}": None, "/core/jobs/{job_id}": None}
+    for name, manager_class, path, work in (
+        (
+            "simulation_jobs",
+            simulation_jobs.SimulationJobManager,
+            "/simulate/jobs/{job_id}",
+            base_input(),
+        ),
+        (
+            "core_jobs",
+            simulation_jobs.CoreJobManager,
+            "/core/jobs/{job_id}",
+            build_us_retirement_scenario(base_input()),
+        ),
+    ):
+        jobs = manager_class(
+            max_workers=1, ttl_seconds=3600, max_records=100, snapshot_store=store
+        )
+        monkeypatch.setattr(main, name, jobs)
+        runs[path] = jobs.submit(work).job_id
+        jobs._executor.shutdown(wait=True)
+    comparisons = make_manager(store)
+    monkeypatch.setattr(main, "comparison_jobs", comparisons)
+    runs["/comparison-jobs/{job_id}"] = compare_states(comparisons, ["TX"]).job_id
+    comparisons._options._executor.shutdown(wait=True)
+
+    # Every address that takes a job id, a new one included.
+    paths = {path for path in main.app.openapi()["paths"] if "{job_id}" in path}
+    assert paths == set(runs)
+
+    client = TestClient(main.app)
+    for path, job_id in runs.items():
+        assert client.get(path.format(job_id=job_id)).status_code == 200
+        before = dict(store.data)
+        store.steps.clear()
+        for wrong in (
+            f"{job_id}:end",
+            f"{job_id}%0A",
+            f"{job_id}0",
+            job_id[:-1],
+            job_id.upper(),
+            # Not a version 4 id.
+            f"{job_id[:12]}1{job_id[13:]}",
+            f"{job_id[:16]}7{job_id[17:]}",
+            "unknown",
+        ):
+            response = client.get(path.format(job_id=wrong))
+            assert response.status_code == 404, wrong
+            assert "not found" in response.json()["detail"]
+        assert store.steps == []
+        assert store.data == before
+
+
 # === The deadline and the sweep ===
 
 
@@ -868,7 +1169,7 @@ OUTCOMES = ("queued", "running", "succeeded", "failed", "dead", "missing")
 def test_every_mix_of_options_gives_one_consistent_status(outcomes):
     """The comparison ends exactly when every option has, keeps exactly the
     succeeded rows, and once ended stays as it is even if workers turn up."""
-    states = ["CA", "TX", "FL", "WA", "AK"][: len(outcomes)]
+    states = ["CA", "AK", "FL", "TX", "WA"][: len(outcomes)]
     workers = Workers(InMemorySnapshotStore())
     manager = make_manager(workers.store)
     manager.set_external_runner(workers.spawn)

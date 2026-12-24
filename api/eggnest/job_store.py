@@ -20,9 +20,11 @@ have no deadline. They are read too, so a deploy loses no job.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from threading import Lock
 from typing import Protocol
+from uuid import uuid4
 
 END_SUFFIX = ":end"
 
@@ -100,6 +102,24 @@ class InMemorySnapshotStore:
     def items(self) -> list[tuple[str, dict]]:
         with self._lock:
             return list(self._data.items())
+
+
+# What uuid4().hex gives: 32 lowercase hex digits, two of them limited by the
+# version and variant of the id.
+_JOB_ID = re.compile(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}")
+
+
+def new_job_id() -> str:
+    return uuid4().hex
+
+
+def is_job_id(value: str) -> bool:
+    """Whether this could be an id from ``new_job_id``.
+
+    An id becomes part of a key, so anything else could name another kind of
+    entry, such as ``<id>:end``.
+    """
+    return _JOB_ID.fullmatch(value) is not None
 
 
 class JobOver(Exception):

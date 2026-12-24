@@ -55,7 +55,9 @@ class Clock:
 class StagedStore:
     """A store that can stop a caller just before one of its operations.
 
-    ``steps`` lists every operation as ``(operation, key, value)``.
+    ``steps`` lists every operation as ``(operation, key, value)``. An
+    exception that ``then`` raises is the store failing: the operation raises
+    it, and has no effect unless ``then`` gave it one.
     """
 
     def __init__(self):

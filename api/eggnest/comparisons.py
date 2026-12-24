@@ -45,12 +45,16 @@ class OptionComparison:
     """A comparison that runs one simulation per option.
 
     The synchronous endpoints and the background jobs share these steps, so
-    both give the same rows. ``combine`` accepts the rows of any non-empty
-    subset of the options: a job shows its rows as they finish.
+    both give the same rows. ``options`` lists each option once, in an order
+    that doesn't depend on the order they were asked for in. ``combine``
+    accepts the rows of any non-empty subset of them: a job shows its rows as
+    they finish.
     """
 
     kind: str
     input_model: type[BaseModel]
+    # The input's field that lists the options.
+    options_field: str
     options: Callable[[Any], list[tuple[str | int | float, SimulationInput]]]
     row: Callable[[Any, Any, SimulationResult], Any]
     combine: Callable[[Any, list], BaseModel]
@@ -60,7 +64,7 @@ def _state_options(
     comparison: StateComparisonInput,
 ) -> list[tuple[str | int | float, SimulationInput]]:
     base = comparison.base_input
-    states = [base.state, *(s for s in comparison.compare_states if s != base.state)]
+    states = [base.state, *sorted(set(comparison.compare_states) - {base.state})]
     return [(state, base.model_copy(update={"state": state})) for state in states]
 
 
@@ -112,7 +116,7 @@ def _ss_timing_options(
                 }
             ),
         )
-        for age in sorted(comparison.claiming_ages)
+        for age in sorted(set(comparison.claiming_ages))
     ]
 
 
@@ -192,7 +196,7 @@ def _allocation_options(
         )
     return [
         (stocks, comparison.base_input.model_copy(update={"stock_allocation": stocks}))
-        for stocks in sorted(comparison.allocations)
+        for stocks in sorted(set(comparison.allocations))
     ]
 
 
@@ -256,11 +260,17 @@ def _combine_allocations(
 
 
 STATE_COMPARISON = OptionComparison(
-    "states", StateComparisonInput, _state_options, _state_row, _combine_states
+    "states",
+    StateComparisonInput,
+    "compare_states",
+    _state_options,
+    _state_row,
+    _combine_states,
 )
 SS_TIMING_COMPARISON = OptionComparison(
     "ss_timing",
     SSTimingInput,
+    "claiming_ages",
     _ss_timing_options,
     _ss_timing_row,
     _combine_ss_timing,
@@ -268,6 +278,7 @@ SS_TIMING_COMPARISON = OptionComparison(
 ALLOCATION_COMPARISON = OptionComparison(
     "allocations",
     AllocationInput,
+    "allocations",
     _allocation_options,
     _allocation_row,
     _combine_allocations,

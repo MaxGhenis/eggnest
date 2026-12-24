@@ -21,7 +21,11 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
 from pydantic import ValidationError
 
-from eggnest.comparison_jobs import ComparisonJobManager, ComparisonLimitReached
+from eggnest.comparison_jobs import (
+    ComparisonJobManager,
+    ComparisonLimitReached,
+    ComparisonNotStarted,
+)
 from eggnest.comparisons import (
     ALLOCATION_COMPARISON,
     SS_TIMING_COMPARISON,
@@ -38,6 +42,7 @@ from eggnest.household import (
     compare_earnings_grid,
     validate_household_payload,
 )
+from eggnest.job_store import is_job_id
 from eggnest.models import (
     AllocationComparisonResult,
     AllocationInput,
@@ -184,6 +189,18 @@ class JobRoute(APIRoute):
 job_routes = APIRouter(route_class=JobRoute)
 
 
+def _get_job(jobs, job_id: str, name: str):
+    """The job with this id, or a 404.
+
+    Every address that takes a job id must use this: the id becomes part of a
+    key in the store.
+    """
+    job = jobs.get(job_id) if is_job_id(job_id) else None
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"{name} not found")
+    return job
+
+
 # CORS. The regex admits localhost (dev) and this project's Vercel preview
 # deployments only — not arbitrary *.vercel.app origins, which anyone can
 # create.
@@ -238,6 +255,11 @@ def _submit_comparison(comparison: OptionComparison, params, request: Request):
     except ComparisonLimitReached as exc:
         raise HTTPException(
             status_code=429, detail=str(exc), headers={"Retry-After": "60"}
+        ) from exc
+    except ComparisonNotStarted as exc:
+        logger.exception("Starting a comparison failed")
+        raise HTTPException(
+            status_code=503, detail=str(exc), headers={"Retry-After": "5"}
         ) from exc
     except ComparisonNotPossible as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -361,10 +383,7 @@ def create_simulation_job(params: SimulationInput):
 @job_routes.get("/simulate/jobs/{job_id}", response_model=SimulationJobStatus)
 def get_simulation_job(job_id: str):
     """Get the latest status or final result for a background simulation."""
-    job = simulation_jobs.get(job_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Simulation job not found")
-    return job
+    return _get_job(simulation_jobs, job_id, "Simulation job")
 
 
 @app.get("/mortality/{gender}", response_model=MortalityRates)
@@ -482,12 +501,13 @@ def create_state_comparison_job(comparison: StateComparisonInput, request: Reque
 
     Sending the same comparison again from the same address within the hour
     returns the one already started, while it runs or if every option
-    succeeded. If an option failed, a repeat starts a new comparison, but only
-    once the others have ended.
+    succeeded. The order of the states makes no difference, and the rows come
+    in alphabetical order after the base state. If an option failed, a repeat
+    starts a new comparison, but only once the others have ended.
 
     The comparison and its results are gone one hour after this request.
     Answers 429, with a message, if this address already has 4 comparisons
-    running or the service is busy.
+    running or the service is busy, and 503 if it couldn't be started.
     """
     return _submit_comparison(STATE_COMPARISON, comparison, request)
 
@@ -528,10 +548,7 @@ def get_comparison_job(job_id: str):
     option that has ended never changes. Answers 404 from one hour after the
     comparison was submitted.
     """
-    job = comparison_jobs.get(job_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Comparison job not found")
-    return job
+    return _get_job(comparison_jobs, job_id, "Comparison job")
 
 
 @app.post(
@@ -775,10 +792,7 @@ def create_core_job(scenario: EngineScenario):
 @job_routes.get("/core/jobs/{job_id}", response_model=EngineJobStatus)
 def get_core_job(job_id: str):
     """Get the latest status or final result for a background core engine job."""
-    job = core_jobs.get(job_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Core job not found")
-    return job
+    return _get_job(core_jobs, job_id, "Core job")
 
 
 @app.post("/simulate-uk", response_model=None)

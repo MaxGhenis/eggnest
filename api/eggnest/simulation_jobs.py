@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from threading import Event, Lock, Thread
 from typing import Any, ClassVar
-from uuid import uuid4
 
 from pydantic import BaseModel, ValidationError
 
@@ -33,6 +32,7 @@ from eggnest.job_store import (
     JobSnapshotStore,
     StoredJobs,
     iso,
+    new_job_id,
     now_iso,
     parse_timestamp,
 )
@@ -323,10 +323,11 @@ class _JobManager:
                 updated_at=now,
                 completed_at=now,
             )
-        # The external worker reports through the snapshot store; the local
-        # record would stay "queued" forever, so drop it here.
-        with self._lock:
-            self._jobs.pop(job_id, None)
+        finally:
+            # The external worker reports through the snapshot store; the local
+            # record would stay "queued" forever, so drop it here.
+            with self._lock:
+                self._jobs.pop(job_id, None)
 
     def _read(self, job_id: str):
         if self._stored is not None:
@@ -461,7 +462,7 @@ class SimulationJobManager(_JobManager):
 
     def _new_record(self, work: SimulationInput, **times: str) -> _JobRecord:
         return _JobRecord(
-            job_id=uuid4().hex,
+            job_id=new_job_id(),
             params=work,
             status="queued",
             current_year=0,
@@ -492,7 +493,7 @@ class CoreJobManager(_JobManager):
             inputs = SimulationInput.model_validate(work.inputs)
             total_years = inputs.max_age - inputs.current_age
         return _CoreJobRecord(
-            job_id=uuid4().hex,
+            job_id=new_job_id(),
             scenario=work,
             status="queued",
             progress=0,

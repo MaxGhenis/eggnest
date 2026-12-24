@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from threading import Lock
-from uuid import uuid4
 
 from pydantic import BaseModel
 
@@ -31,6 +32,7 @@ from eggnest.job_store import (
     is_expired,
     iso,
     lost_job_error,
+    new_job_id,
 )
 from eggnest.models import (
     ComparisonJobState,
@@ -51,9 +53,21 @@ PARENT_PREFIX = "comparison:"
 OPTION_PREFIX = "comparison-option:"
 CLAIM_PREFIX = "comparison-claim:"
 
+# How long to wait before each try at ending options that could not be started.
+END_RETRY_PAUSES_SECONDS = (0.0, 0.2, 1.0)
+
+logger = logging.getLogger(__name__)
+
 
 class ComparisonLimitReached(Exception):
     """Too many comparisons, for this caller or in total."""
+
+
+class ComparisonNotStarted(Exception):
+    """The store failed before the comparison's workers could be started."""
+
+
+NOT_STARTED = "The calculation couldn't start. Please try again."
 
 
 class _OptionJobs(SimulationJobManager):
@@ -73,7 +87,11 @@ class _OptionJobs(SimulationJobManager):
         record = self._new_record(
             params, created_at=created_at, updated_at=created_at, deadline=deadline
         )
-        self._add(record)
+        try:
+            self._add(record)
+        except Exception:
+            self._forget(record)
+            raise
         return record
 
     def start(self, record) -> None:
@@ -84,9 +102,42 @@ class _OptionJobs(SimulationJobManager):
 
     def discard(self, record) -> None:
         """Delete a job that was never started."""
+        self._forget(record)
+        self._stored.store.delete(self._stored.key(record.job_id))
+
+    def end_unstarted(self, records: list) -> None:
+        """End jobs that no worker will run, although the store is failing.
+
+        Tries a few times to record why. A job that still has no end is
+        deleted instead, which readers also show as failed. If the store
+        refuses that too, the job counts as queued until it has waited too
+        long.
+        """
+        for record in records:
+            self._forget(record)
+        waiting = records
+        for pause in END_RETRY_PAUSES_SECONDS:
+            if not waiting:
+                return
+            time.sleep(pause)
+            waiting = [record for record in waiting if not self._try_to_end(record)]
+        for record in waiting:
+            try:
+                self.discard(record)
+            except Exception:
+                logger.exception("Option job %s stays queued", record.job_id)
+
+    def _try_to_end(self, record) -> bool:
+        try:
+            self._stored.fail(record.job_id, NOT_STARTED)
+        except Exception:
+            logger.exception("Ending option job %s failed", record.job_id)
+            return False
+        return True
+
+    def _forget(self, record) -> None:
         with self._lock:
             self._jobs.pop(record.job_id, None)
-        self._stored.store.delete(self._stored.key(record.job_id))
 
     def is_unfinished(self, job_id: str, listing: dict[str, dict]) -> bool:
         """Whether a job still runs or waits, going by a listing of the store."""
@@ -153,21 +204,26 @@ class ComparisonJobManager:
         """Start a comparison, or return the caller's own if it repeats one.
 
         A repeat gets the comparison that is running or has succeeded. Once
-        one has ended with a failed option, a repeat starts a new one.
+        one has ended with a failed option, a repeat starts a new one. The
+        order of the options makes no difference.
 
-        Raises ValueError for an option that cannot be simulated, and
-        ComparisonLimitReached when too much is already running.
+        Raises ValueError for an option that cannot be simulated,
+        ComparisonLimitReached when too much is already running, and
+        ComparisonNotStarted when the store fails.
         """
-        # A repeated option is the same simulation. Validating here reports a
-        # bad option to the caller instead of failing in a worker.
+        # Validating here reports a bad option to the caller instead of
+        # failing in a worker.
         options = {
             option: SimulationInput.model_validate(params.model_dump())
             for option, params in comparison.options(request)
         }
         payload = request.model_dump(mode="json")
         caller_key = _digest(caller.encode())
+        same_for_any_order = {**payload, comparison.options_field: list(options)}
         fingerprint = _digest(
-            json.dumps([caller_key, comparison.kind, payload], sort_keys=True).encode()
+            json.dumps(
+                [caller_key, comparison.kind, same_for_any_order], sort_keys=True
+            ).encode()
         )
 
         # Makes the limits exact within this container.
@@ -187,38 +243,49 @@ class ComparisonJobManager:
                 "created_at": iso(now),
                 "deadline": iso(now + timedelta(seconds=self._ttl_seconds)),
             }
-            jobs = {
-                option: self._options.add(params, **times)
-                for option, params in options.items()
-            }
-            job_id = uuid4().hex
-            parent_key = f"{PARENT_PREFIX}{job_id}"
-            self._store.put(
-                parent_key,
-                {
-                    "job_id": job_id,
-                    "kind": comparison.kind,
-                    "request": payload,
-                    "options": [
-                        {"option": option, "job_id": job.job_id}
-                        for option, job in jobs.items()
-                    ],
-                    "n_options": len(jobs),
-                    "caller": caller_key,
-                    "fingerprint": fingerprint,
-                    **times,
-                },
-            )
-            repeated = self._find_or_claim(fingerprint, now, job_id)
+            job_id = new_job_id()
+            jobs = {}
+            try:
+                for option, params in options.items():
+                    jobs[option] = self._options.add(params, **times)
+                self._store.put(
+                    f"{PARENT_PREFIX}{job_id}",
+                    {
+                        "job_id": job_id,
+                        "kind": comparison.kind,
+                        "request": payload,
+                        "options": [
+                            {"option": option, "job_id": job.job_id}
+                            for option, job in jobs.items()
+                        ],
+                        "n_options": len(jobs),
+                        "caller": caller_key,
+                        "fingerprint": fingerprint,
+                        **times,
+                    },
+                )
+                repeated = self._find_or_claim(fingerprint, now, job_id)
+            except Exception as exc:
+                # The failed write may have landed all the same, claim
+                # included. Ending every option lets a repeat start a new
+                # comparison whichever it was.
+                self._options.end_unstarted(list(jobs.values()))
+                raise ComparisonNotStarted(NOT_STARTED) from exc
             if repeated is not None:
                 # Another container claimed it first. Nobody has seen this one.
-                self._store.delete(parent_key)
-                for job in jobs.values():
-                    self._options.discard(job)
+                self._withdraw(job_id, list(jobs.values()))
                 return repeated
 
+            not_started = []
             for job in jobs.values():
-                self._options.start(job)
+                try:
+                    self._options.start(job)
+                except Exception:
+                    # No worker, and recording that failed too. The others
+                    # still get theirs.
+                    logger.exception("Starting option job %s failed", job.job_id)
+                    not_started.append(job)
+            self._options.end_unstarted(not_started)
 
         status = self.get(job_id)
         assert status is not None
@@ -300,6 +367,17 @@ class ComparisonJobManager:
             if key.startswith((PARENT_PREFIX, CLAIM_PREFIX)) and _is_over(value, now):
                 self._store.delete(key)
         self._options.sweep_listing(listing, now)
+
+    def _withdraw(self, job_id: str, jobs: list) -> None:
+        """Delete a comparison that another one came before."""
+        try:
+            self._store.delete(f"{PARENT_PREFIX}{job_id}")
+            for job in jobs:
+                self._options.discard(job)
+        except Exception:
+            # Its options must not count toward the limits as waiting.
+            logger.exception("Deleting comparison %s failed", job_id)
+            self._options.end_unstarted(jobs)
 
     def _entry(self, job_id: str) -> dict | None:
         entry = self._store.get(f"{PARENT_PREFIX}{job_id}")
