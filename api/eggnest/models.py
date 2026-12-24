@@ -562,11 +562,9 @@ class AnnuityComparison(BaseModel):
     """Input for comparing a portfolio with an annuity."""
 
     simulation_input: SimulationInput
-    annuity_monthly_payment: SimulatedAmount = Field(
-        ..., gt=0, description="Monthly annuity payment"
-    )
-    annuity_monthly_payment: float | None = Field(
+    annuity_monthly_payment: SimulatedAmount | None = Field(
         default=None,
+        gt=0,
         json_schema_extra={"deprecated": True},
         description=(
             "No longer needed: the plan's annuity says it. A different figure "
