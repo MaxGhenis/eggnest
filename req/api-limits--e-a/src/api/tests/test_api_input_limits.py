@@ -142,8 +142,8 @@ SURROGATE_ELSEWHERE = [
 
 @pytest.mark.parametrize(("path", "body"), SURROGATE_ELSEWHERE)
 def test_text_that_is_not_unicode_is_refused_wherever_it_is(path, body):
-    # Pydantic fails on these before there is an error to show, or the core
-    # endpoints do when they show it. They used to be plain-text 500s.
+    # Pydantic fails where an error message quotes the text, as a state's does,
+    # so the answer names only the body. These used to be plain-text 500s.
     _assert_refused(_post(path, body), "body", "annual_spending")
 
 

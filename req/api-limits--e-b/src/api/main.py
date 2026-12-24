@@ -144,11 +144,6 @@ app.add_middleware(
 )
 
 
-def _json_errors(exc: ValidationError) -> list[dict]:
-    """The error list, with any NaN or infinity in the input shown as null."""
-    return json.loads(exc.json(), parse_constant=lambda _: None)
-
-
 def _cap_comparison_simulations(params):
     """Bound per-run paths for comparison endpoints that fan out N runs."""
     cap = settings.comparison_max_simulations
@@ -634,8 +629,8 @@ async def handle_text_that_is_not_unicode(
     """A 422 for text that holds half of a surrogate pair.
 
     JSON can escape such text, so it gets past the parser. Pydantic then fails
-    when an error message quotes it, before the handler above can run, and so
-    does ``_json_errors``. Which field held it is lost by then.
+    when an error message quotes it, before the handler above can run. Which
+    field held it is lost by then.
     """
     logger.warning("Refused text that is not valid Unicode", exc_info=exc)
     error = {
@@ -766,7 +761,7 @@ def run_core_simulation_endpoint(scenario: EngineScenario):
         else:
             parsed = None
     except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=_json_errors(exc)) from exc
+        raise RequestValidationError(exc.errors()) from exc
 
     if (
         parsed is not None
@@ -807,7 +802,7 @@ def create_core_job(scenario: EngineScenario):
         else:
             parsed = None
     except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=_json_errors(exc)) from exc
+        raise RequestValidationError(exc.errors()) from exc
 
     if (
         parsed is not None
