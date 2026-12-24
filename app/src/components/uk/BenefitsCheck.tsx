@@ -82,9 +82,9 @@ export function BenefitsCheck({
         actual dividends and interest are not counted. A State Pension you
         have deferred still counts. The qualifying age follows the Pensions
         Act 1995 State Pension age rules, taking your birthday to be today,
-        and every year is compared with today&apos;s minimum guarantee. Not
-        modeled: notional income from pension pots you have not drawn,
-        savings credit, and housing costs.
+        and today&apos;s minimum guarantee rises with prices, as the State
+        Pension does. Not modeled: notional income from pension pots you have
+        not drawn, savings credit, and housing costs.
       </p>
     </section>
   );

@@ -18,6 +18,7 @@ import {
   sippGapHint,
   summarizeUKOutcome,
 } from "../../lib/uk-outcome";
+import { claimAgeHint, formatAge, statePensionAge } from "../../lib/uk-state-pension";
 
 const Plot = dynamic(() => import("react-plotly.js"), { ssr: false });
 
@@ -31,8 +32,8 @@ const DEFAULT_INPUT: UKSimulationInput = {
   gia_balance: 50000,
   annual_spending: 30000,
   spending_mode: "real",
+  // No state_pension_start_age: the API then pays it from State Pension age.
   state_pension_annual: 12547.6,
-  state_pension_start_age: 67,
   employment_income: 0,
   retirement_age: 67,
   return_source: "historical_block_bootstrap",
@@ -168,6 +169,10 @@ export default function UKSimulatorPage() {
   const totalPortfolio = input.isa_balance + input.sipp_balance + input.gia_balance;
   const withdrawalRate = totalPortfolio > 0 ? (input.annual_spending / totalPortfolio) * 100 : 0;
 
+  const canDelayPension =
+    (input.state_pension_annual ?? 0) > 0 &&
+    input.current_age < 70 &&
+    (input.state_pension_start_age ?? 0) < 70;
   const probes: ScenarioProbe[] = useMemo(
     () => [
       {
@@ -178,16 +183,15 @@ export default function UKSimulatorPage() {
         label: "Spend 10% more",
         delta: { annual_spending: Math.round(input.annual_spending * 1.1) },
       },
-      {
-        label: "Delay State Pension to 70",
-        delta: { state_pension_start_age: 70 },
-      },
+      ...(canDelayPension
+        ? [{ label: "Delay State Pension to 70", delta: { state_pension_start_age: 70 } }]
+        : []),
       {
         label: "Retire 2 years later",
         delta: { current_age: input.current_age + 2 },
       },
     ],
-    [input.annual_spending, input.current_age],
+    [input.annual_spending, input.current_age, canDelayPension],
   );
 
   return (
@@ -310,6 +314,7 @@ function InputsPanel({
 }) {
   const employmentIncome = input.employment_income ?? 0;
   const [today] = useState(() => new Date());
+  const pensionAge = statePensionAge(input.current_age, today);
   return (
     <div className="space-y-5">
       <Section title="You">
@@ -465,21 +470,25 @@ function InputsPanel({
         )}
         <RangeField
           label="State Pension (annual)"
-          hint="Full new 2026/27 = £12,548 (£241.30/week)"
+          hint="In today’s money. It then rises with prices. The full new State Pension is £12,548 in 2026/27 (£241.30/week)"
           value={input.state_pension_annual ?? 0}
           onChange={(v) => updateField("state_pension_annual", v)}
           min={0}
-          max={15_000}
+          max={25_000}
           step={100}
           format={formatGBP}
         />
         <RangeField
           label="State Pension claim age"
-          value={input.state_pension_start_age ?? 67}
-          onChange={(v) => updateField("state_pension_start_age", v)}
-          min={55}
+          hint={claimAgeHint(input.current_age, input.state_pension_start_age, pensionAge)}
+          value={Math.max(input.state_pension_start_age ?? 0, pensionAge.years)}
+          onChange={(v) =>
+            // The lowest age means State Pension age itself, months and all.
+            updateField("state_pension_start_age", v > pensionAge.years ? v : undefined)
+          }
+          min={pensionAge.years}
           max={75}
-          format={(v) => String(v)}
+          format={(v) => (v > pensionAge.years ? String(v) : formatAge(pensionAge))}
         />
       </Section>
 

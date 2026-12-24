@@ -20,7 +20,9 @@ export interface UKSimulationInput {
   gia_balance: number;
   annual_spending: number;
   spending_mode?: "real" | "nominal";
+  /** In today's money. The API raises it with prices each year. */
   state_pension_annual?: number;
+  /** Left out, the API pays it from the person's State Pension age. */
   state_pension_start_age?: number;
   employment_income?: number;
   retirement_age?: number;
