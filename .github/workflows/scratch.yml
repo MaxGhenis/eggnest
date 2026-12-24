@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["check-jobs--second-look", "check-jobs--store-races2"]
+        req: ["check-tax--second"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
