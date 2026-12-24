@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["third-bench--ira", "third-review--after"]
+        req: ["third-review--page-inputs-1", "third-review--uk-figures-1", "third-review--us-engine-1", "third-review--words-tests-1"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
