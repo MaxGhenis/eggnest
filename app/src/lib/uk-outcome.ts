@@ -157,7 +157,6 @@ export function summarizeUKOutcome(
 ): UKOutcomeSummary {
   const withMortality = input.include_mortality ?? true;
   const tenYear = hasTenYearHorizon(result);
-  const lifetimeTax = result.year_breakdown.reduce((sum, row) => sum + row.total_tax, 0);
   const locked = result.sipp_locked_shortfall_rate ?? 0;
   const shutsAgain = sippShutsAgain(
     input.current_age,
@@ -204,8 +203,8 @@ export function summarizeUKOutcome(
       },
       {
         label: "Lifetime tax",
-        value: formatGBP(lifetimeTax),
-        detail: `Income tax & NI · sum of yearly medians to age ${input.max_age}, in cash terms`,
+        value: result.lifetime_tax_median == null ? "—" : formatGBP(result.lifetime_tax_median),
+        detail: `Income tax & NI · median total to age ${input.max_age}, in cash terms`,
       },
     ],
     sippLockedNote:

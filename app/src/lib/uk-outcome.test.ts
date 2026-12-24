@@ -50,6 +50,7 @@ function resultWithYears(years: number, overrides: Partial<UKSimulationResult> =
     strict_horizon_success_rate: 0.88,
     median_final_value: 250_000,
     median_final_value_real: 190_000,
+    lifetime_tax_median: 57_000,
     percentiles: {},
     percentiles_real: {},
     percentile_paths: bands,
@@ -107,12 +108,17 @@ describe("summarizeUKOutcome", () => {
       value: "8.6%",
       detail: "Annual spending ÷ starting portfolio",
     });
-    // 26 years x £2,000 of yearly median tax.
+    // Not 26 years x £2,000 of yearly median tax: different paths supply those.
     expect(tax).toEqual({
       label: "Lifetime tax",
-      value: "£52k",
-      detail: "Income tax & NI · sum of yearly medians to age 90, in cash terms",
+      value: "£57k",
+      detail: "Income tax & NI · median total to age 90, in cash terms",
     });
+  });
+
+  it("shows no lifetime tax when an older API sends none", () => {
+    const { metrics } = summarizeUKOutcome(input, resultWithYears(26, { lifetime_tax_median: undefined }));
+    expect(metrics.find((metric) => metric.label === "Lifetime tax")?.value).toBe("—");
   });
 
   it("hides the ten-year figure when the horizon is ten years or shorter", () => {

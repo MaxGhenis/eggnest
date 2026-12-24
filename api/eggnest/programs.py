@@ -147,8 +147,8 @@ PROGRAMS: list[ProgramSpec] = [
                 kind="scalar",
                 unit="GBP",
                 description=(
-                    "median_final_value deflated by each simulated year's median "
-                    "inflation, compounded; the UK simulator page shows this figure."
+                    "Median of each path's final portfolio at that path's own "
+                    "prices; the UK simulator page shows this figure."
                 ),
             ),
         ],

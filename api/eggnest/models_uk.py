@@ -314,9 +314,27 @@ class UKSimulationResult(BaseModel):
         ),
     )
     median_final_value: float
-    median_final_value_real: float
+    median_final_value_real: float = Field(
+        description=(
+            "Median of each path's final portfolio in today's money, at that "
+            "path's own inflation."
+        )
+    )
+    lifetime_tax_median: float | None = Field(
+        default=None,
+        description=(
+            "Median of each path's income tax and National Insurance, added up "
+            "over every year to max_age, in cash terms. Null only in a result "
+            "saved by a release without this field."
+        ),
+    )
     percentiles: dict[str, float]
-    percentiles_real: dict[str, float]
+    percentiles_real: dict[str, float] = Field(
+        description=(
+            "Percentiles of each path's final portfolio in today's money, at "
+            "that path's own inflation."
+        )
+    )
     percentile_paths: dict[str, list[float]]
     tax_percentile_paths: dict[str, list[float]] = {}
     earnings_percentile_paths: dict[str, list[float]] = {}

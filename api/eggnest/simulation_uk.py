@@ -142,6 +142,7 @@ class UKYearFlows:
     age: int
     sipp_open: bool  # old enough to draw the SIPP this year
     alive: np.ndarray
+    price_level: np.ndarray  # by the end of the year, with 1 at the start of the first
     spending_target: np.ndarray
     employment_income: np.ndarray
     state_pension: np.ndarray
@@ -725,6 +726,7 @@ def _iterate_years(
             age=age,
             sipp_open=sipp_open,
             alive=alive,
+            price_level=cumulative_inflation[:, year_idx],
             spending_target=spending_target,
             employment_income=budget.employment,
             state_pension=budget.state_pension,
@@ -1028,6 +1030,7 @@ def _assemble_result(
     portfolio_over_time: np.ndarray,
     tax_over_time: np.ndarray,
     earnings_over_time: np.ndarray,
+    final_price_level: np.ndarray,
     start_years: np.ndarray | None,
     tax_engine: str = "policyengine-uk-compiled",
     pension_credit=None,
@@ -1037,13 +1040,18 @@ def _assemble_result(
     )
     final_quantiles = np.percentile(final_portfolio, _PERCENTILES)
 
-    median_inflation_path = float(
-        np.prod([1.0 + b.inflation_rate for b in year_breakdown])
-    )
+    # Each path at its own prices, then the median. Dividing the median balance
+    # by median inflation would mix different paths.
+    final_real = final_portfolio / final_price_level
     percentiles = {
         f"p{p}": float(q) for p, q in zip(_PERCENTILES, final_quantiles, strict=True)
     }
-    percentiles_real = {k: v / median_inflation_path for k, v in percentiles.items()}
+    percentiles_real = {
+        f"p{p}": float(q)
+        for p, q in zip(
+            _PERCENTILES, np.percentile(final_real, _PERCENTILES), strict=True
+        )
+    }
 
     total_portfolio_start = (
         inputs.gia_balance + inputs.isa_balance + inputs.sipp_balance
@@ -1079,9 +1087,8 @@ def _assemble_result(
         ),
         sipp_locked_shortfall_rate=float(np.mean(final_state.sipp_locked_shortfall)),
         median_final_value=float(np.median(final_portfolio)),
-        median_final_value_real=float(
-            np.median(final_portfolio) / median_inflation_path
-        ),
+        median_final_value_real=float(np.median(final_real)),
+        lifetime_tax_median=float(np.median(tax_over_time.sum(axis=1))),
         percentiles=percentiles,
         percentiles_real=percentiles_real,
         percentile_paths=_bands(portfolio_over_time),
@@ -1150,6 +1157,7 @@ def run_uk_simulation_with_progress(
         portfolio_over_time,
         tax_over_time,
         earnings_over_time,
+        flows.price_level,
         start_years,
         tax_engine=uk_tax_engine_name(calculator),
         pension_credit=_pension_credit_screen(

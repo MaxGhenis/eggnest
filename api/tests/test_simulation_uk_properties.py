@@ -562,3 +562,20 @@ def test_spending_identity_holds_with_real_engine(run):
         drew = (f.withdrawals > 0) & (f.cash_set_aside == 0)
         surplus = f.reinvested_dividends + f.excess_income
         assert np.all(surplus[drew] <= _SIPP_SOLVER_TOLERANCE + ATOL)
+
+
+@PROPERTY_SETTINGS
+@given(inputs=uk_inputs())
+def test_real_and_lifetime_figures_pair_each_path(inputs):
+    """Each path's balance at its own prices, and its own tax added up, before
+    any median. Spending that keeps up with prices shows each path's prices."""
+    inputs = inputs.model_copy(update={"annual_spending": 1.0, "spending_mode": "real"})
+    flows = list(iterate_uk_year_flows(inputs, progressive_tax))
+    result = run_uk_simulation(inputs, progressive_tax)
+    real = flows[-1].portfolio_end / flows[-1].spending_target
+    assert result.median_final_value_real == pytest.approx(np.median(real), abs=1e-6)
+    assert result.percentiles_real["p95"] == pytest.approx(
+        np.percentile(real, 95), abs=1e-6
+    )
+    lifetime = sum(year.total_tax for year in flows)
+    assert result.lifetime_tax_median == pytest.approx(np.median(lifetime), abs=1e-6)

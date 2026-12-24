@@ -126,7 +126,10 @@ export interface UKSimulationResult {
    *  drawn although it still holds money. These count as failures too. */
   sipp_locked_shortfall_rate?: number;
   median_final_value: number;
+  /** Median of each path's final portfolio at that path's own prices. */
   median_final_value_real: number;
+  /** Median of each path's income tax and NI over the plan. Absent from older APIs. */
+  lifetime_tax_median?: number | null;
   percentiles: Record<string, number>;
   percentiles_real: Record<string, number>;
   percentile_paths: Record<string, number[]>;

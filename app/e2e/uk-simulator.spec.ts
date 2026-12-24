@@ -6,6 +6,7 @@ const mockResult = {
   strict_horizon_success_rate: 0.88,
   median_final_value: 250000,
   median_final_value_real: 190000,
+  lifetime_tax_median: 4100,
   percentiles: { p5: 0, p25: 100000, p50: 250000, p75: 400000, p95: 700000 },
   percentiles_real: { p5: 0, p25: 76000, p50: 190000, p75: 304000, p95: 532000 },
   percentile_paths: {
