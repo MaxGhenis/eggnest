@@ -431,7 +431,7 @@ HAND_BUILT_CASES = {
                     "age": 66,
                     "employment_income": 12_000,
                     "social_security_retirement": 18_000,
-                    "taxable_pension_income": 20_000,
+                    "taxable_private_pension_income": 20_000,
                     "long_term_capital_gains": 10_000,
                     "is_tax_unit_spouse": True,
                 },
@@ -453,6 +453,19 @@ class TestHandBuiltSituations:
         result = HouseholdCalculator().calculate(household)
 
         assert_net_income_identity(household, result, ref)
+
+
+def test_new_york_leaves_out_20_000_of_a_private_pension():
+    """A $60,000 pension at 68, in 2026. New York takes off $20,000 and its
+    $8,000 standard deduction. On the $32,000 left it charges 3.9% to $8,500,
+    4.4% to $11,700, 5.15% to $13,900 and 5.4% above: $331.50 + $140.80 +
+    $113.30 + $977.40. Without the exclusion the tax was $2,643."""
+    result = HouseholdCalculator().calculate(
+        HouseholdInput(
+            state="NY", year=2026, people=[PersonInput(age=68, pension_income=60_000)]
+        )
+    )
+    assert result.state_income_tax == pytest.approx(1_563, abs=0.5)
 
 
 class TestCreditsCountedOnce:

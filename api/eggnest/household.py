@@ -63,7 +63,7 @@ ENTERED_AMOUNTS = {
     "employment_income": "employment_income",
     "self_employment_income": "self_employment_income",
     "social_security_retirement": "social_security",
-    "taxable_pension_income": "pension_income",
+    "taxable_private_pension_income": "pension_income",
     "dividend_income": "investment_income",
     "capital_gains": "capital_gains",
 }
@@ -277,7 +277,13 @@ class HouseholdCalculator:
                     year: person.social_security
                 }
             if person.pension_income > 0:
-                person_data["taxable_pension_income"] = {year: person.pension_income}
+                # States that treat private and public pensions differently read
+                # one or the other, such as New York for its $20,000 exclusion.
+                # The form doesn't say who pays, so every pension is private, as
+                # in the drawdown calculator and the simulator.
+                person_data["taxable_private_pension_income"] = {
+                    year: person.pension_income
+                }
             if person.investment_income > 0:
                 person_data["dividend_income"] = {year: person.investment_income}
             if person.capital_gains > 0:

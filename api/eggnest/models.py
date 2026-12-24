@@ -877,7 +877,10 @@ class PersonInput(BaseModel):
     social_security: AnnualAmount = Field(
         default=0, description="Annual Social Security benefits"
     )
-    pension_income: AnnualAmount = Field(default=0, description="Annual pension income")
+    pension_income: AnnualAmount = Field(
+        default=0,
+        description="Annual pension income, taxed in full as a private pension",
+    )
     investment_income: AnnualAmount = Field(
         default=0, description="Annual investment income (dividends, interest)"
     )
