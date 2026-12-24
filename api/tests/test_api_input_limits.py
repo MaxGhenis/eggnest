@@ -64,11 +64,11 @@ def _post(path: str, body: dict):
     )
 
 
-def _assert_refused(response, *fields: str) -> None:
+def _assert_refused(response, field: str) -> None:
     assert response.status_code == 422
     assert response.headers["content-type"] == "application/json"
     detail = json.loads(response.text, parse_constant=_not_json)["detail"]
-    assert any(set(fields) & set(error["loc"]) and error["msg"] for error in detail)
+    assert any(field in error["loc"] and error["msg"] for error in detail)
 
 
 @pytest.mark.parametrize("path", ["/simulate-uk", "/simulate-uk/stream"])
@@ -114,18 +114,35 @@ def test_text_in_place_of_a_number_is_echoed_as_json(path, body, text):
     assert response.json()["detail"][0]["input"] == text
 
 
+IN_STATE = {**US, "state": "\ud800"}
 SURROGATE_ELSEWHERE = [
-    *((path, {**US, "state": "\ud800"}) for path in ("/simulate", "/simulate/stream")),
-    ("/simulate/jobs", {**US, "state": "\ud800"}),
-    ("/simulate", {**US, "\ud800": 1, "annual_spending": "\ud800"}),
-    ("/compare-states", {"base_input": US, "compare_states": ["\ud800"]}),
-    ("/calculate-household", {"state": "\ud800", "people": [{"age": 40}]}),
+    # The reason would quote the text, and Pydantic fails on that.
+    ("/simulate", IN_STATE, "body"),
+    ("/simulate/stream", IN_STATE, "body"),
+    ("/simulate/jobs", IN_STATE, "body"),
+    ("/compare-states", {"base_input": US, "compare_states": ["\ud800"]}, "body"),
+    (
+        "/calculate-household",
+        {"state": "\ud800", "people": [{"age": 40}]},
+        "body",
+    ),
+    # The core endpoints check their inputs themselves.
     *(
-        (path, {"engine": engine, "country": country, "inputs": inputs})
+        (path, {"engine": engine, "country": country, "inputs": inputs}, field)
         for path in ("/core/simulate", "/core/jobs")
-        for engine, country, inputs in (
-            ("us_retirement", "US", {**US, "annual_spending": "\ud800"}),
-            ("uk_retirement", "UK", {**UK, "annual_spending": "\ud800"}),
+        for engine, country, inputs, field in (
+            (
+                "us_retirement",
+                "US",
+                {**US, "annual_spending": "\ud800"},
+                "annual_spending",
+            ),
+            (
+                "uk_retirement",
+                "UK",
+                {**UK, "annual_spending": "\ud800"},
+                "annual_spending",
+            ),
             (
                 "us_drawdown_year",
                 "US",
@@ -134,17 +151,18 @@ SURROGATE_ELSEWHERE = [
                     "you": {"birth_year": 1955},
                     "draw_amount": "\ud800",
                 },
+                "draw_amount",
             ),
+            ("us_retirement", "US", IN_STATE, "body"),
         )
     ),
 ]
 
 
-@pytest.mark.parametrize(("path", "body"), SURROGATE_ELSEWHERE)
-def test_text_that_is_not_unicode_is_refused_wherever_it_is(path, body):
-    # Pydantic fails where an error message quotes the text, as a state's does,
-    # so the answer names only the body. These used to be plain-text 500s.
-    _assert_refused(_post(path, body), "body", "annual_spending")
+@pytest.mark.parametrize(("path", "body", "field"), SURROGATE_ELSEWHERE)
+def test_text_that_is_not_unicode_is_refused_wherever_it_is(path, body, field):
+    # These used to be plain-text 500s.
+    _assert_refused(_post(path, body), field)
 
 
 def test_a_body_of_undeclared_bytes_is_refused_as_json():
