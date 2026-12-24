@@ -125,8 +125,9 @@ def test_both_sides_match_separate_runs(tax_calls, overrides):
 
 @PLANS
 def test_both_sides_share_markets_and_deaths_without_a_seed(tax_calls, overrides):
-    # An annuity too small to matter leaves only luck to tell them apart.
-    annuity = AnnuityInput(monthly_payment=1e-9, guarantee_years=10)
+    # The smallest annuity we accept, a cent a month, moves nothing by more
+    # than a few dollars. Another seed moves far more.
+    annuity = AnnuityInput(monthly_payment=0.01, guarantee_years=10)
     results = [
         run_with_and_without_annuity(
             plan(random_seed=None, annuity=annuity, **overrides)
@@ -135,7 +136,7 @@ def test_both_sides_share_markets_and_deaths_without_a_seed(tax_calls, overrides
     ]
     for result, portfolio_result, *_ in results:
         assert result.mean_final_value == pytest.approx(
-            portfolio_result.mean_final_value, rel=1e-9
+            portfolio_result.mean_final_value, abs=10
         )
         assert result.success_rate == portfolio_result.success_rate
     # Without a seed, each request still draws its own markets.

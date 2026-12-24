@@ -17,7 +17,7 @@ The rows follow PolicyEngine-US ``household_net_income``:
 
 The premium tax credit (26 USC 36B) pays toward marketplace premiums, so it
 counts here as health coverage and net income leaves it out. PolicyEngine-US
-2.145.6 counts the credit a household uses in ``household_net_income``
+2.239.25 counts the credit a household uses in ``household_net_income``
 (``household_refundable_tax_credits`` adds ``premium_tax_credit_in_force``), so
 for such a household net income is PolicyEngine-US's less that credit.
 
@@ -38,6 +38,7 @@ from eggnest.citations import (
     household_resource_output_citations,
 )
 from eggnest.constants import FILING_STATUS_PE_SITUATION, STATE_FIPS
+from eggnest.deep_stack import deep_stack
 from eggnest.earnings_grid import earnings_grid_values
 from eggnest.models import (
     EarningsGridCliff,
@@ -70,6 +71,13 @@ ENTERED_AMOUNTS = {
 
 # Extra wages, in dollars, used to measure the marginal tax rate.
 MARGINAL_RATE_DELTA = 1_000
+
+# The income two years earlier that sets this year's Medicare premium. Nobody
+# enters it, so PolicyEngine-US works it out from this year's income. A raise this year can't change it, so whatever compares two
+# incomes for one household holds it at the entered household's amount.
+# Otherwise crossing a Medicare income line would raise the premium, which
+# states such as Wisconsin and Missouri deduct, and cut state tax.
+PAST_MEDICARE_INCOME = "medicare_irmaa_magi_two_years_prior"
 
 # Amounts smaller than this are treated as zero.
 CENT = 0.005
@@ -134,20 +142,23 @@ def _set_calworks_countable_income(
     takes it once for the whole family if its earnings differ from the sum of
     its members' earnings. It compares the two exactly, though rounding to
     32-bit floats can set them a fraction of a cent apart, so some couples who
-    both work lost the second disregard, and some of those their whole grant: at
-    many whole-dollar wages in 2.145.6, and still at others, such as $18,333.33
-    and $17,000, in 2.239.25.
+    both work lose the second disregard, and some of those their whole grant:
+    in 2.239.25, at wages such as $18,333.33 and $17,000 (PolicyEngine-US issue
+    12811).
 
     The income here comes from the amounts entered, not from PolicyEngine's
     rounded ones, whose sum can land a cent to either side of the limit. The
     limit is a whole number of dollars. PolicyEngine-US accepts income exactly
     at it, though the law asks for less than it.
 
-    Review this when PolicyEngine-US is updated. This sum leaves out sources
-    that PolicyEngine computes itself, which are zero for these households in
-    2.145.6, and it counts the income of people who get SSI, which 2.239.25
-    doesn't.
+    CalWORKs leaves out the income of someone who gets SSI or California's
+    supplement to it (CDSS Manual of Policies and Procedures 44-133.21).
+
+    Review this when PolicyEngine-US is updated, and drop it once issue 12811 is
+    fixed. This sum leaves out sources that PolicyEngine computes itself, which
+    are zero for these households in 2.239.25.
     """
+    in_family = sim.calculate("ca_tanf_is_assistance_unit_member", year)
     path = "gov.states.ca.cdss.tanf.cash.income"
 
     def fields(kind: str) -> list[str]:
@@ -156,7 +167,7 @@ def _set_calworks_countable_income(
 
     parameters = sim.tax_benefit_system.parameters
     countable = _calworks_countable_income(
-        household.people,
+        [p for p, counted in zip(household.people, in_family, strict=True) if counted],
         earned=fields("earned"),
         unearned=fields("db_unearned") + fields("other_unearned"),
         disregards=[
@@ -231,11 +242,39 @@ def _with_extra_wages(household: HouseholdInput, amount: float) -> HouseholdInpu
     return household.model_copy(update={"people": people})
 
 
+def _same_filers(before: HouseholdInput, after: HouseholdInput) -> bool:
+    """Whether two households are the same adults in the same year.
+
+    Their income two years earlier is then the same, whatever they earn now,
+    wherever they live, whoever is listed as the head and however many children
+    they have. Ages may be a year apart, for a birthday in between.
+    """
+
+    def ages(household: HouseholdInput) -> list[int]:
+        return sorted(
+            person.age
+            for person in household.people
+            if not person.is_tax_unit_dependent
+        )
+
+    return (
+        before.year == after.year
+        and len(ages(before)) == len(ages(after))
+        and all(abs(a - b) <= 1 for a, b in zip(ages(before), ages(after), strict=True))
+    )
+
+
 class HouseholdCalculator:
     """Calculate taxes and benefits for a household using PolicyEngine-US."""
 
-    def _build_situation(self, household: HouseholdInput) -> dict:
-        """Build a PolicyEngine situation dictionary from HouseholdInput."""
+    def _build_situation(
+        self, household: HouseholdInput, past_medicare_income: float | None = None
+    ) -> dict:
+        """Build a PolicyEngine situation dictionary from HouseholdInput.
+
+        ``past_medicare_income`` sets ``PAST_MEDICARE_INCOME``; without it,
+        PolicyEngine-US works that out from this year's income.
+        """
         year = household.year
         state_fips = STATE_FIPS.get(household.state, 6)  # Default to CA
 
@@ -307,6 +346,9 @@ class HouseholdCalculator:
             },
         }
 
+        if past_medicare_income is not None:
+            tax_unit[PAST_MEDICARE_INCOME] = {year: past_medicare_income}
+
         # Build situation
         situation = {
             "people": people,
@@ -356,29 +398,58 @@ class HouseholdCalculator:
         The marginal tax rate is the share of ``MARGINAL_RATE_DELTA`` more
         wages for the primary earner that does not reach net income, so it
         reflects taxes, refundable credit phase-outs and benefit reductions.
+        The raise leaves ``PAST_MEDICARE_INCOME`` as it was.
         """
-        result = self._calculate_resources(household)
+        return self._calculate_holding(household)[0]
+
+    @deep_stack
+    def _calculate_holding(
+        self, household: HouseholdInput, past_medicare_income: float | None = None
+    ) -> tuple[HouseholdResult, float]:
+        """``calculate``, and the past Medicare income both its runs used."""
+        sim = self._simulation(household, past_medicare_income)
+        result = self._read_resources(sim, household)
+        past = _sum(sim, PAST_MEDICARE_INCOME, household.year)
         raised = self._calculate_resources(
-            _with_extra_wages(household, MARGINAL_RATE_DELTA)
+            _with_extra_wages(household, MARGINAL_RATE_DELTA), past
         )
         marginal_tax_rate = 1 - (raised.net_income - result.net_income) / (
             MARGINAL_RATE_DELTA
         )
-        return result.model_copy(
+        result = result.model_copy(
             update={
                 "marginal_tax_rate": marginal_tax_rate,
                 "citations": household_resource_citations(result),
                 "output_citations": household_resource_output_citations(result),
             }
         )
+        return result, past
 
-    def _calculate_resources(self, household: HouseholdInput) -> HouseholdResult:
-        """Taxes, benefits and net income, without the marginal tax rate."""
-        year = household.year
-        sim = Simulation(situation=self._build_situation(household))
+    def _simulation(
+        self, household: HouseholdInput, past_medicare_income: float | None = None
+    ) -> Simulation:
+        """A PolicyEngine-US simulation of the household."""
+        sim = Simulation(
+            situation=self._build_situation(household, past_medicare_income)
+        )
         if household.state == "CA":
-            _set_calworks_countable_income(sim, household, year)
+            _set_calworks_countable_income(sim, household, household.year)
+        return sim
 
+    @deep_stack
+    def _calculate_resources(
+        self, household: HouseholdInput, past_medicare_income: float | None = None
+    ) -> HouseholdResult:
+        """Taxes, benefits and net income, without the marginal tax rate."""
+        return self._read_resources(
+            self._simulation(household, past_medicare_income), household
+        )
+
+    def _read_resources(
+        self, sim: Simulation, household: HouseholdInput
+    ) -> HouseholdResult:
+        """The household's result, read off its simulation."""
+        year = household.year
         total_income = household.total_income
 
         # Taxes, all before refundable credits. PolicyEngine-US applies state
@@ -522,9 +593,16 @@ class HouseholdCalculator:
         after: HouseholdInput,
         event_name: str = "Life Event",
     ) -> LifeEventComparison:
-        """Compare tax outcomes before and after a life event."""
-        before_result = self.calculate(before)
-        after_result = self.calculate(after)
+        """Compare tax outcomes before and after a life event.
+
+        An event this year, such as a raise, leaves ``PAST_MEDICARE_INCOME`` as
+        it was. A marriage or a different year brings a different past income,
+        so then each side gets its own.
+        """
+        before_result, past = self._calculate_holding(before)
+        after_result, _ = self._calculate_holding(
+            after, past if _same_filers(before, after) else None
+        )
 
         tax_change = after_result.total_taxes - before_result.total_taxes
         benefit_change = after_result.total_benefits - before_result.total_benefits
@@ -621,6 +699,7 @@ def validate_household_payload(data: dict) -> HouseholdValidationResult:
     )
 
 
+@deep_stack
 def compare_earnings_grid(
     grid_input: EarningsGridInput,
 ) -> EarningsGridComparisonResult:
@@ -628,9 +707,15 @@ def compare_earnings_grid(
 
     Policy calculations remain delegated to PolicyEngine-US via
     ``HouseholdCalculator``. This function only orchestrates scenario copies and
-    summarizes the resource curve for agents.
+    summarizes the resource curve for agents. Every row has the entered
+    household's ``PAST_MEDICARE_INCOME``.
     """
     calc = HouseholdCalculator()
+    past = _sum(
+        calc._simulation(grid_input.base_input),
+        PAST_MEDICARE_INCOME,
+        grid_input.base_input.year,
+    )
     incomes = earnings_grid_values(
         grid_input.income_min,
         grid_input.income_max,
@@ -651,7 +736,7 @@ def compare_earnings_grid(
         )
         # Rows need net resources, not the per-row marginal tax rate, so skip
         # the extra +$1,000 simulation that calculate() runs.
-        result = calc._calculate_resources(household)
+        result = calc._calculate_resources(household, past)
 
         delta_net_income = None
         effective_marginal_rate = None

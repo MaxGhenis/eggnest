@@ -39,7 +39,9 @@ def tax_2026(state, *ages, **facts):
         ("GA", 1_996, 0),
         ("PA", 1_842, 0),
         ("NJ", 1_644, 0),
-        ("IA", 1_302, 0),
+        # From 65, Iowa deducts the Medicare Part B premium of 12 x $202.90, so
+        # $92 less than the $1,302 in #72, from before PolicyEngine-US knew that.
+        ("IA", 1_210, 0),
         ("NY", 2_643, 1_563),
     ],
 )
