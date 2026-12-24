@@ -10,22 +10,25 @@ the ones that depend on the actual UK rules against policyengine-uk-compiled.
 
 from __future__ import annotations
 
+from datetime import date
+
 import numpy as np
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from eggnest.models_uk import UKSimulationInput
+from eggnest.models_uk_drawdown import minimum_pension_age_date
 from eggnest.simulation_uk import (
     _SIPP_SOLVER_TOLERANCE,
     LSA_CAP,
-    MPA,
     TFC_FRACTION,
     UNMET_TOLERANCE,
     _solve_sipp_draw,
     iterate_uk_year_flows,
     run_uk_simulation,
 )
+from eggnest.state_pension_age import anniversary, assumed_birth_date
 from eggnest.tax_uk import UKYearInputs, UKYearResults, calculate_uk_tax
 
 REGIONS = [
@@ -130,6 +133,40 @@ def uk_inputs(draw, max_years: int = 25) -> UKSimulationInput:
     )
 
 
+@st.composite
+def uk_runs(draw, max_years: int = 25) -> tuple[UKSimulationInput, date]:
+    """Inputs and a run date. Half are someone who can draw the SIPP at 55 but
+    not at 56: 55 between 6 April 2027 and 5 April 2028. Their pay, stopping
+    age and balances are scaled to their spending, so that pay, the ISA and the
+    GIA often cover part of the year at 56 but not all of it."""
+    inputs = draw(uk_inputs(max_years))
+    if draw(st.booleans()):
+        return inputs, date(2026, 12, 23)
+    turns_55 = draw(st.dates(min_value=date(2027, 4, 6), max_value=date(2028, 4, 5)))
+    # Start at 55, or a year earlier (29 February has no date a year earlier).
+    before = draw(st.integers(min_value=0, max_value=1))
+    if (turns_55.month, turns_55.day) == (2, 29):
+        before = 0
+
+    def years_of_spending(most: float):
+        return draw(st.floats(min_value=0.0, max_value=most * inputs.annual_spending))
+
+    inputs = inputs.model_copy(
+        update={
+            "isa_balance": years_of_spending(1.0),
+            "gia_balance": years_of_spending(1.0),
+            "sipp_balance": years_of_spending(20.0),
+            "employment_income": years_of_spending(2.0),
+            "retirement_age": draw(st.integers(min_value=55, max_value=57)),
+            "current_age": 55 - before,
+            "max_age": draw(
+                st.integers(min_value=56, max_value=56 + min(max_years, 9))
+            ),
+        }
+    )
+    return inputs, turns_55.replace(year=turns_55.year - before)
+
+
 PROPERTY_SETTINGS = settings(
     max_examples=60,
     deadline=None,
@@ -142,18 +179,21 @@ def _close(a, b) -> bool:
 
 
 @PROPERTY_SETTINGS
-@given(inputs=uk_inputs())
-def test_each_wrapper_conserves_money_every_year(inputs):
+@given(run=uk_runs())
+def test_each_wrapper_conserves_money_every_year(run):
     """Every pound in each account is accounted for, every year, every path:
     closing = (opening + contributions - withdrawals) x growth (+ reinvested
-    GIA dividends), and no balance or flow is ever negative."""
+    GIA dividends), cash set aside earns nothing, and no balance or flow is
+    ever negative."""
+    inputs, today = run
     tfc_taken = np.zeros(inputs.n_simulations)
     previous_end = None
-    for f in iterate_uk_year_flows(inputs, progressive_tax):
+    for f in iterate_uk_year_flows(inputs, progressive_tax, today):
         if previous_end is not None:
             assert _close(f.gia_start, previous_end[0])
             assert _close(f.isa_start, previous_end[1])
             assert _close(f.sipp_start, previous_end[2])
+            assert _close(f.cash_start, previous_end[3])
         assert _close(
             f.gia_end,
             (f.gia_start - f.withdrawal_gia) * f.gia_growth + f.reinvested_dividends,
@@ -166,7 +206,11 @@ def test_each_wrapper_conserves_money_every_year(inputs):
             f.sipp_end,
             (f.sipp_start + f.contribution_sipp - f.withdrawal_sipp) * f.wrapper_growth,
         )
+        assert _close(f.cash_end, f.cash_start - f.cash_used + f.cash_set_aside)
         for arr in (
+            f.cash_end,
+            f.cash_used,
+            f.cash_set_aside,
             f.gia_end,
             f.isa_end,
             f.sipp_end,
@@ -184,20 +228,22 @@ def test_each_wrapper_conserves_money_every_year(inputs):
         assert np.all(f.withdrawal_gia <= f.gia_start + ATOL)
         assert np.all(f.withdrawal_isa <= f.isa_start + f.contribution_isa + ATOL)
         assert np.all(f.withdrawal_sipp <= f.sipp_start + f.contribution_sipp + ATOL)
-        # SIPP rules: locked before MPA; UFPLS tax-free cash is at most 25 %
-        # of each draw and never exceeds the lifetime allowance.
-        if f.age < MPA:
+        # SIPP rules: shut below Minimum Pension Age; UFPLS tax-free cash is at
+        # most 25 % of each draw and never exceeds the lifetime allowance.
+        if not f.sipp_open:
             assert np.all(f.withdrawal_sipp == 0.0)
         assert np.all(f.sipp_tax_free_cash <= TFC_FRACTION * f.withdrawal_sipp + ATOL)
         tfc_taken = tfc_taken + f.sipp_tax_free_cash
         assert np.all(tfc_taken <= LSA_CAP + ATOL)
-        previous_end = (f.gia_end, f.isa_end, f.sipp_end)
+        previous_end = (f.gia_end, f.isa_end, f.sipp_end, f.cash_end)
 
 
 @PROPERTY_SETTINGS
-@given(inputs=uk_inputs())
-def test_spending_identity_holds_every_year(inputs):
-    """withdrawals + net income - contributions + unmet = spending.
+@given(run=uk_runs())
+def test_spending_identity_holds_every_year(run):
+    """withdrawals + net income - contributions + unmet = spending, where
+    withdrawals leave out cash set aside for next year and include cash set
+    aside last year.
 
     Withdrawals are gross of the GIA dividends reinvested, and income above
     the target and contributions that is not dividends (``excess_income``)
@@ -206,9 +252,11 @@ def test_spending_identity_holds_every_year(inputs):
     = spending target. Unmet spending and a surplus never coexist, the
     solver over-draws by at most its tolerance, and spending goes unmet only
     when every account the person may draw from is empty."""
-    for f in iterate_uk_year_flows(inputs, progressive_tax):
+    inputs, today = run
+    for f in iterate_uk_year_flows(inputs, progressive_tax, today):
+        to_spend = f.withdrawals + f.cash_used - f.cash_set_aside
         lhs = (
-            f.withdrawals
+            to_spend
             - f.reinvested_dividends
             + f.net_income
             - f.contributions
@@ -218,7 +266,7 @@ def test_spending_identity_holds_every_year(inputs):
         assert _close(lhs, f.spending_target)
         # Without a surplus the identity is the plain one.
         no_surplus = (f.reinvested_dividends == 0) & (f.excess_income == 0)
-        plain = f.withdrawals + f.net_income - f.contributions + f.unmet_spending
+        plain = to_spend + f.net_income - f.contributions + f.unmet_spending
         assert _close(plain[no_surplus], f.spending_target[no_surplus])
         assert np.all(f.unmet_spending >= 0.0)
         assert np.all(f.excess_income >= 0.0)
@@ -228,7 +276,8 @@ def test_spending_identity_holds_every_year(inputs):
         short = f.unmet_spending > ATOL
         assert np.all(f.reinvested_dividends[short] == 0.0)
         assert np.all(f.excess_income[short] == 0.0)
-        drew = f.withdrawals > 0
+        # A draw for next year can come on top of a surplus this year.
+        drew = (f.withdrawals > 0) & (f.cash_set_aside == 0)
         surplus = f.reinvested_dividends + f.excess_income
         assert np.all(surplus[drew] <= _SIPP_SOLVER_TOLERANCE + ATOL)
         # Net income is income less the tax the engine reported.
@@ -242,12 +291,72 @@ def test_spending_identity_holds_every_year(inputs):
         sipp_left = f.sipp_start + f.contribution_sipp - f.withdrawal_sipp
         assert np.all(gia_left[short] <= ATOL)
         assert np.all(isa_left[short] <= ATOL)
-        if f.age >= MPA:
+        assert np.all((f.cash_start - f.cash_used)[short] <= ATOL)
+        if f.sipp_open:
             assert np.all(sipp_left[short] <= ATOL)
         assert np.array_equal(
             f.sipp_locked,
-            f.failed & (f.age < MPA) & (sipp_left > 0),
+            f.failed & (not f.sipp_open) & (sipp_left > 0),
         )
+
+
+@PROPERTY_SETTINGS
+@given(run=uk_runs())
+def test_money_is_set_aside_only_for_a_year_the_sipp_is_shut(run):
+    """Only the draw at 55 sets cash aside, and only when the SIPP shuts at
+    56. That year falls short only on paths whose SIPP was emptied at 55. The
+    draw covers no more than that year lacks: where it set cash aside, the
+    cash, the GIA and the ISA are all spent at 56, give or take the draw's
+    rounding."""
+    inputs, today = run
+    flows = list(iterate_uk_year_flows(inputs, progressive_tax, today))
+    for f, after in zip(flows, flows[1:] + [None], strict=True):
+        if not (f.sipp_open and after is not None and not after.sipp_open):
+            assert np.all(f.cash_set_aside == 0)
+            assert np.all(f.cash_end <= UNMET_TOLERANCE)
+            continue
+        assert (f.age, after.age) == (55, 56)
+        sipp_left = f.sipp_start + f.contribution_sipp - f.withdrawal_sipp
+        assert np.all(sipp_left[after.failed] <= ATOL)
+        # Cash goes first, so too much of it would leave the GIA or ISA unspent.
+        # The draw may bring in up to 50p extra, which stands in for dividends
+        # that then stay in the GIA.
+        helped = f.cash_set_aside > 0
+        gia_left = after.gia_start - after.withdrawal_gia
+        isa_left = after.isa_start + after.contribution_isa - after.withdrawal_isa
+        for left in (gia_left, isa_left, after.cash_start - after.cash_used):
+            assert np.all(left[helped] <= UNMET_TOLERANCE)
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    current_age=st.integers(min_value=18, max_value=100),
+    today=st.dates(min_value=date(2026, 4, 6), max_value=date(2040, 12, 31)),
+)
+def test_sipp_opens_on_the_one_year_calculators_date(current_age, today):
+    """The SIPP first opens in the year that starts on the day the one-year
+    calculator says the pot opens. After that the only year it shuts again is
+    age 56, for someone who turned 55 before 6 April 2028 and 56 from it."""
+    inputs = UKSimulationInput(
+        current_age=current_age,
+        max_age=max(current_age, 60),
+        annual_spending=0.0,
+        n_simulations=100,
+        include_mortality=False,
+    )
+    born = assumed_birth_date(current_age, today)
+    opens = minimum_pension_age_date(born)
+    open_at = {
+        f.age: f.sipp_open
+        for f in iterate_uk_year_flows(inputs, progressive_tax, today)
+    }
+    turns = {age: anniversary(born, age) for age in open_at}
+    # No date from the calculator means 55 came before 6 April 2010.
+    reached = {a for a, day in turns.items() if opens is None or day >= opens}
+    shut_again = {a for a in reached if not open_at[a]}
+    assert {a for a, is_open in open_at.items() if is_open} <= reached
+    in_the_gap = anniversary(born, 55) < date(2028, 4, 6) <= anniversary(born, 56)
+    assert shut_again == ({56} & set(open_at) if in_the_gap else set())
 
 
 @PROPERTY_SETTINGS
@@ -427,12 +536,15 @@ def test_scotland_taxes_pension_income_above_london_real_engine(pension, year):
 
 
 @settings(max_examples=6, deadline=None)
-@given(inputs=uk_inputs(max_years=4))
-def test_spending_identity_holds_with_real_engine(inputs):
+@given(run=uk_runs(max_years=3))
+def test_spending_identity_holds_with_real_engine(run):
     """The identity and conservation hold with the real PolicyEngine tax."""
-    for f in iterate_uk_year_flows(inputs, calculate_uk_tax):
+    inputs, today = run
+    for f in iterate_uk_year_flows(inputs, calculate_uk_tax, today):
         lhs = (
             f.withdrawals
+            + f.cash_used
+            - f.cash_set_aside
             - f.reinvested_dividends
             + f.net_income
             - f.contributions
@@ -444,6 +556,6 @@ def test_spending_identity_holds_with_real_engine(inputs):
             f.sipp_end,
             (f.sipp_start + f.contribution_sipp - f.withdrawal_sipp) * f.wrapper_growth,
         )
-        drew = f.withdrawals > 0
+        drew = (f.withdrawals > 0) & (f.cash_set_aside == 0)
         surplus = f.reinvested_dividends + f.excess_income
         assert np.all(surplus[drew] <= _SIPP_SOLVER_TOLERANCE + ATOL)
