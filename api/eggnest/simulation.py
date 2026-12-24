@@ -351,6 +351,10 @@ class MonteCarloSimulator:
 
             employment_total = employment + spouse_employment
             pension_total = pension + spouse_pension
+            # Both are taxed in full as private pension income. The inputs don't
+            # say what an annuity cost, so no part of a payment counts as a
+            # return of after-tax money. Each is zero where nobody is alive.
+            taxable_pension = np.asarray(pension_total + annuity_income).flatten()
 
             # Total guaranteed income (not including dividends)
             total_guaranteed = (
@@ -424,6 +428,7 @@ class MonteCarloSimulator:
                         "employment_income_array": np.asarray(
                             ordinary_income
                         ).flatten(),
+                        "pension_income_array": taxable_pension,
                         "year": START_YEAR + year,
                     },
                 )
@@ -491,6 +496,7 @@ class MonteCarloSimulator:
                         "employment_income_array": np.asarray(
                             employment_total
                         ).flatten(),
+                        "pension_income_array": taxable_pension,
                         "year": START_YEAR + year,
                     },
                 )
@@ -839,6 +845,8 @@ def compare_to_annuity(
 ) -> dict:
     """Compare simulation results to an annuity option.
 
+    The guaranteed total is what the insurer pays, before the household's tax.
+
     Args:
         simulation_result: The portfolio's side: the plan without the annuity,
             which would otherwise count on both sides.
@@ -867,13 +875,13 @@ def compare_to_annuity(
     if simulation_result.success_rate > 0.9 and prob_beats > 0.6:
         comparison_summary = (
             "Without the annuity, portfolio withdrawals after tax exceed its "
-            f"guarantee total in {prob_beats:.0%} of simulated paths, with low "
+            f"guarantee total before tax in {prob_beats:.0%} of simulated paths, with low "
             "modeled depletion risk."
         )
     elif simulation_result.success_rate < 0.7:
         comparison_summary = (
             "Without the annuity, the portfolio shows material depletion risk; "
-            "the annuity guarantee total is shown for comparison."
+            "the annuity guarantee total before tax is shown for comparison."
         )
     else:
         comparison_summary = (

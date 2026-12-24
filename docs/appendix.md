@@ -89,6 +89,7 @@ class MonteCarloDataset(Dataset):
 | Taxable withdrawal | long_term_capital_gains | LTCG rates |
 | Roth withdrawal | (not reported) | Tax-free |
 | Social Security | social_security | Partially taxable |
+| Pensions and annuity payments | taxable_private_pension_income | Ordinary rates, less any state relief for private pensions |
 | Dividends | dividend_income | Qualified rates |
 
 ### Supported States
@@ -111,7 +112,7 @@ function simulate(params, n_simulations):
 
             # Calculate income
             spending_need = annual_spending
-            other_income = social_security + pension + employment
+            other_income = social_security + pension + annuity + employment
             net_need = max(0, spending_need - other_income - dividends)
             surplus_dividends = max(
                 0, dividends - max(0, spending_need - other_income))
@@ -135,6 +136,7 @@ function simulate(params, n_simulations):
                 taxable=withdrawals.taxable,
                 dividends=dividends,
                 social_security=ss_income,
+                private_pension=pension + annuity,
                 year=calendar_year
             )
 

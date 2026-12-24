@@ -33,7 +33,7 @@ export function AnnuityComparison({ annuityResult, guaranteeYears }: AnnuityComp
         <div className="rounded-[var(--radius-md)] bg-[var(--color-gray-50)] p-4">
           <div className="text-xs font-medium text-[var(--color-text-light)] uppercase tracking-wider">Annuity guaranteed total</div>
           <div className="mt-1 text-xl font-bold text-[var(--color-text)]">{formatCurrency(annuityResult.annuity_total_guaranteed)}</div>
-          <div className="mt-1 text-xs text-[var(--color-text-muted)]">Over {guaranteeYears} year guarantee period</div>
+          <div className="mt-1 text-xs text-[var(--color-text-muted)]">Before tax, over {guaranteeYears} year guarantee period</div>
         </div>
         <div className="rounded-[var(--radius-md)] bg-[var(--color-gray-50)] p-4">
           <div className="text-xs font-medium text-[var(--color-text-light)] uppercase tracking-wider">Portfolio median total</div>

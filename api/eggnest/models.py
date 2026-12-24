@@ -57,7 +57,9 @@ class SpouseInput(BaseModel):
         default=67, ge=62, le=70, description="Age when spouse starts Social Security"
     )
     pension_annual: float = Field(
-        default=0, ge=0, description="Spouse's annual pension"
+        default=0,
+        ge=0,
+        description="Spouse's annual pension, taxed in full as a private pension",
     )
     employment_income: float = Field(
         default=0, ge=0, description="Spouse's annual employment income"
@@ -73,7 +75,14 @@ class SpouseInput(BaseModel):
 class AnnuityInput(BaseModel):
     """Annuity parameters."""
 
-    monthly_payment: float = Field(..., gt=0, description="Monthly annuity payment")
+    monthly_payment: float = Field(
+        ...,
+        gt=0,
+        description=(
+            "Monthly annuity payment, before tax. Taxed in full, as if bought "
+            "inside a traditional IRA or 401(k)"
+        ),
+    )
     annuity_type: Literal["life_with_guarantee", "fixed_period", "life_only"] = Field(
         default="life_with_guarantee", description="Type of annuity"
     )
@@ -128,7 +137,12 @@ class SimulationInput(BaseModel):
         default=67, ge=62, le=70, description="Age when Social Security starts"
     )
     pension_annual: float = Field(
-        default=0, ge=0, description="Annual pension/other guaranteed income"
+        default=0,
+        ge=0,
+        description=(
+            "Annual pension/other guaranteed income, taxed in full as a private "
+            "pension"
+        ),
     )
     employment_income: float = Field(
         default=0, ge=0, description="Annual employment income (pre-retirement)"
@@ -492,12 +506,14 @@ class AnnuityComparisonResult(BaseModel):
     simulation_result: SimulationResult = Field(
         ..., description="The plan as entered, with its annuity if it has one"
     )
-    annuity_total_guaranteed: float
+    annuity_total_guaranteed: float = Field(
+        ..., description="Every guaranteed payment added up, before tax"
+    )
     probability_simulation_beats_annuity: float = Field(
         ...,
         description=(
             "Share of paths where withdrawals after tax, in the same plan "
-            "without its annuity, exceed the guaranteed total"
+            "without its annuity, exceed the guaranteed total before tax"
         ),
     )
     simulation_median_total_income: float = Field(

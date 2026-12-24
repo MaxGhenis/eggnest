@@ -57,6 +57,7 @@ def _run_with_gain_taxes(simulator, federal_rate=0.0, state_rate=0.0, wage_rate=
         filing_status="SINGLE",
         dividend_income_array=None,
         employment_income_array=None,
+        pension_income_array=None,
         year=None,
     ):
         federal = (

@@ -14,4 +14,5 @@ it("says the portfolio's side leaves the annuity out", () => {
 
   const total = screen.getByText("Portfolio median total").parentElement;
   expect(total).toHaveTextContent("Median withdrawals after tax, without the annuity");
+  expect(screen.getByText("Before tax, over 1 year guarantee period")).toBeInTheDocument();
 });

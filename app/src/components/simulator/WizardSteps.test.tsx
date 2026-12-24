@@ -1,8 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SimulationInput } from "../../lib/api";
-import { DEFAULT_PARAMS, DEFAULT_SPOUSE } from "../../lib/constants";
-import { MoneyStep } from "./WizardSteps";
+import { DEFAULT_ANNUITY, DEFAULT_PARAMS, DEFAULT_SPOUSE } from "../../lib/constants";
+import { AnnuityStep, MoneyStep } from "./WizardSteps";
 
 describe("Required withdrawals note", () => {
   beforeEach(() => {
@@ -32,5 +32,23 @@ describe("Required withdrawals note", () => {
     const note = renderStep({ current_age: 65, has_spouse: true }, 67);
     expect(note).toHaveTextContent("Yours start at age 75");
     expect(note).toHaveTextContent("If your spouse outlives you, we switch to their age, and theirs start at 73.");
+  });
+});
+
+describe("Annuity tax note", () => {
+  function renderStep(has_annuity: boolean) {
+    render(
+      <AnnuityStep params={{ ...DEFAULT_PARAMS, has_annuity }} updateParam={vi.fn()}
+        annuity={DEFAULT_ANNUITY} setAnnuity={vi.fn()} />,
+    );
+    return screen.queryByText(/We tax each payment in full/);
+  }
+
+  it("says what the annuity's tax assumes, beside its fields", () => {
+    expect(renderStep(true)).toHaveTextContent("this overstates your tax");
+  });
+
+  it("stays hidden without an annuity", () => {
+    expect(renderStep(false)).not.toBeInTheDocument();
   });
 });

@@ -328,7 +328,7 @@ function IncomeStep({ params, updateParam, isReceivingSS, setIsReceivingSS }: {
             min={0} step={1000}
             className="w-full border-none bg-transparent px-2 py-2.5 text-sm focus:outline-none" />
         </div>
-        <div className={hintCls}>Enter 0 if you don't have a pension</div>
+        <div className={hintCls}>Enter 0 if you don't have a pension. We tax it in full, as a private pension.</div>
       </div>
       <div className={fieldCls}>
         <label className={labelCls}>Current employment income</label>
@@ -461,7 +461,7 @@ function SpouseStep({ params, updateParam, spouse, setSpouse, isSpouseReceivingS
   );
 }
 
-function AnnuityStep({ params, updateParam, annuity, setAnnuity }: {
+export function AnnuityStep({ params, updateParam, annuity, setAnnuity }: {
   params: SimulationInput;
   updateParam: <K extends keyof SimulationInput>(key: K, value: SimulationInput[K]) => void;
   annuity: AnnuityInput;
@@ -490,7 +490,10 @@ function AnnuityStep({ params, updateParam, annuity, setAnnuity }: {
                 min={100} step={100}
                 className="w-full border-none bg-transparent px-2 py-2.5 text-sm focus:outline-none" />
             </div>
-            <div className={hintCls}>Get a quote from an insurance company</div>
+            <div className={hintCls}>Before tax. Get a quote from an insurance company.</div>
+            <div className={hintCls}>
+              We tax each payment in full, as if you bought the annuity inside a traditional IRA or 401(k). If you&apos;d use after-tax savings, part of each payment is your own money back, so this overstates your tax.
+            </div>
           </div>
           <div className={fieldCls}>
             <label className={labelCls}>Annuity type</label>

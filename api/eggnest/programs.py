@@ -101,7 +101,10 @@ PROGRAMS: list[ProgramSpec] = [
                 ),
             ),
         ],
-        caveats=["Educational calculator output only; not financial advice."],
+        caveats=[
+            "Educational calculator output only; not financial advice.",
+            "Taxes pensions and annuity payments in full, as private pension income. An annuity bought with after-tax money is partly a return of that money, so its tax is overstated.",
+        ],
     ),
     ProgramSpec(
         id="uk_retirement",

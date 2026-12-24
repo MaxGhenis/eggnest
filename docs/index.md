@@ -316,6 +316,12 @@ $$\text{Closing} = \text{Opening} - \text{Withdrawn} + \text{Reinvested}$$
 
 The simulator doesn't track cost basis, and taxes every taxable withdrawal as a gain. It therefore taxes reinvested cash again when that cash is withdrawn, which overstates tax.
 
+### Pensions and annuities
+
+The simulator taxes pensions and annuity payments, for the primary person and the spouse, as PolicyEngine-US's `taxable_private_pension_income`. The one-year US drawdown calculator uses the same input. They count toward the taxable share of Social Security, and each state gives them the relief it gives private pensions. A pension stops being income and being taxed when its owner dies, and an annuity does when nobody in the household is alive.
+
+**The simulator taxes annuity payments in full.** A payment from an annuity bought inside a traditional IRA or 401(k) is fully taxable. One bought with after-tax money is partly a return of that money, which isn't taxed again. The inputs ask for the monthly payment but not the price, so the untaxed part can't be worked out. Taxing it all needs no made-up price, and it matches how the simulator treats taxable withdrawals, which it taxes with no allowance for what was paid.
+
 ### Mortality Modeling
 
 Eggnest uses embedded annual death probabilities of unknown origin ([issue #35](https://github.com/MaxGhenis/eggnest/issues/35)). The simulator linearly interpolates between the ages in each sex-specific table and draws a mortality outcome for each person each year.
@@ -420,6 +426,12 @@ This aligns with the "4% rule" literature {cite:p}`bengen1994,finke2013`, though
 4. **Inflation modeling**: Returns are modeled in nominal terms; we don't explicitly model inflation separate from bracket inflation.
 
 5. **PolicyEngine limitations**: While comprehensive, PolicyEngine may not capture every tax provision perfectly.
+
+6. **Annuities bought with after-tax money**: The simulator taxes every annuity payment in full, which overstates tax on these. The annuity comparison also shows the guaranteed total before tax beside withdrawals after tax, and leaves out the annuity's price.
+
+7. **Pensions**: Every pension is taxed as a private one, so a government pension misses the extra relief some states give. Any part that returns after-tax contributions is taxed too.
+
+8. **Couples share one tax record**: The simulator adds up a couple's income as one person's on a joint return. State relief with a limit for each person, such as New York's $20,000 pension exclusion, is therefore given once, which overstates tax when both have a pension.
 
 ### Future Work
 
