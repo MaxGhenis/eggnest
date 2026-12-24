@@ -119,7 +119,7 @@ def now_iso() -> str:
 
 
 def parse_timestamp(value: object) -> datetime | None:
-    if not isinstance(value, str) or not value:
+    if not isinstance(value, str):
         return None
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -374,9 +374,5 @@ def _is_sweepable(value: dict, now: datetime, ttl_seconds: float) -> bool:
         return is_expired(value, now)
     # From before jobs had deadlines: an hour from the end, or from the last
     # update of a job that never ended.
-    reference = (
-        _finished_at(value)
-        if value.get("status") in FINISHED_STATES
-        else parse_timestamp(value.get("updated_at"))
-    )
+    reference = _finished_at(value)
     return reference is not None and seconds_apart(now, reference) > ttl_seconds

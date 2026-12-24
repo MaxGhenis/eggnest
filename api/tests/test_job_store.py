@@ -83,10 +83,10 @@ class Jobs:
         self.a = self.container()
         self.b = self.container()
 
-    def container(self, max_records=100, in_process=False):
+    def container(self, max_records=100, in_process=False, ttl_seconds=HOUR):
         manager = (CoreJobManager if self.is_core else SimulationJobManager)(
             max_workers=1,
-            ttl_seconds=HOUR,
+            ttl_seconds=ttl_seconds,
             max_records=max_records,
             snapshot_store=self.store,
             snapshot_prefix=self.prefix,
@@ -301,6 +301,18 @@ def test_a_worker_that_fails_after_the_hour_writes_nothing(jobs, clock, swept):
     assert jobs.a.get(job_id) is None
 
 
+def test_a_result_is_gone_at_the_deadline_before_any_sweep(jobs, clock):
+    """An hour after the job was submitted, not after it finished."""
+    job_id = jobs.submit()
+    clock.move(600)
+    jobs.run_worker(job_id)
+
+    clock.move(HOUR - 601)
+    assert jobs.a.get(job_id).status == "succeeded"
+    clock.move(2)
+    assert jobs.a.get(job_id) is None
+
+
 def test_the_container_that_deletes_can_have_a_faster_clock(jobs, clock):
     """Its clock says the hour is over up to two minutes before the worker's
     does, and the worker still knows to stop."""
@@ -327,10 +339,11 @@ def test_a_worker_whose_job_is_gone_does_nothing(jobs):
 
 
 def test_a_worker_past_the_deadline_does_nothing(jobs, clock):
-    """Nobody has asked for anything since, so nothing was swept."""
-    job_id = jobs.submit()
+    """Nobody has asked for anything since, so nothing was swept. The deadline
+    is the job's own: this one was given half an hour."""
+    job_id = jobs.container(ttl_seconds=HOUR // 2).submit(jobs.work).job_id
     jobs.change(job_id, status="running")
-    clock.move(HOUR + 1)
+    clock.move(HOUR // 2 + 1)
     before = dict(jobs.store.data)
 
     jobs.run_worker(job_id)
@@ -358,6 +371,9 @@ def test_a_job_removed_to_make_room_stays_gone(submitted, clock):
             removed += 1
             assert jobs.a.get(jobs.job_id) is None
             assert jobs.b.get(jobs.job_id) is None
+            # What keeps it gone stays, without the result.
+            ends = [v for k, v in jobs.store.data.items() if k.endswith(":end")]
+            assert [set(end) for end in ends] == [{"status", "created_at", "deadline"}]
     assert removed > 3
 
 
@@ -391,6 +407,7 @@ def test_a_worker_that_starts_too_late_ends_its_job_unasked(jobs, clock):
     clock.move(2)
     jobs.run_worker(too_late)
     assert FakeSimulator.years == [1, 2, 3]
+    assert "failed" in [value["status"] for value in jobs.store.data.values()]
 
     assert jobs.a.get(in_time).status == "succeeded"
     status = jobs.a.get(too_late)
@@ -487,3 +504,19 @@ def test_an_end_the_last_release_wrote_stands(submitted, clock):
         assert by_a == by_b
         assert jobs.a.get(jobs.job_id) == by_b
         assert jobs.b.get(jobs.job_id) == by_b
+
+
+def test_giving_up_does_not_lose_a_result_the_last_release_wrote(submitted, clock):
+    """Nobody has read the old worker's result when a reader, going by what it
+    read before, gives up on the job."""
+    from eggnest.job_store import StoredJobs
+
+    jobs = submitted()
+    done = clock.time.isoformat()
+    jobs.write_as_the_last_release_did(jobs.job_id, status="succeeded", updated_at=done)
+
+    ended = StoredJobs(jobs.store, jobs.prefix).fail(jobs.job_id, "Silent")
+
+    assert (ended["status"], ended["error"]) == ("succeeded", None)
+    assert ended["completed_at"] == done
+    assert jobs.a.get(jobs.job_id).status == "succeeded"

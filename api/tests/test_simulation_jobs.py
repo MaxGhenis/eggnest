@@ -403,8 +403,13 @@ def test_only_finished_snapshots_count_toward_capacity(kind):
     }
 
 
+class BrokenSimulator:
+    def __init__(self, params):
+        raise ValueError("Cannot simulate this")
+
+
 @pytest.mark.parametrize("kind", ["core", "simulation"])
-def test_unreadable_timestamps_do_not_fail_requests(kind):
+def test_unreadable_timestamps_do_not_fail_requests(kind, monkeypatch):
     store = MemorySnapshotStore()
     manager = _manager_with_external_runner(kind, store, ttl_seconds=60, max_records=3)
     store.put(f"{kind}:bad", {"status": "succeeded", "completed_at": "not a date"})
@@ -413,6 +418,18 @@ def test_unreadable_timestamps_do_not_fail_requests(kind):
 
     assert manager.get("missing") is None
     assert len(store.items()) == 3
+
+    # A submitted job whose times are unreadable can still be read and run.
+    run_worker = manager._external_runner
+    manager.set_external_runner(lambda job_id, work: None)
+    job_id = _submit(kind, manager).job_id
+    key = f"{kind}:{job_id}"
+    store.put(key, {**store.get(key), "updated_at": "?", "created_at": "?"})
+    assert manager.get(job_id).status == "queued"
+    work = small_input()
+    monkeypatch.setattr("eggnest.simulation_jobs.MonteCarloSimulator", BrokenSimulator)
+    run_worker(job_id, build_us_retirement_scenario(work) if kind == "core" else work)
+    assert manager.get(job_id).error == "Cannot simulate this"
 
 
 @pytest.mark.parametrize("kind", ["core", "simulation"])

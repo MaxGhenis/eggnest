@@ -14,6 +14,8 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
+from eggnest.simulation_jobs import InMemorySnapshotStore
+
 
 class BlockingModalDict:
     """Mirrors modal.Dict's blocking interface: items() is a plain generator,
@@ -61,7 +63,11 @@ def test_items_reads_the_blocking_dict(store):
     assert store.items() == [("simulation:b", {"status": "running"})]
 
 
-def test_the_first_of_two_writers_has_the_key(store):
+@pytest.mark.parametrize("local", [False, True])
+def test_the_first_of_two_writers_has_the_key(store, local):
+    """In Modal's store and in the one used without it."""
+    if local:
+        store = InMemorySnapshotStore()
     assert store.put_if_absent("core:a:end", {"status": "succeeded"}) is True
     assert store.put_if_absent("core:a:end", {"status": "failed"}) is False
     assert store.get("core:a:end") == {"status": "succeeded"}

@@ -158,7 +158,6 @@ class ComparisonJobManager:
         Raises ValueError for an option that cannot be simulated, and
         ComparisonLimitReached when too much is already running.
         """
-        self.sweep()
         # A repeated option is the same simulation. Validating here reports a
         # bad option to the caller instead of failing in a worker.
         options = {
@@ -173,47 +172,45 @@ class ComparisonJobManager:
 
         # Makes the limits exact within this container.
         with self._submit_lock:
-            while True:
-                now = datetime.now(UTC)
-                repeated = self._find_or_claim(fingerprint, now)
-                if repeated is not None:
-                    return repeated
-                self._check_limits(caller_key, fingerprint, len(options), now)
+            now = datetime.now(UTC)
+            repeated = self._find_or_claim(fingerprint, now)
+            if repeated is not None:
+                return repeated
+            self._check_limits(caller_key, fingerprint, len(options), now)
 
-                # Everything a reader needs is in the store before the claim,
-                # so whoever finds the claim finds the comparison. If this
-                # process dies before starting the workers, the options count
-                # as queued too long after 15 minutes, and the comparison ends
-                # as failed, which lets a repeat start a new one.
-                times = {
-                    "created_at": iso(now),
-                    "deadline": iso(now + timedelta(seconds=self._ttl_seconds)),
-                }
-                jobs = {
-                    option: self._options.add(params, **times)
-                    for option, params in options.items()
-                }
-                job_id = uuid4().hex
-                parent_key = f"{PARENT_PREFIX}{job_id}"
-                self._store.put(
-                    parent_key,
-                    {
-                        "job_id": job_id,
-                        "kind": comparison.kind,
-                        "request": payload,
-                        "options": [
-                            {"option": option, "job_id": job.job_id}
-                            for option, job in jobs.items()
-                        ],
-                        "n_options": len(jobs),
-                        "caller": caller_key,
-                        "fingerprint": fingerprint,
-                        **times,
-                    },
-                )
-                repeated = self._find_or_claim(fingerprint, now, job_id)
-                if repeated is None:
-                    break
+            # Everything a reader needs is in the store before the claim,
+            # so whoever finds the claim finds the comparison. If this
+            # process dies before starting the workers, the options count
+            # as queued too long after 15 minutes, and the comparison ends
+            # as failed, which lets a repeat start a new one.
+            times = {
+                "created_at": iso(now),
+                "deadline": iso(now + timedelta(seconds=self._ttl_seconds)),
+            }
+            jobs = {
+                option: self._options.add(params, **times)
+                for option, params in options.items()
+            }
+            job_id = uuid4().hex
+            parent_key = f"{PARENT_PREFIX}{job_id}"
+            self._store.put(
+                parent_key,
+                {
+                    "job_id": job_id,
+                    "kind": comparison.kind,
+                    "request": payload,
+                    "options": [
+                        {"option": option, "job_id": job.job_id}
+                        for option, job in jobs.items()
+                    ],
+                    "n_options": len(jobs),
+                    "caller": caller_key,
+                    "fingerprint": fingerprint,
+                    **times,
+                },
+            )
+            repeated = self._find_or_claim(fingerprint, now, job_id)
+            if repeated is not None:
                 # Another container claimed it first. Nobody has seen this one.
                 self._store.delete(parent_key)
                 for job in jobs.values():

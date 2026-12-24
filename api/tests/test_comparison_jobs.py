@@ -393,6 +393,11 @@ def test_dead_workers_do_not_use_up_the_limit(workers):
 
     assert compare_states(manager, ["FL"]).status == "queued"
 
+    # Nor do jobs that are gone from the store.
+    for worker_job in workers.spawned:
+        workers.store.delete(f"{OPTION_PREFIX}{worker_job}")
+    assert compare_states(manager, ["AK"]).status == "queued"
+
 
 def test_containers_share_comparisons_repeats_and_limits(workers):
     a, b = (make_manager(workers.store, max_active_per_caller=1) for _ in range(2))
@@ -479,6 +484,13 @@ class Containers:
     def entries(self) -> list[dict]:
         return [v for k, v in self.store.data.items() if k.startswith("comparison:")]
 
+    def option_jobs(self) -> set[str]:
+        return {
+            key.removeprefix(OPTION_PREFIX).removesuffix(":end")
+            for key in self.store.data
+            if key.startswith(OPTION_PREFIX)
+        }
+
 
 @pytest.mark.parametrize("earlier", [None, "failed"])
 @pytest.mark.parametrize("hour_ends", [False, True])
@@ -522,6 +534,12 @@ def test_two_containers_start_a_repeat_once(monkeypatch, earlier, hour_ends):
         ]
         assert [entry["job_id"] for entry in started] == [ids["a"]]
         assert len(containers.entries()) == (2 if earlier else 1)
+        assert containers.a._options._jobs == {}
+        assert containers.option_jobs() == {
+            option["job_id"]
+            for entry in containers.entries()
+            for option in entry["options"]
+        }
         assert compare_states(containers.b, ["NV"]).job_id == ids["a"]
         assert len(containers.workers.spawned) == 2
 
@@ -642,6 +660,10 @@ def test_a_comparison_and_its_options_go_together(monkeypatch, workers):
     status = manager.get(job_id)
     assert status.status == "succeeded"
     assert len(status.result.results) == 2
+    submitted, completed = map(
+        datetime.fromisoformat, (status.created_at, status.completed_at)
+    )
+    assert (completed - submitted).total_seconds() == 600
 
     clock.move(2)
     assert manager.get(job_id) is None
@@ -649,6 +671,27 @@ def test_a_comparison_and_its_options_go_together(monkeypatch, workers):
     clock.move(60)
     assert manager.get(job_id) is None
     assert not [k for k, _ in workers.store.items() if k.startswith(OPTION_PREFIX)]
+
+    # Without Modal, this process forgets them too.
+    local = make_manager()
+    compare_states(local, ["TX"])
+    local._options._executor.shutdown(wait=True)
+    clock.move(3661)
+    local.sweep()
+    assert local._options._jobs == {}
+
+
+def test_a_comparison_without_a_deadline_is_deleted(manager, workers):
+    """As an earlier version of this code stored them on staging."""
+    job_id = compare_states(manager, ["TX"]).job_id
+    key = f"comparison:{job_id}"
+    entry = dict(workers.store.get(key))
+    entry.pop("deadline", None)
+    workers.store.put(key, {**entry, "updated_at": entry["created_at"]})
+
+    assert manager.get(job_id) is None
+    make_manager(workers.store).sweep()
+    assert workers.store.get(key) is None
 
 
 def test_a_read_that_meets_the_deadline_reports_no_failure(monkeypatch):
