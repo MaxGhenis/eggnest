@@ -910,18 +910,15 @@ class TestPastMedicareIncome:
         assert _same_filers(
             couple, couple.model_copy(update={"people": couple.people[::-1]})
         )
-        head, spouse = (
-            person.model_copy(
-                update={
-                    "is_tax_unit_head": person.is_tax_unit_spouse,
-                    "is_tax_unit_spouse": person.is_tax_unit_head,
-                }
-            )
-            for person in couple.people
-        )
-        assert _same_filers(
-            couple, couple.model_copy(update={"people": [head, spouse]})
-        )
+
+        def married(head_age: int, spouse_age: int) -> HouseholdInput:
+            ages = zip(couple.people, (head_age, spouse_age), strict=True)
+            people = [person.model_copy(update={"age": age}) for person, age in ages]
+            return couple.model_copy(update={"people": people})
+
+        # The spouse becomes the head.
+        assert _same_filers(married(70, 60), married(60, 70))
+        assert not _same_filers(married(70, 60), married(70, 70))
 
         def aged(age: int) -> HouseholdInput:
             person = single.people[0].model_copy(update={"age": age})

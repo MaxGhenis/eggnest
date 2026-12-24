@@ -839,9 +839,9 @@ function expectEngineFigures({ sweep, bands }: SweepAndBands, probe: USDrawdownO
   const halfStep = (from: number, to: number) => Math.abs(to - from) / 2;
   const bend = (value: (row: USDrawdownOutcome) => number) =>
     bendAt(sweep, bands, above, probe.draw, value);
-  // SNAP and use tax move in steps that are too small to be jumps. Between two
-  // rows a step can fall anywhere, so these amounts, and the money to spend
-  // that they feed, may miss by half of what they move across the gap.
+  // SNAP and use tax move in steps that are too small to be jumps. A step can
+  // fall anywhere between two rows. The probes sit mid-gap, so these amounts,
+  // and the money to spend that they feed, may miss by half of the move there.
   const benefitsStep = halfStep(a.benefits, b.benefits);
   const otherStep = halfStep(a.other_taxes, b.other_taxes);
   for (const key of [
