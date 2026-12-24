@@ -763,6 +763,110 @@ function expectSameDollars(read: USDrawdownSlice, api: USDrawdownSlice) {
   expect(off("social_security_taxed")).toBeLessThanOrEqual(0.010_001);
 }
 
+type SweepAndBands = Pick<USDrawdownYearResult, "sweep" | "bands">;
+
+/**
+ * How far a straight line across the gap below row `above` misses at `draw`,
+ * when a rate changes inside that gap.
+ *
+ * A band's edge is the evaluated draw nearest its change of rate, so the change
+ * can fall in the gap beside the edge. The amount then follows the line of the
+ * rows before the gap until it meets the line of the rows after it. A jump next
+ * to the gap leaves no such line on its side, so it gives no extra room.
+ */
+function bendAt(
+  sweep: USDrawdownOutcome[],
+  bands: SweepAndBands["bands"],
+  above: number,
+  draw: number,
+  value: (row: USDrawdownOutcome) => number,
+): number {
+  const [previous, a, b, next] = [above - 2, above - 1, above, above + 1].map((i) => sweep[i]);
+  if (!previous || !next) return 0;
+  if (!bands.some((band) => band.draw_to === a.draw || band.draw_from === b.draw)) return 0;
+  const jumps = (from: USDrawdownOutcome, to: USDrawdownOutcome) =>
+    bands.some((band) => band.jump && band.draw_from <= from.draw && to.draw <= band.draw_to);
+  if (jumps(previous, a) || jumps(b, next)) return 0;
+  const rate = (from: USDrawdownOutcome, to: USDrawdownOutcome) =>
+    (value(to) - value(from)) / (to.draw - from.draw);
+  const [before, across, after] = [rate(previous, a), rate(a, b), rate(b, next)];
+  // The two lines meet inside the gap only if its own rate is between theirs.
+  if ((across - before) * (after - across) <= 0) return 0;
+  const missBefore = Math.abs(across - before) * (draw - a.draw);
+  const missAfter = Math.abs(after - across) * (b.draw - draw);
+  return Math.min(missBefore, missAfter);
+}
+
+/** The amount at a draw on the line through two rows. */
+function lineAt(
+  x: USDrawdownOutcome,
+  y: USDrawdownOutcome,
+  draw: number,
+  key: "money_to_spend" | "benefits",
+): number {
+  return x[key] + ((draw - x.draw) / (y.draw - x.draw)) * (y[key] - x[key]);
+}
+
+/** The page's figures at a draw between two rows are the engine's there. */
+function expectEngineFigures({ sweep, bands }: SweepAndBands, probe: USDrawdownOutcome) {
+  const above = sweep.findIndex((row) => row.draw > probe.draw);
+  const [a, b] = [sweep[above - 1], sweep[above]];
+  expect(a.draw).toBeLessThan(probe.draw);
+  const page = outcomeAt(sweep, probe.draw, bands);
+  expect(page.draw).toBe(probe.draw);
+  const jump = bands.some(
+    (band) => band.jump && band.draw_from <= a.draw && b.draw <= band.draw_to,
+  );
+  if (jump) {
+    // Each side's line: the jump's row and the row beyond it.
+    const before = (draw: number, key: "money_to_spend" | "benefits") =>
+      lineAt(sweep[above - 2], a, draw, key);
+    const after = (draw: number, key: "money_to_spend" | "benefits") =>
+      lineAt(b, sweep[above + 1], draw, key);
+    const nearer = probe.draw - a.draw <= b.draw - probe.draw ? before : after;
+    for (const key of ["money_to_spend", "benefits"] as const) {
+      expect(page[key]).toBeCloseTo(nearer(probe.draw, key), 6);
+      const offSide = Math.min(
+        Math.abs(probe[key] - before(probe.draw, key)),
+        Math.abs(probe[key] - after(probe.draw, key)),
+      );
+      expect(offSide).toBeLessThanOrEqual(0.025);
+    }
+    return;
+  }
+  const off = (key: keyof USDrawdownOutcome) =>
+    Math.abs((page[key] as number) - (probe[key] as number));
+  const halfStep = (from: number, to: number) => Math.abs(to - from) / 2;
+  const bend = (value: (row: USDrawdownOutcome) => number) =>
+    bendAt(sweep, bands, above, probe.draw, value);
+  const benefitsStep = halfStep(a.benefits, b.benefits);
+  const otherStep = halfStep(a.other_taxes, b.other_taxes);
+  for (const key of [
+    "taxable_draw",
+    "federal_income_tax",
+    "state_income_tax",
+    "taxable_social_security",
+    "medicare_income",
+    "later_medicare_surcharge",
+  ] as const) {
+    expect(off(key), key).toBeLessThanOrEqual(0.025 + bend((row) => row[key]));
+  }
+  expect(off("other_taxes")).toBeLessThanOrEqual(0.025 + otherStep);
+  expect(off("benefits")).toBeLessThanOrEqual(0.025 + benefitsStep);
+  for (const [program, amount] of Object.entries(probe.benefits_by_program)) {
+    const step = halfStep(a.benefits_by_program[program] ?? 0, b.benefits_by_program[program] ?? 0);
+    expect(Math.abs((page.benefits_by_program[program] ?? 0) - amount), program).toBeLessThanOrEqual(
+      0.025 + step,
+    );
+  }
+  expect(off("money_to_spend")).toBeLessThanOrEqual(
+    0.025 +
+      benefitsStep +
+      otherStep +
+      bend((row) => row.federal_income_tax + row.state_income_tax),
+  );
+}
+
 describe("recorded real-engine runs", () => {
   it("opens on the figures in the fixture's example", () => {
     expect(recorded.example.inputs).toEqual(EXAMPLE_INPUTS);
@@ -802,75 +906,38 @@ describe("recorded real-engine runs", () => {
   });
 
   it.each(runs)("%s: between rows, the page's figures are the engine's", (_name, { envelope, probes }) => {
-    const { sweep, bands } = envelope.outputs.us_drawdown_year_result;
     expect(probes.length).toBeGreaterThan(0);
-    const lineAt = (x: USDrawdownOutcome, y: USDrawdownOutcome, draw: number, key: "money_to_spend" | "benefits") =>
-      x[key] + ((draw - x.draw) / (y.draw - x.draw)) * (y[key] - x[key]);
     for (const probe of probes) {
-      const above = sweep.findIndex((row) => row.draw > probe.draw);
-      const [a, b] = [sweep[above - 1], sweep[above]];
-      expect(a.draw).toBeLessThan(probe.draw);
-      const page = outcomeAt(sweep, probe.draw, bands);
-      expect(page.draw).toBe(probe.draw);
-      const jump = bands.some(
-        (band) => band.jump && band.draw_from <= a.draw && b.draw <= band.draw_to,
-      );
-      if (jump) {
-        // Each side's line: the jump's row and the row beyond it.
-        const before = (draw: number, key: "money_to_spend" | "benefits") =>
-          lineAt(sweep[above - 2], a, draw, key);
-        const after = (draw: number, key: "money_to_spend" | "benefits") =>
-          lineAt(b, sweep[above + 1], draw, key);
-        const nearer = probe.draw - a.draw <= b.draw - probe.draw ? before : after;
-        for (const key of ["money_to_spend", "benefits"] as const) {
-          expect(page[key]).toBeCloseTo(nearer(probe.draw, key), 6);
-          const offSide = Math.min(
-            Math.abs(probe[key] - before(probe.draw, key)),
-            Math.abs(probe[key] - after(probe.draw, key)),
-          );
-          expect(offSide).toBeLessThanOrEqual(0.025);
-        }
-        continue;
+      expectEngineFigures(envelope.outputs.us_drawdown_year_result, probe);
+    }
+  });
+
+  it.each([
+    ["just past a drop in benefits", "low_income", 11942.71],
+    ["just before a drop in benefits", "low_income", 11938.54],
+    ["just before a change of rate", "example", 12994.79],
+    ["just past a change of rate", "example", 40686.13],
+    ["in the gap where the rate changes", "example", 40706.96],
+  ] as const)("a $1 error %s fails", (_where, name, draw) => {
+    const run = recorded[name] as unknown as Recorded;
+    const result = run.envelope.outputs.us_drawdown_year_result;
+    const probe = run.probes.find((row) => row.draw === draw)!;
+    expectEngineFigures(result, probe);
+    for (const key of [
+      "money_to_spend",
+      "taxable_draw",
+      "federal_income_tax",
+      "state_income_tax",
+      "other_taxes",
+      "benefits",
+      "taxable_social_security",
+      "medicare_income",
+      "later_medicare_surcharge",
+    ] as const) {
+      for (const error of [1, -1]) {
+        const wrong = { ...probe, [key]: probe[key] + error };
+        expect(() => expectEngineFigures(result, wrong), `${key} ${error}`).toThrow();
       }
-      const off = (key: keyof USDrawdownOutcome) =>
-        Math.abs((page[key] as number) - (probe[key] as number));
-      const halfStep = (from: number, to: number) => Math.abs(to - from) / 2;
-      // A band's edge is the evaluated draw nearest its change of rate, so the
-      // change can fall in the gap beside the edge. A line across that gap
-      // misses by up to a quarter of the change times the gap.
-      const besideEdge = bands.some(
-        (band) => band.draw_to === a.draw || band.draw_from === b.draw,
-      );
-      const [previous, next] = [sweep[above - 2], sweep[above + 1]];
-      const bend = (key: keyof USDrawdownOutcome) => {
-        if (!besideEdge || !previous || !next) return 0;
-        const rate = (from: USDrawdownOutcome, to: USDrawdownOutcome) =>
-          ((to[key] as number) - (from[key] as number)) / (to.draw - from.draw);
-        return (Math.abs(rate(b, next) - rate(previous, a)) * (b.draw - a.draw)) / 4;
-      };
-      const benefitsStep = halfStep(a.benefits, b.benefits);
-      const otherStep = halfStep(a.other_taxes, b.other_taxes);
-      for (const key of [
-        "taxable_draw",
-        "federal_income_tax",
-        "state_income_tax",
-        "taxable_social_security",
-        "medicare_income",
-        "later_medicare_surcharge",
-      ] as const) {
-        expect(off(key), key).toBeLessThanOrEqual(0.025 + bend(key));
-      }
-      expect(off("other_taxes")).toBeLessThanOrEqual(0.025 + otherStep);
-      expect(off("benefits")).toBeLessThanOrEqual(0.025 + benefitsStep);
-      for (const [program, amount] of Object.entries(probe.benefits_by_program)) {
-        const step = halfStep(a.benefits_by_program[program] ?? 0, b.benefits_by_program[program] ?? 0);
-        expect(Math.abs((page.benefits_by_program[program] ?? 0) - amount), program).toBeLessThanOrEqual(
-          0.025 + step,
-        );
-      }
-      expect(off("money_to_spend")).toBeLessThanOrEqual(
-        0.025 + benefitsStep + otherStep + bend("money_to_spend"),
-      );
     }
   });
 
