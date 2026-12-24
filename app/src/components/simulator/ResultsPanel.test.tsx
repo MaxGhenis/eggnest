@@ -5,7 +5,7 @@ import { useScenarioContext } from "../../contexts/ScenarioContext";
 import { useSimulationContext } from "../../contexts/SimulationContext";
 import type { SimulationResult } from "../../lib/api";
 import { DEFAULT_ANNUITY, DEFAULT_PARAMS } from "../../lib/constants";
-import { ResultsPanel, TaxSummary, YearBreakdownTable, YearDetailPanel } from "./ResultsPanel";
+import { balanceAxisRange, ResultsPanel, TaxSummary, YearBreakdownTable, YearDetailPanel } from "./ResultsPanel";
 
 vi.mock("../../contexts/ComparisonContext", () => ({ useComparisonContext: vi.fn() }));
 vi.mock("../../contexts/ScenarioContext", () => ({ useScenarioContext: vi.fn() }));
@@ -17,6 +17,16 @@ const result = {
   total_withdrawn_median: 900_000,
   total_taxes_median: 120_000,
 } as SimulationResult;
+
+describe("Balance axis", () => {
+  it("runs to $1,000 when there is nothing to plot", () => {
+    expect(balanceAxisRange([0, 0, 0])).toEqual({ range: [0, 1_000] });
+  });
+
+  it("is left to Plotly when there is a balance", () => {
+    expect(balanceAxisRange([500_000, 0])).toEqual({});
+  });
+});
 
 describe("TaxSummary", () => {
   it("shows the median of each path's own withdrawals after tax", () => {
