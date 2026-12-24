@@ -1,1 +1,0 @@
-cd api && python -m pytest -q -n 4 tests/test_household_calculator.py tests/test_allocation_api.py tests/test_api_input_limits.py tests/test_core_uk_retirement.py tests/test_core_us_household_resources.py tests/test_core_us_retirement.py tests/test_health_api.py tests/test_mortality_api.py tests/test_simulation_jobs.py tests/test_ss_timing_api.py  2>&1 | tail -25
