@@ -22,7 +22,7 @@ from eggnest.tax import GROUPS, TaxCalculator
 from eggnest.us_year_engine import tax_benefit_system
 
 from .households import household, taxes
-from .stand_in_taxes import flat_tax, no_tax
+from .stand_in_taxes import bill, flat_tax, no_tax
 
 
 def tax_2026(state, *ages, **facts):
@@ -592,6 +592,47 @@ def test_credits_offset_payroll_tax_but_are_never_paid_out():
     assert row.total_tax == pytest.approx(row.federal_tax + row.payroll_tax, abs=0.01)
 
 
+@pytest.mark.parametrize("saved_in", ["one figure", "holdings"])
+@pytest.mark.parametrize(
+    ("payroll", "expected"),
+    [
+        # $494 + $192 of credits less $1,071 of payroll tax leaves $385 to pay.
+        (1_071, (-494, -192, 1_071, 385)),
+        # Less $600, the credits are $86 larger. Nothing is paid out.
+        (600, (0, 0, 0, 0)),
+    ],
+)
+def test_the_tax_lines_add_up_to_the_total(saved_in, payroll, expected):
+    savings = (
+        {"initial_capital": 20_000}
+        if saved_in == "one figure"
+        else {"holdings": [Holding(account_type="taxable", fund="vt", balance=20_000)]}
+    )
+    simulator = plan(employment_income=14_000, retirement_age=80, **savings)
+    watch(simulator, lambda h: bill(np.full(len(h.alive), -494.0), -192, payroll))
+    for row in simulator.run().year_breakdown:
+        lines = (row.federal_tax, row.state_tax, row.payroll_tax, row.total_tax)
+        assert lines == pytest.approx(expected)
+
+
+def test_the_dead_have_no_tax_lines():
+    """New Mexico pays a rebate to someone with no income (#72). At 85 to 94
+    with $5,000 invested, most rows are of households that have died."""
+    simulator = MonteCarloSimulator(
+        SimulationInput(
+            initial_capital=5_000,
+            annual_spending=60_000,
+            state="NM",
+            current_age=65,
+            max_age=95,
+            n_simulations=200,
+            random_seed=42,
+        )
+    )
+    for row in simulator.run().year_breakdown[-10:]:
+        assert (row.federal_tax, row.state_tax, row.total_tax) == (0, 0, 0)
+
+
 # --- What must not change ---
 
 
@@ -661,14 +702,14 @@ def test_seeded_markets_and_deaths_are_the_same_as_before(
 
 
 @pytest.mark.parametrize(
-    ("state", "spending", "success", "state_tax"),
-    # New Mexico's credit for low incomes shows up as tax below zero.
-    [("CA", 24_000, 1, [0, 0, 0, 0]), ("NM", 30_000, 0, [-142, -135, -98, 0])],
+    ("state", "spending", "success"),
+    [("CA", 24_000, 1), ("NM", 30_000, 0)],
 )
 def test_a_plan_with_only_social_security_is_the_same_as_before(
-    monkeypatch, state, spending, success, state_tax
+    monkeypatch, state, spending, success
 ):
-    # Every figure came from 6c179ec.
+    # Every figure came from 6c179ec, but for New Mexico's state tax. It showed
+    # a low-income credit as tax below zero beside a total of $0.
     monkeypatch.setattr("eggnest.simulation.START_YEAR", 2026)
     result = plan(
         initial_capital=0,
@@ -685,7 +726,7 @@ def test_a_plan_with_only_social_security_is_the_same_as_before(
     assert result.success_rate == success
     assert result.total_taxes_median == result.median_final_value == 0
     rows = result.year_breakdown[::6]
-    assert [row.state_tax for row in rows] == pytest.approx(state_tax)
+    assert {row.state_tax for row in result.year_breakdown} == {0}
     assert [row.net_income for row in rows] == pytest.approx(
         [24_000, 27_832.64, 32_277.33, 37_431.81], abs=0.01
     )

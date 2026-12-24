@@ -460,8 +460,13 @@ class MonteCarloSimulator:
                 ),
             )
             # Credits can take income tax below zero. They offset payroll tax,
-            # but the household isn't paid a refund beyond that.
+            # but the household isn't paid a refund beyond that. Such a path
+            # pays nothing, so its lines are $0 and still add up to its total.
             estimated_taxes = np.maximum(0.0, tax_results["total_tax"])
+            federal_tax, state_tax, payroll_tax = (
+                np.where(estimated_taxes > 0, tax_results[name], 0.0)
+                for name in ("federal_income_tax", "state_income_tax", "payroll_tax")
+            )
 
             # The portfolio pays the tax that spare income can't. The extra
             # draw for tax isn't taxed, a standard one-iteration simplification.
@@ -525,9 +530,9 @@ class MonteCarloSimulator:
             reinvested = surplus_dividends + surplus_rmd
             yearly_reinvested[:, year] = reinvested
             yearly_reinvested_rmd[:, year] = surplus_rmd
-            yearly_federal_tax[:, year] = tax_results["federal_income_tax"]
-            yearly_state_tax[:, year] = tax_results["state_income_tax"]
-            yearly_payroll_tax[:, year] = tax_results["payroll_tax"]
+            yearly_federal_tax[:, year] = federal_tax
+            yearly_state_tax[:, year] = state_tax
+            yearly_payroll_tax[:, year] = payroll_tax
             yearly_total_tax[:, year] = estimated_taxes
             cash_received = (
                 yearly_employment[:, year]

@@ -250,7 +250,7 @@ PolicyEngine is an open-source microsimulation model that computes accurate fede
 
 **Bond income is taxed at ordinary rates.** A stock fund's dividends get the lower rates for qualified dividends. A bond fund passes on interest, which doesn't. A single savings figure blends the two, so the simulator splits its income by what the stock part and the bond part pay.
 
-**Wages carry payroll tax**: Social Security, Medicare and state programs such as California's disability insurance, as in the household calculator. The simulator works it out for each earner alone, because the wage limit for Social Security tax is per person. Refundable credits can take income tax below zero. They then offset payroll tax, but the simulator doesn't pay out a refund beyond that.
+**Wages carry payroll tax**: Social Security, Medicare and state programs such as California's disability insurance, as in the household calculator. The simulator works it out for each earner alone, because the wage limit for Social Security tax is per person. Refundable credits can take income tax below zero. They then offset payroll tax, but the simulator doesn't pay out a refund beyond that. In a year when credits are larger than all the tax, every tax line shows $0.
 
 #### Couples
 

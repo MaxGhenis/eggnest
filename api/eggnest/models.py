@@ -371,7 +371,10 @@ class YearBreakdown(BaseModel):
     )
     federal_tax: float = Field(
         default=0,
-        description="Federal income tax, below zero when refundable credits exceed it",
+        description=(
+            "Federal income tax, below zero when refundable credits exceed it. "
+            "All three taxes are zero when credits exceed their sum."
+        ),
     )
     state_tax: float = Field(
         default=0,
