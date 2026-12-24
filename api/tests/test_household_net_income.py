@@ -888,6 +888,17 @@ class TestPastMedicareIncome:
         # The next $1,000 costs the same: the past income is still held.
         assert after.marginal_tax_rate == pytest.approx(self.SINGLE_RATE, abs=1e-4)
 
+    def test_a_birthday_keeps_the_past_income(self):
+        older = _medicare_couple_or_single("WI", 121_246)
+        older.people[0] = older.people[0].model_copy(update={"age": 71})
+        comparison = HouseholdCalculator().compare(
+            _medicare_couple_or_single("WI", 120_246), older, "Birthday and raise"
+        )
+        # As for the raise alone. Estimated afresh, it would be 5,533.58.
+        assert comparison.after_result.state_income_tax == pytest.approx(
+            5_587.00, abs=0.01
+        )
+
     def test_which_comparisons_share_a_past_income(self):
         single = _medicare_couple_or_single("WI", 120_246)
         couple = _medicare_couple_or_single("WI", 120_246, spouse=True)
@@ -899,6 +910,25 @@ class TestPastMedicareIncome:
         assert _same_filers(
             couple, couple.model_copy(update={"people": couple.people[::-1]})
         )
+        head, spouse = (
+            person.model_copy(
+                update={
+                    "is_tax_unit_head": person.is_tax_unit_spouse,
+                    "is_tax_unit_spouse": person.is_tax_unit_head,
+                }
+            )
+            for person in couple.people
+        )
+        assert _same_filers(
+            couple, couple.model_copy(update={"people": [head, spouse]})
+        )
+
+        def aged(age: int) -> HouseholdInput:
+            person = single.people[0].model_copy(update={"age": age})
+            return single.model_copy(update={"people": [person]})
+
+        assert _same_filers(aged(70), aged(71))
+        assert not _same_filers(aged(70), aged(72))
         assert not _same_filers(single, couple)
         assert not _same_filers(single, single.model_copy(update={"year": 2026}))
 
