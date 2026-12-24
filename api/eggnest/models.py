@@ -518,7 +518,7 @@ class StateComparisonResult(BaseModel):
     results: list[StateResult]
     tax_savings_vs_base: dict[str, float] = Field(
         ...,
-        description="Modeled tax difference relative to base state (positive = lower modeled taxes)",
+        description="Modeled tax difference relative to base state (positive = lower modeled taxes). Empty in a background job whose base state has no result.",
     )
 
 
@@ -529,9 +529,11 @@ class SSTimingInput(BaseModel):
     birth_year: int = Field(
         ..., ge=1900, le=2010, description="Birth year (determines Full Retirement Age)"
     )
+    # Claiming at 62 can pay as little as 70% of this, and a simulation takes no
+    # benefit under a cent. Two cents is the least that stays above one.
     pia_monthly: float = Field(
         ...,
-        gt=0,
+        ge=0.02,
         le=10000,
         description="Primary Insurance Amount (monthly benefit at FRA)",
     )
@@ -630,6 +632,49 @@ class AllocationComparisonResult(BaseModel):
     comparison_summary: str = Field(
         ..., description="Plain language factual summary of the modeled comparison"
     )
+
+
+ComparisonJobState = Literal["queued", "running", "succeeded", "partial", "failed"]
+
+
+class ComparisonOptionStatus(BaseModel):
+    """How one option of a background comparison is doing."""
+
+    option: str | int | float = Field(
+        ..., description="State code, claiming age or stock allocation"
+    )
+    status: SimulationJobState
+    progress: float = Field(..., ge=0, le=1, description="1 once it has ended")
+    error: str | None = Field(default=None, description="Why it failed, if it did")
+
+
+class ComparisonJobStatus(BaseModel):
+    """Status of a background comparison, with the rows finished so far."""
+
+    job_id: str
+    kind: Literal["states", "ss_timing", "allocations"]
+    status: ComparisonJobState = Field(
+        ...,
+        description="partial: every option has ended, and some of them failed",
+    )
+    progress: float = Field(..., ge=0, le=1, description="Mean over the options")
+    options: list[ComparisonOptionStatus]
+    result: (
+        StateComparisonResult
+        | SSTimingComparisonResult
+        | AllocationComparisonResult
+        | None
+    ) = Field(
+        default=None,
+        description=(
+            "What the synchronous endpoint returns, covering only the options "
+            "that have succeeded so far. Null until one does."
+        ),
+    )
+    error: str | None = Field(default=None, description="Set when status is failed")
+    created_at: str
+    updated_at: str
+    completed_at: str | None = None
 
 
 class WithdrawalStrategyComparisonInput(BaseModel):

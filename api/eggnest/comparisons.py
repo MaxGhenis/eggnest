@@ -2,18 +2,292 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from pydantic import BaseModel
+
 from .models import (
+    AllocationComparisonResult,
+    AllocationInput,
+    AllocationResult,
     HistoricalCohortComparisonInput,
     HistoricalCohortComparisonResult,
     HistoricalCohortResult,
+    SimulationInput,
     SimulationResult,
+    SSTimingComparisonResult,
+    SSTimingInput,
+    SSTimingResult,
+    StateComparisonInput,
+    StateComparisonResult,
+    StateResult,
     WithdrawalStrategy,
     WithdrawalStrategyComparisonInput,
     WithdrawalStrategyComparisonResult,
     WithdrawalStrategyResult,
 )
-from .returns import generate_blended_historical_cohort_returns
+from .percent import percent
+from .returns import (
+    generate_blended_historical_cohort_returns,
+    get_historical_stats,
+)
 from .simulation import MonteCarloSimulator
+from .ss_timing import calculate_adjusted_benefit, get_full_retirement_age
+
+
+class ComparisonNotPossible(ValueError):
+    """The inputs are valid, but this comparison would say nothing about them."""
+
+
+@dataclass(frozen=True)
+class OptionComparison:
+    """A comparison that runs one simulation per option.
+
+    The synchronous endpoints and the background jobs share these steps, so
+    both give the same rows. ``options`` lists each option once, in an order
+    that doesn't depend on the order they were asked for in. ``combine``
+    accepts the rows of any non-empty subset of them: a job shows its rows as
+    they finish.
+    """
+
+    kind: str
+    input_model: type[BaseModel]
+    # The input's field that lists the options.
+    options_field: str
+    options: Callable[[Any], list[tuple[str | int | float, SimulationInput]]]
+    row: Callable[[Any, Any, SimulationResult], Any]
+    combine: Callable[[Any, list], BaseModel]
+
+
+def _state_options(
+    comparison: StateComparisonInput,
+) -> list[tuple[str | int | float, SimulationInput]]:
+    base = comparison.base_input
+    states = [base.state, *sorted(set(comparison.compare_states) - {base.state})]
+    return [(state, base.model_copy(update={"state": state})) for state in states]
+
+
+def _state_row(
+    comparison: StateComparisonInput, state: str, result: SimulationResult
+) -> StateResult:
+    return StateResult(
+        state=state,
+        success_rate=result.success_rate,
+        median_final_value=result.median_final_value,
+        total_taxes_median=result.total_taxes_median,
+        total_withdrawn_median=result.total_withdrawn_median,
+        net_after_tax_median=result.net_withdrawn_median,
+    )
+
+
+def _combine_states(
+    comparison: StateComparisonInput, rows: list[StateResult]
+) -> StateComparisonResult:
+    base_state = comparison.base_input.state
+    base_taxes = next(
+        (row.total_taxes_median for row in rows if row.state == base_state), None
+    )
+    return StateComparisonResult(
+        base_state=base_state,
+        results=rows,
+        tax_savings_vs_base=(
+            {row.state: base_taxes - row.total_taxes_median for row in rows}
+            if base_taxes is not None
+            else {}
+        ),
+    )
+
+
+def _ss_timing_options(
+    comparison: SSTimingInput,
+) -> list[tuple[str | int | float, SimulationInput]]:
+    return [
+        (
+            age,
+            comparison.base_input.model_copy(
+                update={
+                    "social_security_monthly": calculate_adjusted_benefit(
+                        pia_monthly=comparison.pia_monthly,
+                        birth_year=comparison.birth_year,
+                        claiming_age=age,
+                    ),
+                    "social_security_start_age": age,
+                }
+            ),
+        )
+        for age in sorted(set(comparison.claiming_ages))
+    ]
+
+
+def _ss_timing_row(
+    comparison: SSTimingInput, claiming_age: int, result: SimulationResult
+) -> SSTimingResult:
+    monthly = calculate_adjusted_benefit(
+        pia_monthly=comparison.pia_monthly,
+        birth_year=comparison.birth_year,
+        claiming_age=claiming_age,
+    )
+    # Simplified: every year from claiming to the end of the plan.
+    years_receiving = max(0, comparison.base_input.max_age - claiming_age)
+    return SSTimingResult(
+        claiming_age=claiming_age,
+        monthly_benefit=round(monthly, 2),
+        annual_benefit=round(monthly * 12, 2),
+        adjustment_factor=round(monthly / comparison.pia_monthly, 4),
+        success_rate=result.success_rate,
+        median_final_value=result.median_final_value,
+        total_ss_income_median=round(monthly * 12 * years_receiving, 2),
+        total_taxes_median=result.total_taxes_median,
+        breakeven_vs_62=_breakeven_vs_62(comparison, claiming_age, monthly * 12),
+    )
+
+
+def _breakeven_vs_62(
+    comparison: SSTimingInput, claiming_age: int, annual_benefit: float
+) -> int | None:
+    """Age when claiming later has paid as much in total as claiming at 62.
+
+    Given only when the comparison includes 62 and the plan runs past it.
+    """
+    if claiming_age <= 62 or 62 not in comparison.claiming_ages:
+        return None
+    if comparison.base_input.max_age <= 62:
+        return None
+    annual_at_62 = 12 * calculate_adjusted_benefit(
+        comparison.pia_monthly, comparison.birth_year, 62
+    )
+    if annual_benefit <= annual_at_62:
+        return None
+    # annual_at_62 * (age - 62) = annual_benefit * (age - claiming_age)
+    age = (claiming_age * annual_benefit - 62 * annual_at_62) / (
+        annual_benefit - annual_at_62
+    )
+    return int(round(age)) if age > claiming_age else None
+
+
+def _combine_ss_timing(
+    comparison: SSTimingInput, rows: list[SSTimingResult]
+) -> SSTimingComparisonResult:
+    return SSTimingComparisonResult(
+        birth_year=comparison.birth_year,
+        full_retirement_age=get_full_retirement_age(comparison.birth_year),
+        pia_monthly=comparison.pia_monthly,
+        results=rows,
+        highest_success_claiming_age=max(
+            rows, key=lambda row: row.success_rate
+        ).claiming_age,
+        highest_lifetime_income_claiming_age=max(
+            rows, key=lambda row: row.total_ss_income_median
+        ).claiming_age,
+    )
+
+
+def _allocation_options(
+    comparison: AllocationInput,
+) -> list[tuple[str | int | float, SimulationInput]]:
+    if comparison.base_input.holdings:
+        # The simulator takes each holding's own fund and ignores
+        # stock_allocation, so every row would be the same portfolio.
+        raise ComparisonNotPossible(
+            "Stock and bond mixes can't be compared for a list of accounts, "
+            "because each account already has its own fund. Enter one portfolio "
+            "total instead to compare mixes."
+        )
+    return [
+        (stocks, comparison.base_input.model_copy(update={"stock_allocation": stocks}))
+        for stocks in sorted(set(comparison.allocations))
+    ]
+
+
+def _allocation_row(
+    comparison: AllocationInput, stocks: float, result: SimulationResult
+) -> AllocationResult:
+    bonds = 1.0 - stocks
+    history = get_historical_stats()
+    expected_return = stocks * history["stock_mean"] + bonds * history["bond_mean"]
+    # Simplified: ignores the correlation between stocks and bonds.
+    volatility = stocks * history["stock_std"] + bonds * history["bond_std"]
+    return AllocationResult(
+        stock_allocation=stocks,
+        bond_allocation=bonds,
+        success_rate=result.success_rate,
+        median_final_value=result.median_final_value,
+        percentile_5_final_value=result.percentiles["p5"],
+        percentile_95_final_value=result.percentiles["p95"],
+        volatility=round(volatility, 4),
+        expected_return=round(expected_return, 4),
+    )
+
+
+def _combine_allocations(
+    comparison: AllocationInput, rows: list[AllocationResult]
+) -> AllocationComparisonResult:
+    highest_success = max(rows, key=lambda row: row.success_rate)
+
+    # Lowest volatility among allocations with success rate >= 80%.
+    high_success = [row for row in rows if row.success_rate >= 0.8]
+    if high_success:
+        lowest_volatility = min(high_success, key=lambda row: row.volatility)
+        volatility_basis = "tested allocations with at least 80% modeled success"
+    else:
+        # If no allocation reaches 80%, report lowest volatility overall.
+        lowest_volatility = min(rows, key=lambda row: row.volatility)
+        volatility_basis = (
+            "all tested allocations because none reached 80% modeled success"
+        )
+
+    if highest_success.stock_allocation == lowest_volatility.stock_allocation:
+        comparison_summary = (
+            f"{percent(highest_success.stock_allocation)} stocks has both the "
+            f"highest modeled success rate ({percent(highest_success.success_rate, 1)}) "
+            f"and the lowest volatility among {volatility_basis}."
+        )
+    else:
+        comparison_summary = (
+            f"{percent(highest_success.stock_allocation)} stocks has the highest "
+            f"modeled success rate ({percent(highest_success.success_rate, 1)}); "
+            f"{percent(lowest_volatility.stock_allocation)} stocks has the lowest "
+            f"volatility among {volatility_basis}."
+        )
+
+    return AllocationComparisonResult(
+        results=rows,
+        highest_success_allocation=highest_success.stock_allocation,
+        lowest_volatility_allocation=lowest_volatility.stock_allocation,
+        comparison_summary=comparison_summary,
+    )
+
+
+STATE_COMPARISON = OptionComparison(
+    "states",
+    StateComparisonInput,
+    "compare_states",
+    _state_options,
+    _state_row,
+    _combine_states,
+)
+SS_TIMING_COMPARISON = OptionComparison(
+    "ss_timing",
+    SSTimingInput,
+    "claiming_ages",
+    _ss_timing_options,
+    _ss_timing_row,
+    _combine_ss_timing,
+)
+ALLOCATION_COMPARISON = OptionComparison(
+    "allocations",
+    AllocationInput,
+    "allocations",
+    _allocation_options,
+    _allocation_row,
+    _combine_allocations,
+)
+OPTION_COMPARISONS = {
+    comparison.kind: comparison
+    for comparison in (STATE_COMPARISON, SS_TIMING_COMPARISON, ALLOCATION_COMPARISON)
+}
 
 
 def compare_withdrawal_strategies(

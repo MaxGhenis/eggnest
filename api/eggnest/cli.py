@@ -52,6 +52,7 @@ from .models import (
 from .models_uk import UKSimulationInput
 from .models_uk_drawdown import UKDrawdownYearInput
 from .models_us_drawdown import USDrawdownYearInput
+from .percent import percent
 from .programs import list_programs
 from .sync import DEFAULT_SCENARIOS_DIR, get_sync_client
 
@@ -160,11 +161,11 @@ def _run_core_job(
 
     while status["status"] in {"queued", "running"}:
         if progress is not None and task is not None:
-            percent = int(float(status.get("progress") or 0) * 100)
+            done = percent(float(status.get("progress") or 0))
             message = status.get("message") or "Running core engine"
             progress.update(
                 task,
-                description=f"{message} ({percent}%)",
+                description=f"{message} ({done})",
             )
         time.sleep(poll_interval)
         response = httpx.get(f"{base_url}/core/jobs/{job_id}", timeout=30.0)

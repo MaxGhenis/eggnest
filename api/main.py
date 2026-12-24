@@ -4,14 +4,35 @@ import json
 import logging
 import math
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import (
+    APIRouter,
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    routing,
+)
+from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 from pydantic import ValidationError
 
+from eggnest.comparison_jobs import (
+    NOT_STARTED,
+    ComparisonJobManager,
+    ComparisonLimitReached,
+    ComparisonNotStarted,
+)
 from eggnest.comparisons import (
+    ALLOCATION_COMPARISON,
+    SS_TIMING_COMPARISON,
+    STATE_COMPARISON,
+    ComparisonNotPossible,
+    OptionComparison,
     compare_historical_cohorts,
     compare_withdrawal_strategies,
 )
@@ -22,12 +43,13 @@ from eggnest.household import (
     compare_earnings_grid,
     validate_household_payload,
 )
+from eggnest.job_store import StoreUnavailable, is_job_id
 from eggnest.models import (
     AllocationComparisonResult,
     AllocationInput,
-    AllocationResult,
     AnnuityComparison,
     AnnuityComparisonResult,
+    ComparisonJobStatus,
     EarningsGridComparisonResult,
     EarningsGridInput,
     HistoricalCohortComparisonInput,
@@ -45,23 +67,16 @@ from eggnest.models import (
     SimulationResult,
     SSTimingComparisonResult,
     SSTimingInput,
-    SSTimingResult,
     StateComparisonInput,
     StateComparisonResult,
-    StateResult,
     WithdrawalStrategyComparisonInput,
     WithdrawalStrategyComparisonResult,
 )
 from eggnest.models_uk import UKSimulationInput
 from eggnest.mortality import calculate_survival_curve, interpolate_mortality_rate
 from eggnest.programs import list_programs
-from eggnest.returns import get_historical_stats
 from eggnest.simulation import MonteCarloSimulator, compare_to_annuity
 from eggnest.simulation_jobs import CoreJobManager, SimulationJobManager
-from eggnest.ss_timing import (
-    calculate_adjusted_benefit,
-    get_full_retirement_age,
-)
 from eggnest.supabase_client import (
     delete_simulation,
     get_user_simulations,
@@ -115,20 +130,94 @@ core_jobs = CoreJobManager(
     max_records=settings.simulation_job_max_records,
 )
 
+comparison_jobs = ComparisonJobManager(
+    max_workers=settings.simulation_job_workers,
+    ttl_seconds=settings.simulation_job_ttl_seconds,
+    max_option_records=settings.comparison_option_max_records,
+    max_active_per_caller=settings.comparison_max_active_per_caller,
+    max_active_options=settings.comparison_max_active_options,
+)
+
 
 def configure_job_snapshot_store(snapshot_store) -> None:
     """Attach a shared job status store for multi-container deployments."""
     simulation_jobs.set_snapshot_store(snapshot_store, prefix="simulation:")
     core_jobs.set_snapshot_store(snapshot_store, prefix="core:")
+    comparison_jobs.set_snapshot_store(snapshot_store)
 
 
 def configure_job_external_runners(
     simulation_runner=None,
     core_runner=None,
+    comparison_runner=None,
 ) -> None:
     """Attach external execution runners for serverless deployments."""
     simulation_jobs.set_external_runner(simulation_runner)
     core_jobs.set_external_runner(core_runner)
+    comparison_jobs.set_external_runner(comparison_runner)
+
+
+def _sweep_jobs() -> None:
+    """Delete expired jobs of every kind.
+
+    Each of the three managers does so at most once a minute in this
+    container, however often it is asked.
+    """
+    for jobs in (simulation_jobs, core_jobs, comparison_jobs):
+        try:
+            jobs.sweep()
+        except Exception:
+            # Tidying up must not fail the request that happened to trigger it.
+            logger.exception("Sweeping expired jobs failed")
+
+
+def _try_again(message: str) -> HTTPException:
+    """The answer when the job store fails."""
+    return HTTPException(status_code=503, detail=message, headers={"Retry-After": "5"})
+
+
+class JobRoute(routing.APIRoute):
+    """A job address: any request to it also deletes expired jobs.
+
+    This runs before the request is read, so requests that are then refused
+    sweep too.
+
+    A store that is down gives a 503 at every one of them: never a 404, which
+    would say that the job is gone.
+    """
+
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def sweep_then_handle(request: Request):
+            await run_in_threadpool(_sweep_jobs)
+            try:
+                return await handle(request)
+            except StoreUnavailable as exc:
+                logger.exception("The job store failed")
+                raise _try_again(
+                    NOT_STARTED
+                    if request.method == "POST"
+                    else "We can't check on this job right now. It may still be "
+                    "running. Please try again."
+                ) from exc
+
+        return sweep_then_handle
+
+
+job_routes = APIRouter(route_class=JobRoute)
+
+
+def _get_job(jobs, job_id: str, name: str):
+    """The job with this id, or a 404.
+
+    Every address that takes a job id must use this: the id becomes part of a
+    key in the store.
+    """
+    job = jobs.get(job_id) if is_job_id(job_id) else None
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"{name} not found")
+    return job
 
 
 # CORS. The regex admits localhost (dev) and this project's Vercel preview
@@ -150,6 +239,51 @@ def _cap_comparison_simulations(params):
     if params.n_simulations <= cap:
         return params
     return params.model_copy(update={"n_simulations": cap})
+
+
+def _cap_comparison(params):
+    return params.model_copy(
+        update={"base_input": _cap_comparison_simulations(params.base_input)}
+    )
+
+
+def _run_comparison(comparison: OptionComparison, params):
+    """Run every option in this request, one after another."""
+    params = _cap_comparison(params)
+    try:
+        options = comparison.options(params)
+    except ComparisonNotPossible as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    rows = [
+        comparison.row(params, option, MonteCarloSimulator(option_params).run())
+        for option, option_params in options
+    ]
+    return comparison.combine(params, rows)
+
+
+def _submit_comparison(comparison: OptionComparison, params, request: Request):
+    """Start a background comparison, or refuse with a message to show."""
+    caller = request.client.host if request.client else "unknown"
+    try:
+        return comparison_jobs.submit(comparison, _cap_comparison(params), caller)
+    except ComparisonLimitReached as exc:
+        raise HTTPException(
+            status_code=429, detail=str(exc), headers={"Retry-After": "60"}
+        ) from exc
+    except ComparisonNotStarted as exc:
+        logger.exception("Starting a comparison failed")
+        raise _try_again(str(exc)) from exc
+    except ComparisonNotPossible as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=_first_message(exc)) from exc
+
+
+def _first_message(exc: ValueError) -> str:
+    """One readable sentence from a validation error."""
+    if isinstance(exc, ValidationError):
+        return exc.errors()[0]["msg"]
+    return str(exc)
 
 
 async def get_current_user(authorization: str | None = Header(None)) -> dict | None:
@@ -240,13 +374,14 @@ async def run_simulation_stream(params: SimulationInput):
     )
 
 
-@app.post("/simulate/jobs", response_model=SimulationJobStatus, status_code=202)
+@job_routes.post("/simulate/jobs", response_model=SimulationJobStatus, status_code=202)
 def create_simulation_job(params: SimulationInput):
     """
     Start a simulation in the background and return a pollable job status.
 
     This is easier for browsers, CLIs, and AI agents to resume than a single
-    long-lived HTTP stream.
+    long-lived HTTP stream. The job and its result are gone one hour after this
+    request.
     """
     if params.n_simulations > settings.max_n_simulations:
         raise HTTPException(
@@ -257,13 +392,10 @@ def create_simulation_job(params: SimulationInput):
     return simulation_jobs.submit(params)
 
 
-@app.get("/simulate/jobs/{job_id}", response_model=SimulationJobStatus)
+@job_routes.get("/simulate/jobs/{job_id}", response_model=SimulationJobStatus)
 def get_simulation_job(job_id: str):
     """Get the latest status or final result for a background simulation."""
-    job = simulation_jobs.get(job_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Simulation job not found")
-    return job
+    return _get_job(simulation_jobs, job_id, "Simulation job")
 
 
 @app.get("/mortality/{gender}", response_model=MortalityRates)
@@ -333,43 +465,11 @@ def compare_states_endpoint(comparison: StateComparisonInput):
 
     Runs the same simulation for each state and compares tax impact.
     Useful for comparing state-level tax differences under shared assumptions.
+
+    Takes over a minute per state and answers only at the end. Prefer
+    /compare-states/jobs, which returns at once and reports progress.
     """
-    base_input = _cap_comparison_simulations(comparison.base_input)
-    base_state = base_input.state
-    all_states = [base_state] + [
-        s for s in comparison.compare_states if s != base_state
-    ]
-
-    results: list[StateResult] = []
-    base_taxes = 0.0
-
-    for state in all_states:
-        # Create a copy of input with the new state
-        state_input = base_input.model_copy(update={"state": state})
-        simulator = MonteCarloSimulator(state_input)
-        sim_result = simulator.run()
-
-        result = StateResult(
-            state=state,
-            success_rate=sim_result.success_rate,
-            median_final_value=sim_result.median_final_value,
-            total_taxes_median=sim_result.total_taxes_median,
-            total_withdrawn_median=sim_result.total_withdrawn_median,
-            net_after_tax_median=sim_result.net_withdrawn_median,
-        )
-        results.append(result)
-
-        if state == base_state:
-            base_taxes = sim_result.total_taxes_median
-
-    # Calculate tax savings vs base state
-    tax_savings = {r.state: base_taxes - r.total_taxes_median for r in results}
-
-    return StateComparisonResult(
-        base_state=base_state,
-        results=results,
-        tax_savings_vs_base=tax_savings,
-    )
+    return _run_comparison(STATE_COMPARISON, comparison)
 
 
 @app.post("/compare-ss-timing", response_model=SSTimingComparisonResult)
@@ -379,91 +479,11 @@ def compare_ss_timing_endpoint(timing_input: SSTimingInput):
 
     Adjusts benefits for early/delayed claiming and runs simulations
     to compare modeled outcomes.
+
+    Takes over a minute per age and answers only at the end. Prefer
+    /compare-ss-timing/jobs, which returns at once and reports progress.
     """
-    birth_year = timing_input.birth_year
-    pia_monthly = timing_input.pia_monthly
-    fra = get_full_retirement_age(birth_year)
-
-    results: list[SSTimingResult] = []
-    result_62_ss_income = 0.0  # For breakeven calculation
-
-    for claiming_age in sorted(timing_input.claiming_ages):
-        # Calculate adjusted benefit for this claiming age
-        monthly_benefit = calculate_adjusted_benefit(
-            pia_monthly=pia_monthly,
-            birth_year=birth_year,
-            claiming_age=claiming_age,
-        )
-        annual_benefit = monthly_benefit * 12
-        adjustment_factor = monthly_benefit / pia_monthly
-
-        # Create simulation input with this SS claiming age and benefit
-        sim_input = _cap_comparison_simulations(timing_input.base_input).model_copy(
-            update={
-                "social_security_monthly": monthly_benefit,
-                "social_security_start_age": claiming_age,
-            }
-        )
-
-        # Run simulation
-        simulator = MonteCarloSimulator(sim_input)
-        sim_result = simulator.run()
-
-        # Calculate total SS income over lifetime (simplified)
-        # Years receiving SS = max_age - claiming_age
-        years_receiving_ss = max(0, timing_input.base_input.max_age - claiming_age)
-        total_ss_income = annual_benefit * years_receiving_ss
-
-        # Calculate breakeven vs 62 (if this isn't age 62)
-        breakeven_vs_62 = None
-        if claiming_age == 62:
-            result_62_ss_income = total_ss_income
-        elif claiming_age > 62 and result_62_ss_income > 0:
-            # Simplified breakeven: find age where cumulative benefits equal
-            benefit_62 = calculate_adjusted_benefit(pia_monthly, birth_year, 62) * 12
-            benefit_this = annual_benefit
-
-            # At what age does delaying catch up?
-            # Age 62 gets: benefit_62 * (age - 62)
-            # This age gets: benefit_this * (age - claiming_age)
-            # Solve: benefit_62 * (age - 62) = benefit_this * (age - claiming_age)
-            if benefit_this > benefit_62:
-                # age * benefit_62 - 62 * benefit_62 = age * benefit_this - claiming_age * benefit_this
-                # age * (benefit_62 - benefit_this) = 62 * benefit_62 - claiming_age * benefit_this
-                # age = (62 * benefit_62 - claiming_age * benefit_this) / (benefit_62 - benefit_this)
-                numerator = 62 * benefit_62 - claiming_age * benefit_this
-                denominator = benefit_62 - benefit_this
-                if denominator != 0:
-                    breakeven_age = numerator / denominator
-                    if breakeven_age > claiming_age:
-                        breakeven_vs_62 = int(round(breakeven_age))
-
-        result = SSTimingResult(
-            claiming_age=claiming_age,
-            monthly_benefit=round(monthly_benefit, 2),
-            annual_benefit=round(annual_benefit, 2),
-            adjustment_factor=round(adjustment_factor, 4),
-            success_rate=sim_result.success_rate,
-            median_final_value=sim_result.median_final_value,
-            total_ss_income_median=round(total_ss_income, 2),
-            total_taxes_median=sim_result.total_taxes_median,
-            breakeven_vs_62=breakeven_vs_62,
-        )
-        results.append(result)
-
-    # Identify rows with the highest modeled values.
-    highest_success = max(results, key=lambda r: r.success_rate)
-
-    highest_lifetime_income = max(results, key=lambda r: r.total_ss_income_median)
-
-    return SSTimingComparisonResult(
-        birth_year=birth_year,
-        full_retirement_age=fra,
-        pia_monthly=pia_monthly,
-        results=results,
-        highest_success_claiming_age=highest_success.claiming_age,
-        highest_lifetime_income_claiming_age=highest_lifetime_income.claiming_age,
-    )
+    return _run_comparison(SS_TIMING_COMPARISON, timing_input)
 
 
 @app.post("/compare-allocations", response_model=AllocationComparisonResult)
@@ -472,80 +492,78 @@ def compare_allocations_endpoint(allocation_input: AllocationInput):
     Compare simulation outcomes across different asset allocations.
 
     Runs the same simulation for each stock/bond allocation and compares
-    success rates, volatility, and final values.
+    success rates, volatility, and final values. Answers 422 for a list of
+    holdings: each has its own fund, so the mix would change nothing.
+
+    Takes over a minute per allocation and answers only at the end. Prefer
+    /compare-allocations/jobs, which returns at once and reports progress.
     """
-    results: list[AllocationResult] = []
-    historical_stats = get_historical_stats()
+    return _run_comparison(ALLOCATION_COMPARISON, allocation_input)
 
-    for stock_alloc in sorted(allocation_input.allocations):
-        bond_alloc = 1.0 - stock_alloc
 
-        # Create a copy of input with this allocation
-        alloc_input = _cap_comparison_simulations(
-            allocation_input.base_input
-        ).model_copy(update={"stock_allocation": stock_alloc})
-        simulator = MonteCarloSimulator(alloc_input)
-        sim_result = simulator.run()
+@job_routes.post(
+    "/compare-states/jobs", response_model=ComparisonJobStatus, status_code=202
+)
+def create_state_comparison_job(comparison: StateComparisonInput, request: Request):
+    """
+    Start a state comparison in the background and return a pollable status.
 
-        # Calculate blended expected return and volatility
-        expected_return = (
-            stock_alloc * historical_stats["stock_mean"]
-            + bond_alloc * historical_stats["bond_mean"]
-        )
-        # Simplified volatility calculation (doesn't account for correlation)
-        # A more accurate calculation would use covariance, but this gives a reasonable estimate
-        volatility = (
-            stock_alloc * historical_stats["stock_std"]
-            + bond_alloc * historical_stats["bond_std"]
-        )
+    Returns at once with a job_id. Poll /comparison-jobs/{job_id} every few
+    seconds: it lists each option's progress, and the rows finished so far.
 
-        result = AllocationResult(
-            stock_allocation=stock_alloc,
-            bond_allocation=bond_alloc,
-            success_rate=sim_result.success_rate,
-            median_final_value=sim_result.median_final_value,
-            percentile_5_final_value=sim_result.percentiles["p5"],
-            percentile_95_final_value=sim_result.percentiles["p95"],
-            volatility=round(volatility, 4),
-            expected_return=round(expected_return, 4),
-        )
-        results.append(result)
+    Sending the same comparison again from the same address within the hour
+    returns the one already started, while it runs or if every option
+    succeeded. The order of the states makes no difference, and the rows come
+    in alphabetical order after the base state. If an option failed, a repeat
+    starts a new comparison, but only once the others have ended.
 
-    # Identify rows with the highest modeled values.
-    highest_success = max(results, key=lambda r: r.success_rate)
+    The comparison and its results are gone one hour after this request.
+    Answers 429, with a message, if this address already has 4 comparisons
+    running or the service is busy. Answers 503 if the store failed while the
+    comparison was written or read: send the same request again, which also
+    picks up a comparison that did start. If a worker can't start, the answer
+    is still 202, and that option has failed.
+    """
+    return _submit_comparison(STATE_COMPARISON, comparison, request)
 
-    # Lowest volatility among allocations with success rate >= 80%.
-    high_success_results = [r for r in results if r.success_rate >= 0.8]
-    if high_success_results:
-        lowest_volatility = min(high_success_results, key=lambda r: r.volatility)
-        volatility_basis = "tested allocations with at least 80% modeled success"
-    else:
-        # If no allocation reaches 80%, report lowest volatility overall.
-        lowest_volatility = min(results, key=lambda r: r.volatility)
-        volatility_basis = (
-            "all tested allocations because none reached 80% modeled success"
-        )
 
-    if highest_success.stock_allocation == lowest_volatility.stock_allocation:
-        comparison_summary = (
-            f"{int(highest_success.stock_allocation * 100)}% stocks has both the "
-            f"highest modeled success rate ({highest_success.success_rate:.0%}) "
-            f"and the lowest volatility among {volatility_basis}."
-        )
-    else:
-        comparison_summary = (
-            f"{int(highest_success.stock_allocation * 100)}% stocks has the highest "
-            f"modeled success rate ({highest_success.success_rate:.0%}); "
-            f"{int(lowest_volatility.stock_allocation * 100)}% stocks has the lowest "
-            f"volatility among {volatility_basis}."
-        )
+@job_routes.post(
+    "/compare-ss-timing/jobs", response_model=ComparisonJobStatus, status_code=202
+)
+def create_ss_timing_comparison_job(timing_input: SSTimingInput, request: Request):
+    """
+    Start a claiming-age comparison in the background.
 
-    return AllocationComparisonResult(
-        results=results,
-        highest_success_allocation=highest_success.stock_allocation,
-        lowest_volatility_allocation=lowest_volatility.stock_allocation,
-        comparison_summary=comparison_summary,
-    )
+    Works like /compare-states/jobs.
+    """
+    return _submit_comparison(SS_TIMING_COMPARISON, timing_input, request)
+
+
+@job_routes.post(
+    "/compare-allocations/jobs", response_model=ComparisonJobStatus, status_code=202
+)
+def create_allocation_comparison_job(
+    allocation_input: AllocationInput, request: Request
+):
+    """
+    Start an allocation comparison in the background.
+
+    Works like /compare-states/jobs. Answers 422 for a list of holdings: each
+    has its own fund, so the mix would change nothing.
+    """
+    return _submit_comparison(ALLOCATION_COMPARISON, allocation_input, request)
+
+
+@job_routes.get("/comparison-jobs/{job_id}", response_model=ComparisonJobStatus)
+def get_comparison_job(job_id: str):
+    """
+    Get a background comparison's progress and the options finished so far.
+
+    ``status`` is ``partial`` when every option has ended and some failed. An
+    option that has ended never changes. Answers 404 from one hour after the
+    comparison was submitted.
+    """
+    return _get_job(comparison_jobs, job_id, "Comparison job")
 
 
 @app.post(
@@ -781,9 +799,13 @@ def run_core_simulation_endpoint(scenario: EngineScenario):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.post("/core/jobs", response_model=EngineJobStatus, status_code=202)
+@job_routes.post("/core/jobs", response_model=EngineJobStatus, status_code=202)
 def create_core_job(scenario: EngineScenario):
-    """Start a stable core engine scenario as a background job."""
+    """
+    Start a stable core engine scenario as a background job.
+
+    The job and its result are gone one hour after this request.
+    """
     from eggnest.models import HouseholdInput, SimulationInput
     from eggnest.models_uk_drawdown import UKDrawdownYearInput
     from eggnest.models_us_drawdown import USDrawdownYearInput
@@ -817,13 +839,10 @@ def create_core_job(scenario: EngineScenario):
     return core_jobs.submit(scenario)
 
 
-@app.get("/core/jobs/{job_id}", response_model=EngineJobStatus)
+@job_routes.get("/core/jobs/{job_id}", response_model=EngineJobStatus)
 def get_core_job(job_id: str):
     """Get the latest status or final result for a background core engine job."""
-    job = core_jobs.get(job_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Core job not found")
-    return job
+    return _get_job(core_jobs, job_id, "Core job")
 
 
 @app.post("/simulate-uk", response_model=None)
@@ -870,6 +889,9 @@ async def run_uk_simulation_stream(params: UKSimulationInput):
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
     )
+
+
+app.include_router(job_routes)
 
 
 if __name__ == "__main__":

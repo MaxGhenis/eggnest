@@ -144,6 +144,10 @@ class ModalDictJobSnapshotStore:
     def put(self, key: str, value: dict) -> None:
         self._dict.put(key, value)
 
+    def put_if_absent(self, key: str, value: dict) -> bool:
+        # One step on Modal's side: of several containers, one gets True.
+        return self._dict.put(key, value, skip_if_exists=True)
+
     def get(self, key: str) -> dict | None:
         return self._dict.get(key)
 
@@ -182,6 +186,34 @@ def run_simulation_job_worker(job_id: str, params_payload: dict):
         job_id,
         SimulationInput.model_validate(params_payload),
         ModalDictJobSnapshotStore(job_statuses),
+    )
+
+
+# Comparisons start a worker per option. This container cap is the hard bound on
+# what they can cost, as the limits in eggnest/comparison_jobs.py can be passed
+# by requests that arrive together. It also keeps comparisons from holding up
+# run_simulation_job_worker.
+@app.function(
+    image=image,
+    cpu=4.0,
+    memory=8192,
+    timeout=900,
+    max_containers=20,
+    scaledown_window=60,
+)
+def run_comparison_option_worker(job_id: str, params_payload: dict):
+    _prepare_imports()
+
+    from eggnest.comparison_jobs import OPTION_PREFIX
+    from eggnest.models import SimulationInput
+    from eggnest.simulation_jobs import run_simulation_job_to_store
+
+    run_simulation_job_to_store(
+        job_id,
+        SimulationInput.model_validate(params_payload),
+        ModalDictJobSnapshotStore(job_statuses),
+        snapshot_prefix=OPTION_PREFIX,
+        summary_only=True,
     )
 
 
@@ -230,6 +262,10 @@ def fastapi_app():
         core_runner=lambda job_id, scenario: run_core_job_worker.spawn(
             job_id,
             scenario.model_dump(mode="json"),
+        ),
+        comparison_runner=lambda job_id, params: run_comparison_option_worker.spawn(
+            job_id,
+            params.model_dump(mode="json"),
         ),
     )
 

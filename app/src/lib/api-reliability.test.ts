@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  NetworkError,
   runSimulationWithProgress,
   TimeoutError,
   type SimulationEvent,
@@ -193,17 +194,102 @@ describe('simulation startup and polling reliability', () => {
     expect(fetchMock.mock.calls.every(([url]) => String(url).endsWith('/health'))).toBe(true);
   });
 
-  it('stops after three failed polling reads without submitting a replacement job', async () => {
+  it('keeps the job through ten minutes without contact, and says so meanwhile', async () => {
+    const back = 10 * 60_000;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
+      if (String(url).endsWith('/health')) return Promise.resolve(jsonResponse({ status: 'healthy' }));
+      if (options?.method === 'POST') return Promise.resolve(jsonResponse(job('queued'), 202));
+      if (Date.now() < 5_000) return Promise.resolve(jsonResponse(job('running')));
+      if (Date.now() < back) return Promise.reject(new TypeError('Failed to fetch'));
+      return Promise.resolve(jsonResponse(job(Date.now() < back + 5_000 ? 'running' : 'succeeded')));
+    });
+    const outcome = collect();
+    await vi.advanceTimersByTimeAsync(back + 15_000);
+    const completed = await outcome;
+    expect(completed.error).toBeUndefined();
+    expect(completed.events.at(-1)).toEqual({ type: 'complete', result });
+    const lost = completed.events.map((event) =>
+      event.type === 'progress' && /lost contact/.test(event.message ?? ''));
+    // Said without a break while it was so, and not before or after. The
+    // progress so far stays.
+    expect(lost.slice(lost.indexOf(true), lost.lastIndexOf(true) + 1)).not.toContain(false);
+    expect(lost.indexOf(true)).toBeGreaterThan(1);
+    expect(lost.lastIndexOf(true)).toBeLessThan(lost.length - 2);
+    expect(completed.events[lost.lastIndexOf(true)]).toMatchObject({ year: 1, total_years: 40 });
+    expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+  });
+
+  it.each([
+    ['a maintenance notice', { detail: 'maintenance' }],
+    ['another job', { ...job('succeeded'), job_id: 'other-job' }],
+    ['an unknown status', { ...job('running'), status: 'paused' }],
+    ['a success without its result', { ...job('succeeded'), result: null }],
+    ['a result without its figures', { ...job('succeeded'), result: {} }],
+    ['a status without its progress', { ...job('running'), progress: undefined }],
+  ])('counts %s as lost contact, not as an answer', async (_, answer) => {
+    let polls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
+      if (String(url).endsWith('/health')) return Promise.resolve(jsonResponse({ status: 'healthy' }));
+      if (options?.method === 'POST') return Promise.resolve(jsonResponse(job('queued'), 202));
+      polls += 1;
+      if (polls === 1) return Promise.resolve(jsonResponse(job('running')));
+      return Promise.resolve(jsonResponse(polls < 5 ? answer : job('succeeded')));
+    });
+    const outcome = collect();
+    await vi.advanceTimersByTimeAsync(20_000);
+    const { events, error } = await outcome;
+    expect(error).toBeUndefined();
+    expect(events.at(-1)).toEqual({ type: 'complete', result });
+    const lost = events.filter((event) => event.type === 'progress' && /lost contact/.test(event.message ?? ''));
+    expect(lost).toHaveLength(3);
+    // The last good progress stays.
+    lost.forEach((event) => expect(event).toMatchObject({ year: 1, total_years: 40, progress: 0.025 }));
+  });
+
+  it('reports a submit that something else answered, without sending it again', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () => Promise.resolve(jsonResponse({ detail: 'maintenance' })),
+    );
+    const outcome = collect();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect((await outcome).error).toMatchObject({
+      message: "We couldn't reach the calculation service. Please try again.",
+    });
+    expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+  });
+
+  it('counts the eighteen minutes from the start, slow warm-up and submit included', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
+      const slowly = (value: unknown) => new Promise<Response>((resolve) => {
+        setTimeout(() => resolve(jsonResponse(value)), 100_000);
+      });
+      if (String(url).endsWith('/health')) return slowly({ status: 'healthy' });
+      if (options?.method === 'POST') return slowly(job('queued'));
+      return Promise.resolve(jsonResponse(job('running')));
+    });
+    let ended = 0;
+    const outcome = collect();
+    void outcome.then(() => { ended = Date.now(); });
+    await vi.advanceTimersByTimeAsync(25 * 60_000);
+    expect((await outcome).error).toBeInstanceOf(TimeoutError);
+    expect(ended).toBeGreaterThanOrEqual(18 * 60_000);
+    expect(ended).toBeLessThanOrEqual(18 * 60_000 + 5_000);
+  });
+
+  it('gives up after eighteen minutes without contact, without submitting a replacement job', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
       if (String(url).endsWith('/health')) return Promise.resolve(jsonResponse({ status: 'healthy' }));
       if (options?.method === 'POST') return Promise.resolve(jsonResponse(job('queued'), 202));
       return Promise.resolve(jsonResponse({ detail: 'Temporarily unavailable' }, 503));
     });
     const outcome = collect();
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(18 * 60_000 + 10_000);
     const failed = await outcome;
-    expect(failed.error).toMatchObject({ statusCode: 503 });
-    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/simulate/jobs/'))).toHaveLength(3);
+    expect(failed.error).toBeInstanceOf(NetworkError);
+    expect((failed.error as Error).message).toMatch(/lost contact/);
+    // Every 3 seconds, once the interval has grown.
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/simulate/jobs/')).length)
+      .toBeGreaterThan(350);
     expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
   });
 
@@ -221,28 +307,24 @@ describe('simulation startup and polling reliability', () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/simulate/stream'))).toBe(false);
   });
 
-  it('uses the legacy stream only when the job creation endpoint is missing', async () => {
+  it('says that simulations are not available when the job address is missing, and tries no other', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
       if (String(url).endsWith('/health')) return Promise.resolve(jsonResponse({ status: 'healthy' }));
       if (String(url).endsWith('/simulate/jobs')) {
         return Promise.resolve(jsonResponse({ detail: 'Not Found' }, 404));
       }
-      if (String(url).endsWith('/simulate/stream')) {
-        return Promise.resolve(new Response(`data: ${JSON.stringify({ type: 'complete', result })}\n\n`, {
-          headers: { 'Content-Type': 'text/event-stream' },
-        }));
-      }
-      return Promise.reject(new Error(`Unexpected request: ${url}`));
+      // Anything else would keep the visitor waiting for good.
+      return new Promise(() => {});
     });
 
-    const completed = await collect();
-    expect(completed.error).toBeUndefined();
-    expect(completed.events.at(-1)).toEqual({ type: 'complete', result });
-    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
-      'http://localhost:8000/health',
-      'http://localhost:8000/simulate/jobs',
-      'http://localhost:8000/simulate/stream',
-    ]);
+    const outcome = collect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    const failed = await Promise.race([outcome, Promise.resolve(null)]);
+    expect(failed?.error).toMatchObject({
+      message: "Simulations aren't available while we update the calculation service. Please try again later.",
+      statusCode: 404,
+    });
+    expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/health', '/simulate/jobs']);
   });
 
   it('keeps polling a healthy job that completes after eleven minutes', async () => {
