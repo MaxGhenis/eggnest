@@ -42,7 +42,10 @@ def delete_comparisons(store) -> int:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    # Without allow_abbrev=False, --d would mean --delete.
+    parser = argparse.ArgumentParser(
+        description=__doc__.split("\n", 1)[0], allow_abbrev=False
+    )
     parser.add_argument("--env", help="Modal environment, if not the default one")
     parser.add_argument("--delete", action="store_true", help="delete, not only count")
     args = parser.parse_args()
