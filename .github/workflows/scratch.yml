@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["dropped-space--build", "dropped-space--build-old", "together--look2-uk", "together--look2-us"]
+        req: ["release-one--speed"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
