@@ -7,7 +7,7 @@ import pytest
 
 from eggnest.deep_stack import deep_stack
 from eggnest.household import HouseholdCalculator, compare_earnings_grid
-from eggnest.tax import DatasetTaxCalculator, TaxCalculator
+from eggnest.tax import TaxCalculator
 from eggnest.us_year_engine import PolicyEngineUSYear
 
 CALLS = 2_000
@@ -73,8 +73,7 @@ def test_it_passes_arguments_results_and_errors_through():
 @pytest.mark.parametrize(
     "method",
     [
-        TaxCalculator._calculate_batch_taxes_with_situation,
-        DatasetTaxCalculator.calculate_batch_taxes,
+        TaxCalculator.calculate_batch_taxes,
         HouseholdCalculator._calculate_holding,
         HouseholdCalculator._calculate_resources,
         compare_earnings_grid,
