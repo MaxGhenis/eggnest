@@ -52,9 +52,10 @@ gain and a cash draw counts nothing. Balances can still go up to $100 million
 each. The spacing is $1 from $8,388,608 and $2 from $16,777,216, and tax adds
 up several rounded amounts. So at draws that take income that high, a change
 of rate has to move tax $4 or $8 off a straight line, not $2, to get a band of
-its own (`drawdown_us._band_series`). Smaller draws in the same sweep keep $2. The calculator still asks for each draw at a
-whole cent and adds the draw itself to money to spend; only what
-PolicyEngine-US figures from it sees the rounded draw.
+its own (`drawdown_us._band_series`). Smaller draws in the same sweep keep $2.
+The calculator still asks for each draw at a whole cent and adds the draw
+itself to money to spend; only what PolicyEngine-US figures from it sees the
+rounded draw.
 
 ## What decides each number
 
