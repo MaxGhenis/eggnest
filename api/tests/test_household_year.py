@@ -665,12 +665,13 @@ def test_seeded_returns_are_the_same_as_before(method, price, income):
             {
                 "holdings": [
                     Holding(account_type="traditional_ira", fund="vt", balance=300_000),
-                    Holding(account_type="taxable", fund="bnd", balance=100_000),
+                    # The IRA's own fund, where its surplus goes now and then.
+                    Holding(account_type="taxable", fund="vt", balance=100_000),
                     Holding(account_type="roth_ira", fund="sp500", balance=50_000),
                 ]
             },
-            1_309_644.4770734287,
-            4_190,
+            1_696_064.5662502656,
+            4_194,
         ),
     ],
     ids=["bootstrap", "block_bootstrap", "historical", "normal", "holdings"],

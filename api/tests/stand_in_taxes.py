@@ -8,6 +8,14 @@ RETIREMENT = ("ira_withdrawals", "workplace_withdrawals")
 DIVIDENDS = ("qualified_dividends", "ordinary_dividends")
 
 
+def held(tracker, account_type, fund="vt"):
+    """The tracker's one holding of this fund in this account type."""
+    (holding,) = [
+        h for h in tracker.holdings if (h.account_type, h.fund) == (account_type, fund)
+    ]
+    return holding
+
+
 def bill(federal, state=0.0, payroll=0.0):
     """What TaxCalculator.calculate_batch_taxes returns, from each path's taxes."""
     federal, state, payroll = np.broadcast_arrays(

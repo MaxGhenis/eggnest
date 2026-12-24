@@ -1,6 +1,7 @@
 """Pydantic models for API requests and responses."""
 
 import math
+from decimal import Decimal
 from itertools import pairwise
 from typing import Annotated, Any, Literal
 
@@ -296,7 +297,8 @@ class SimulationInput(BaseModel):
     def total_capital(self) -> float:
         """Get total portfolio value from holdings or initial_capital."""
         if self.holdings:
-            return sum(h.balance for h in self.holdings)
+            # Adding decimals gives one total in any order and however split.
+            return float(sum(Decimal(str(h.balance)) for h in self.holdings))
         return self.initial_capital or 0
 
     @property

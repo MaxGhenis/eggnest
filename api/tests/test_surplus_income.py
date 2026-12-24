@@ -14,7 +14,7 @@ from eggnest.holdings import HoldingsTracker
 from eggnest.models import Holding, SimulationInput, SpouseInput
 from eggnest.simulation import MonteCarloSimulator
 
-from .stand_in_taxes import flat_tax
+from .stand_in_taxes import flat_tax, held
 
 
 def make_simulator(yields=0.0, **overrides) -> MonteCarloSimulator:
@@ -48,9 +48,12 @@ def make_simulator(yields=0.0, **overrides) -> MonteCarloSimulator:
             ),
         )
     simulator = MonteCarloSimulator(params)
-    for i, holding in enumerate(simulator.tracker.holdings):
-        listed = isinstance(yields, list)
-        rate = (yields[i] if i < len(yields) else 0.0) if listed else yields
+    given = [(h.account_type, h.fund) for h in params.holdings]
+    for holding in simulator.tracker.holdings:
+        rate = yields
+        if isinstance(yields, list):
+            rates = dict(zip(given, yields, strict=True))
+            rate = rates.get((holding.account_type, holding.fund), 0.0)
         holding.price_growth = np.zeros(shape)
         holding.div_yields = np.full(shape, float(rate))
     return simulator
@@ -144,9 +147,9 @@ class TestSurplusDividends:
             max_age=61,
         )
         run(simulator)
-        first, second = simulator.tracker.holdings
-        np.testing.assert_allclose(first.balance, 60_300)
-        np.testing.assert_allclose(second.balance, 40_800)
+        tracker = simulator.tracker
+        np.testing.assert_allclose(held(tracker, "taxable", "vt").balance, 60_300)
+        np.testing.assert_allclose(held(tracker, "taxable", "bnd").balance, 40_800)
 
     @BOTH_MODES
     def test_returned_dividends_pay_tax_the_balance_cannot(self, portfolio):
@@ -227,9 +230,9 @@ class TestSurplusRequiredWithdrawals:
         np.testing.assert_allclose(seen[0].total("ira_withdrawals"), 10_000)
         np.testing.assert_allclose(seen[0].total("wages"), 0)
         tracker = simulator.tracker
-        assert [h.fund for h in tracker.holdings] == ["treasury", "bnd", "vt", "bnd"]
         np.testing.assert_allclose(tracker.traditional_balance, 255_000)
         np.testing.assert_allclose(tracker.taxable_balance, 5_000)
+        np.testing.assert_allclose(held(tracker, "taxable", "bnd").balance, 5_000)
         assert result.total_withdrawn_median == pytest.approx(11_000)
         assert result.total_reinvested_median == pytest.approx(6_000)
         # What withdrawals left to spend is the spending, not the round trip.
@@ -244,24 +247,39 @@ class TestSurplusRequiredWithdrawals:
         alone, state = generator_state([traditional(100)])
         _, expected = generator_state([traditional(100), taxable(100)])
         assert state == expected
-        original, opened = alone.holdings
-        assert opened.account_type == "taxable"
+        assert len(alone.holdings) == 2
+        original = held(alone, "traditional_ira")
+        opened = held(alone, "taxable")
         np.testing.assert_array_equal(opened.price_growth, original.price_growth)
         np.testing.assert_array_equal(opened.div_yields, original.div_yields)
         np.testing.assert_array_equal(opened.balance, 0)
 
-    def test_surplus_splits_by_taxable_balance(self):
-        # The surplus is $100 less $20. One path holds $300 and $100, and one
-        # has spent both, where the first taxable holding takes it all.
+    def test_surplus_stays_in_the_funds_it_came_out_of(self):
+        # The surplus is $100 less $20. One path holds $1,590 of VT in an IRA
+        # and $1,060 of BND in a workplace plan, so $48 and $32 go back. One
+        # has only the BND, whose $40 pays the $20 and puts $20 back. What the
+        # taxable holdings already have plays no part.
         tracker = HoldingsTracker(
-            [traditional(2_650), taxable(300), taxable(100, "bnd")], 2, 1
+            [
+                traditional(1_590),
+                Holding(account_type="traditional_401k", fund="bnd", balance=1_060),
+                taxable(300),
+                taxable(100, "sp500"),
+            ],
+            2,
+            1,
         )
-        for holding in tracker.holdings[1:]:
-            holding.balance[1] = 0
+        held(tracker, "traditional_ira").balance[1] = 0
         result = tracker.withdraw(np.full(2, 20.0), 73, 1953)
-        np.testing.assert_allclose(result["reinvested"], 80)
-        np.testing.assert_allclose(tracker.holdings[1].balance, [360, 80])
-        np.testing.assert_allclose(tracker.holdings[2].balance, [120, 0])
+        np.testing.assert_allclose(result["reinvested"], [80, 20])
+        for fund, balances in (
+            ("vt", [348, 300]),
+            ("bnd", [32, 20]),
+            ("sp500", [100, 100]),
+        ):
+            np.testing.assert_allclose(
+                held(tracker, "taxable", fund).balance, balances, err_msg=fund
+            )
 
     def test_running_again_starts_the_new_holding_empty(self):
         simulator = make_simulator(holdings=[traditional(265_000)], **self.RETIREE)
@@ -324,8 +342,9 @@ def test_every_year_conserves_cash(
     )
     if not single:
         # Dividends inside retirement accounts aren't cash, so leave them out.
-        for holding in simulator.tracker.holdings[:2]:
-            holding.div_yields = np.zeros_like(holding.div_yields)
+        for holding in simulator.tracker.holdings:
+            if holding.account_type != "taxable":
+                holding.div_yields = np.zeros_like(holding.div_yields)
     result = run(
         simulator,
         wages=rates[0],

@@ -23,7 +23,7 @@ from eggnest.simulation import (
 )
 from main import app
 
-from .stand_in_taxes import RETIREMENT, bill, flat_tax, no_tax
+from .stand_in_taxes import RETIREMENT, bill, flat_tax, held, no_tax
 
 
 def _flat_market_input(**overrides) -> SimulationInput:
@@ -941,7 +941,8 @@ class TestTaxAdvantagedDividends:
         reinvested); taxable holdings grow at price-only return because their
         dividends are paid out as cash income."""
         tracker = self._tracker()
-        trad, roth, taxable = tracker.holdings
+        trad = held(tracker, "traditional_401k")
+        roth, taxable = held(tracker, "roth_ira"), held(tracker, "taxable")
         price = trad.price_growth[:, 0]
         divs = trad.div_yields[:, 0]
 
@@ -966,7 +967,7 @@ class TestTaxAdvantagedDividends:
         result = tracker.withdraw(np.zeros(10), age=80, birth_year=1946, alive=alive)
         assert np.all(result["traditional_rmd"][~alive] == 0)
         assert np.all(result["traditional_rmd"][alive] > 0)
-        trad = tracker.holdings[0]
+        trad = held(tracker, "traditional_401k")
         np.testing.assert_allclose(trad.balance[~alive], 100_000)
 
 
@@ -997,7 +998,7 @@ class TestHoldingsModeTaxes:
 
         simulator.tax_calc.calculate_batch_taxes = fake_taxes
 
-        holding = simulator.tracker.holdings[0]
+        holding = held(simulator.tracker, "traditional_401k")
         price0 = holding.price_growth[:, 0].copy()
         divs0 = holding.div_yields[:, 0].copy()
 

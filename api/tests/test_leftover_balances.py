@@ -13,7 +13,7 @@ from eggnest.holdings import HALF_CENT, HoldingsTracker
 from eggnest.models import Holding, SimulationInput
 from eggnest.simulation import MonteCarloSimulator
 
-from .stand_in_taxes import bill
+from .stand_in_taxes import bill, held
 from .test_surplus_income import closing_balances, make_simulator, taxable, traditional
 from .test_surplus_income import run as run_flat_market
 
@@ -42,19 +42,19 @@ def simulate(tax=0.0, **overrides):
         return bill(np.full(len(households.alive), float(tax)))
 
     simulator.tax_calc.calculate_batch_taxes = fixed_tax
-    held = []
+    seen = []
     if simulator.tracker:
         dividends = simulator.tracker.taxable_dividends_by_holding
 
         def note_opening_balances(year):
-            held.append([h.balance.copy() for h in simulator.tracker.holdings])
+            seen.append([h.balance.copy() for h in simulator.tracker.holdings])
             return dividends(year)
 
         simulator.tracker.taxable_dividends_by_holding = note_opening_balances
     result = simulator.run()
     if simulator.tracker:
-        held.append([h.balance.copy() for h in simulator.tracker.holdings])
-    return simulator, result, np.array(held)
+        seen.append([h.balance.copy() for h in simulator.tracker.holdings])
+    return simulator, result, np.array(seen)
 
 
 def assert_real(balances):
@@ -132,17 +132,19 @@ def test_a_market_fall_alone_is_not_a_failure(held):
     assert result.success_rate == 1
 
 
-def test_a_cent_spread_over_holdings_stays():
-    # Each part is under half a cent, but together they are a real cent.
-    tracker = HoldingsTracker([taxable(1), taxable(1), traditional(1)], 2, 1)
-    for holding, balances in zip(
-        tracker.holdings, [(0.003, 0.001), (0.004, 0.002), (0.003, 0.001)], strict=True
-    ):
-        holding.balance = np.array(balances)
+def test_a_cent_split_within_one_fund_and_account_stays():
+    parts = [taxable(0.003), taxable(0.004), taxable(0.003)]
+    tracker = HoldingsTracker(parts, 2, 1)
+    np.testing.assert_array_equal(tracker.total_balance, 0.01)
+
+
+def test_a_leftover_never_moves_to_another_account_or_fund():
+    tracker = HoldingsTracker([taxable(1), taxable(1, "bnd"), traditional(1)], 1, 1)
+    held(tracker, "taxable", "vt").balance[:] = 0.004
+    held(tracker, "traditional_ira", "vt").balance[:] = 0.003
     tracker.clear_leftovers()
-    np.testing.assert_allclose(tracker.total_balance, [0.01, 0], atol=1e-12)
-    np.testing.assert_allclose(tracker.holdings[1].balance, [0.01, 0], atol=1e-12)
-    assert_real(np.array([h.balance for h in tracker.holdings]))
+    np.testing.assert_array_equal(held(tracker, "taxable", "bnd").balance, 1)
+    np.testing.assert_array_equal(tracker.total_balance, 1)
 
 
 KINDS = st.sampled_from(["taxable", "traditional_ira", "roth_ira"])
@@ -193,7 +195,7 @@ def test_splitting_a_holding_changes_nothing(portfolio, spending, tax, years, st
     )
     np.testing.assert_array_equal(whole._failure_year, split._failure_year)
     assert one.success_rate == two.success_rate
-    np.testing.assert_allclose(whole._paths, split._paths, rtol=0, atol=0.01)
+    np.testing.assert_array_equal(whole._paths, split._paths)
     # No balance is ever between $0 and half a cent.
     assert_real(held)
     assert_real(split._paths)
