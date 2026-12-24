@@ -529,9 +529,11 @@ class SSTimingInput(BaseModel):
     birth_year: int = Field(
         ..., ge=1900, le=2010, description="Birth year (determines Full Retirement Age)"
     )
+    # Claiming at 62 can pay as little as 70% of this, and a simulation takes no
+    # benefit under a cent. Two cents is the least that stays above one.
     pia_monthly: float = Field(
         ...,
-        gt=0,
+        ge=0.02,
         le=10000,
         description="Primary Insurance Amount (monthly benefit at FRA)",
     )
