@@ -20,7 +20,7 @@ income must equal PolicyEngine's with health benefits and costs removed:
                  - tax before refundable credits
 
 Health coverage includes the premium tax credit (26 USC 36B), which pays
-toward marketplace premiums. PolicyEngine-US 2.145.6 counts the credit a tax
+toward marketplace premiums. PolicyEngine-US 2.239.25 counts the credit a tax
 unit uses (``premium_tax_credit_in_force``) among
 ``household_refundable_tax_credits``, so household_net_income holds it, and
 the identity takes it out with the health benefits; policyengine-us 2.15.16
@@ -54,6 +54,7 @@ from eggnest.household import (
     _itemize,
     _primary_earner_index,
     _rounding,
+    _same_filers,
     compare_earnings_grid,
 )
 from eggnest.models import (
@@ -86,6 +87,15 @@ REFERENCE_VARIABLES = [
     "eitc",
     "refundable_ctc",
 ]
+
+# The past income that sets this year's Medicare premium.
+PAST_INCOME = "medicare_irmaa_magi_two_years_prior"
+
+
+def line_income(couple: bool) -> int:
+    """Medicare's first income line for 2025 premiums."""
+    return 212_000 if couple else 106_000
+
 
 # Tolerance for float32 aggregation inside PolicyEngine.
 DOLLAR = 1.0
@@ -519,10 +529,10 @@ class TestPremiumTaxCredit:
         """A 2026 Texas single aged 40 with $40,000 of wages, no employer
         coverage, Medicaid or Medicare, enrolls in marketplace coverage by
         PolicyEngine-US's default and uses the premium tax credit (26 USC
-        36B). PolicyEngine-US 2.145.6 counts the credit used in
+        36B). PolicyEngine-US 2.239.25 counts the credit used in
         household_net_income (premium_tax_credit_in_force); Eggnest leaves it
         out with health coverage, as its assumptions say, so its net income is
-        PolicyEngine-US's less the credit. Not yet run: when the guard fails,
+        PolicyEngine-US's less the credit. When the guard fails,
         pick a household that uses the credit."""
         household = HouseholdInput(
             state="TX",
@@ -568,7 +578,7 @@ class TestStateElections:
             people=[
                 PersonInput(
                     age=70,
-                    pension_income=40_000,
+                    pension_income=44_000,
                     social_security=24_000,
                     is_tax_unit_head=True,
                 )
@@ -577,7 +587,7 @@ class TestStateElections:
         calc = HouseholdCalculator()
         ref = _reference(calc._build_situation(household), year, WISCONSIN_VARIABLES)
         # Guard: PolicyEngine-US elects the exclusion, and the usual tax it
-        # replaces ($1,072.94 on policyengine-us 2.145.6) is well above it.
+        # replaces is well above it.
         assert ref["wi_retirement_income_exclusion_elected"] == 1
         assert (
             ref["wi_income_tax_before_credits"] - ref["wi_non_refundable_credits"]
@@ -589,19 +599,20 @@ class TestStateElections:
         assert result.state_income_tax - result.benefits.get(
             "household_refundable_state_tax_credits", 0.0
         ) == pytest.approx(ref["state_income_tax"], abs=DOLLAR)
-        # From policyengine-us 2.145.6's 2026 parameters: Wisconsin income is
-        # the $40,000 pension (wi_agi), and the $24,000 exclusion leaves
-        # $16,000. Less the $13,960 single standard deduction (its phase-out
-        # starts at $20,120) and the $700 and $250 exemptions, $1,090 at 3.5%
-        # is $38.15. Re-verify this figure when PolicyEngine-US is upgraded.
-        assert result.state_income_tax == pytest.approx(38.15, abs=DOLLAR)
+        # By hand: the $24,000 exclusion and the 12 x $202.90 = $2,434.80 of
+        # Medicare Part B premiums that Wisconsin subtracts (Wis. Stat.
+        # 71.05(6)(b)38) leave $17,565.20 of the $44,000 pension. Less the
+        # $13,960 single standard deduction (its phase-out starts at $20,120)
+        # and the $700 and $250 exemptions, $2,655.20 at 3.5% is $92.93.
+        # Without the premiums it would be $178.15.
+        assert result.state_income_tax == pytest.approx(92.93, abs=DOLLAR)
         assert_net_income_identity(household, result, ref)
 
     def test_wisconsin_exclusion_bars_the_earned_income_credit(self):
         # Claiming the exclusion bars every credit listed under Wis. Stat.
         # 71.07 (71.05(6)(b)54m.d), the earned income credit (71.07(9e))
-        # among them. PolicyEngine-US 2.145.6 elects it here ($0 tax) over the
-        # usual path ($685.50 before a $17.54 earned income credit), so
+        # among them. PolicyEngine-US 2.239.25 elects it here ($0 tax) over the
+        # usual path ($556.09 before a $17.54 earned income credit), so
         # neither the tax row nor the benefits show the $17.54.
         year = 2026
         household = HouseholdInput(
@@ -751,8 +762,8 @@ class TestMarginalTaxRate:
         # PolicyEngine-US ``marginal_tax_rate`` variable: observed on
         # policyengine-us 2.15.16, that variable returned -4.70 for this
         # household because its branch found $7,475 of Ohio TANF that a fresh
-        # simulation at the same $29,000 of wages did not. Not yet checked on
-        # 2.145.6. Both sides leave out health coverage, the premium tax
+        # simulation at the same $29,000 of wages did not. On 2.239.25 the two
+        # agree, at 52.7%. Both sides leave out health coverage, the premium tax
         # credit among it, as Eggnest's net income does.
         household, situation = _ohio_single_parent()
         year = household.year
@@ -772,6 +783,124 @@ class TestMarginalTaxRate:
         assert result.marginal_tax_rate == pytest.approx(pe_rate, abs=2e-3)
         # The Ohio parent loses about half of a raise to phase-outs and tax.
         assert 0.3 < result.marginal_tax_rate < 0.8
+
+
+def _medicare_couple_or_single(
+    state: str, wages: float, spouse: bool = False
+) -> HouseholdInput:
+    """A 70-year-old earner in 2025, alone or with a spouse aged 70."""
+    people = [PersonInput(age=70, employment_income=wages, is_tax_unit_head=True)]
+    if spouse:
+        people.append(PersonInput(age=70, is_tax_unit_spouse=True))
+    return HouseholdInput(state=state, year=2025, people=people)
+
+
+class TestPastMedicareIncome:
+    """A raise can't change the past income that sets the Medicare premium.
+
+    PolicyEngine-US puts someone with $120,246 of wages in 2025 $439 under
+    Medicare's first income line, and $1,000 more would put them over it. The
+    premium would rise from $2,220 to $3,108 a year, which Wisconsin deducts.
+
+    Wisconsin's 2025 amounts, as PolicyEngine-US holds them. Tax for a single
+    filer is 3.5% to $14,680, 4.4% to $50,480 and 5.3% above, and for a couple
+    3.5% to $19,580, 4.4% to $67,300 and 5.3% above. A single filer's standard
+    deduction is $13,560 less 12% of income over $19,550, at the middle of a
+    $500 band of income. A couple's is zero at these incomes. Each person aged
+    65 or older has $950 of exemptions.
+
+    Single, $120,246: income is 120,246 - 2,220 = 118,026, so the deduction is
+    13,560 - 12% x (118,250 - 19,550) = 1,716. Tax on 118,026 - 1,716 - 950 =
+    115,360 is 513.80 + 1,575.20 + 3,438.64 = 5,527.64. With $1,000 more, the
+    deduction is 1,596, and tax on 116,480 is 513.80 + 1,575.20 + 3,498.00 =
+    5,587.00.
+
+    Couple, $240,900: tax on 240,900 - 4,440 - 1,900 = 234,560 is 685.30 +
+    2,099.68 + 8,864.78 = 11,649.76. With $1,000 more it is 53.00 higher.
+    """
+
+    # Of $1,000 more wages, federal income tax takes 22%, on $1,060 because the
+    # deduction for people 65 and older shrinks by 6% of the raise, and payroll
+    # tax takes 7.65%. Wisconsin takes 5,587.00 - 5,527.64 = 59.36.
+    SINGLE_RATE = 0.22 * 1.06 + 0.0765 + 0.05936
+
+    # The couple's two federal deductions shrink by 6% each, and the earner is
+    # past the Social Security wage base, so only Medicare's 1.45% applies.
+    COUPLE_RATE = 0.22 * 1.12 + 0.0145 + 0.053
+
+    def test_single_in_wisconsin(self):
+        result = HouseholdCalculator().calculate(
+            _medicare_couple_or_single("WI", 120_246)
+        )
+        assert result.state_income_tax == pytest.approx(5_527.64, abs=0.01)
+        assert result.marginal_tax_rate == pytest.approx(self.SINGLE_RATE, abs=1e-4)
+        assert round(result.marginal_tax_rate, 4) == 0.3691
+
+    def test_couple_in_wisconsin(self):
+        result = HouseholdCalculator().calculate(
+            _medicare_couple_or_single("WI", 240_900, spouse=True)
+        )
+        assert result.state_income_tax == pytest.approx(11_649.76, abs=0.01)
+        assert result.marginal_tax_rate == pytest.approx(self.COUPLE_RATE, abs=1e-4)
+
+    def test_grid_has_one_rate_across_the_line(self):
+        # Each $1,000 covers two $500 bands, so each step's tax is the same.
+        grid = compare_earnings_grid(
+            EarningsGridInput(
+                base_input=_medicare_couple_or_single("WI", 120_246),
+                income_min=119_246,
+                income_max=122_246,
+                step=1_000,
+            )
+        )
+        rates = [row.effective_marginal_rate for row in grid.rows[1:]]
+        assert rates == pytest.approx([self.SINGLE_RATE] * 3, abs=1e-4)
+
+    def test_grid_holds_the_entered_households_past_income(self):
+        # Entered at $130,000, the past income is over the line, so the premium
+        # is $3,108 at every row. At $120,246 income is then 117,138, the
+        # deduction 1,836 and taxable income 114,352, which is 1,008 less than
+        # with the $2,220 premium: 53.42 less tax.
+        def taxes(entered: float) -> float:
+            grid = compare_earnings_grid(
+                EarningsGridInput(
+                    base_input=_medicare_couple_or_single("WI", entered),
+                    income_min=120_246,
+                    income_max=121_246,
+                    step=1_000,
+                )
+            )
+            return grid.rows[0].total_taxes
+
+        assert taxes(120_246) - taxes(130_000) == pytest.approx(53.42, abs=0.02)
+
+    def test_a_raise_as_a_life_event(self):
+        comparison = HouseholdCalculator().compare(
+            _medicare_couple_or_single("WI", 120_246),
+            _medicare_couple_or_single("WI", 121_246),
+            "Getting a raise",
+        )
+        after = comparison.after_result
+        assert after.state_income_tax == pytest.approx(5_587.00, abs=0.01)
+        assert comparison.net_income_change == pytest.approx(
+            1_000 * (1 - self.SINGLE_RATE), abs=0.1
+        )
+        # The next $1,000 costs the same: the past income is still held.
+        assert after.marginal_tax_rate == pytest.approx(self.SINGLE_RATE, abs=1e-4)
+
+    def test_which_comparisons_share_a_past_income(self):
+        single = _medicare_couple_or_single("WI", 120_246)
+        couple = _medicare_couple_or_single("WI", 120_246, spouse=True)
+        child = single.model_copy(
+            update={"people": [PersonInput(age=10), *single.people]}
+        )
+        assert _same_filers(single, _medicare_couple_or_single("MO", 0))
+        assert _same_filers(single, child)
+        assert _same_filers(
+            couple, couple.model_copy(update={"people": couple.people[::-1]})
+        )
+        assert not _same_filers(single, couple)
+        assert not _same_filers(single, single.model_copy(update={"year": 2026}))
 
 
 # --- Property-based tests --------------------------------------------------
@@ -989,6 +1118,63 @@ class TestAgentSurfacesAgree:
                 f"non_refundable_credit_breakdown.{key}"
             ]
         } <= grid_ids
+
+    @light
+    @example(state="WI", spouse=False, below=500)
+    @example(state="WI", spouse=True, below=1)
+    @example(state="MO", spouse=False, below=500)
+    @example(state="NJ", spouse=True, below=500)
+    @example(state="ID", spouse=False, below=999)
+    @example(state="IA", spouse=False, below=500)
+    @given(
+        state=st.sampled_from(["WI", "MO", "NJ", "ID", "IA"]),
+        spouse=st.booleans(),
+        below=st.integers(1, 999),
+    )
+    def test_marginal_rate_and_grid_agree_across_a_medicare_line(
+        self, state, spouse, below
+    ):
+        # In 2025 the first line is $106,000 of 2023 income, or $212,000 for a
+        # couple. PolicyEngine-US's 105,561.08 for wages of 120,246 puts those
+        # at about $120,746 and $241,492 of 2025 wages, so $1,000 more from
+        # just below them crosses the line.
+        line = 241_492 if spouse else 120_746
+        wages = line - below
+        household = _medicare_couple_or_single(state, wages, spouse)
+        situation = HouseholdCalculator()._build_situation(household)
+        entered = _reference(situation, 2025, [PAST_INCOME])
+        assert entered[PAST_INCOME] < line_income(spouse)
+        raised_situation = copy.deepcopy(situation)
+        raised_situation["people"]["person_0"]["employment_income"] = {
+            2025: wages + 1_000
+        }
+        unheld = Simulation(situation=copy.deepcopy(raised_situation))
+        assert unheld.calculate(PAST_INCOME, 2025)[0] > line_income(spouse)
+        raised_situation["tax_units"]["tax_unit"][PAST_INCOME] = {
+            2025: entered[PAST_INCOME]
+        }
+        raised = _reference(raised_situation, 2025)
+        expected = (
+            1 - (_expected_net_income(raised) - _expected_net_income(entered)) / 1_000
+        )
+
+        result = HouseholdCalculator().calculate(household)
+        grid = compare_earnings_grid(
+            EarningsGridInput(
+                base_input=household,
+                income_min=wages,
+                income_max=wages + 1_000,
+                step=1_000,
+            )
+        )
+
+        assert result.marginal_tax_rate == pytest.approx(expected, abs=1e-3)
+        assert grid.rows[1].effective_marginal_rate == pytest.approx(
+            result.marginal_tax_rate, abs=1e-6
+        )
+        # No state here taxes $1,000 more wages at less than 3%.
+        state_tax = "state_income_tax_before_refundable_credits"
+        assert raised[state_tax] - entered[state_tax] > 30
 
     @light
     @given(household=households())
