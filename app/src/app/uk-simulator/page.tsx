@@ -53,6 +53,9 @@ const DEFAULT_INPUT: UKSimulationInput = {
   include_mortality: true,
 };
 
+/** The most the API takes. */
+const LATEST_RETIREMENT_AGE = 80;
+
 const EARNINGS_MODEL_OPTIONS: {
   value: NonNullable<UKSimulationInput["earnings_model"]>;
   label: string;
@@ -173,6 +176,11 @@ export default function UKSimulatorPage() {
     (input.state_pension_annual ?? 0) > 0 &&
     input.current_age < 70 &&
     (input.state_pension_start_age ?? 0) < 70;
+  const retirementAge = input.retirement_age ?? 67;
+  const canRetireLater =
+    (input.employment_income ?? 0) > 0 &&
+    input.current_age < retirementAge &&
+    retirementAge + 2 <= LATEST_RETIREMENT_AGE;
   const probes: ScenarioProbe[] = useMemo(
     () => [
       {
@@ -186,12 +194,11 @@ export default function UKSimulatorPage() {
       ...(canDelayPension
         ? [{ label: "Delay State Pension to 70", delta: { state_pension_start_age: 70 } }]
         : []),
-      {
-        label: "Retire 2 years later",
-        delta: { current_age: input.current_age + 2 },
-      },
+      ...(canRetireLater
+        ? [{ label: "Retire 2 years later", delta: { retirement_age: retirementAge + 2 } }]
+        : []),
     ],
-    [input.annual_spending, input.current_age, canDelayPension],
+    [input.annual_spending, canDelayPension, canRetireLater, retirementAge],
   );
 
   return (
@@ -509,7 +516,7 @@ function InputsPanel({
             value={input.retirement_age ?? 67}
             onChange={(v) => updateField("retirement_age", v)}
             min={input.current_age + 1}
-            max={80}
+            max={LATEST_RETIREMENT_AGE}
             format={(v) => String(v)}
           />
           <OptionToggle

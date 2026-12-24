@@ -106,4 +106,41 @@ describe("UK simulator page", () => {
     ).not.toBeInTheDocument();
     expect(screen.getByText(/You’ve reached State Pension age/)).toBeInTheDocument();
   });
+
+  it("moves the retirement age, not the person's age, to retire 2 years later", async () => {
+    render(<UKSimulatorPage />);
+    // Issue #85's example: 50, on £40,000, retiring at 65.
+    fireEvent.change(slider("Current age"), { target: { value: "50" } });
+    fireEvent.click(screen.getByRole("button", { name: /£0/ }));
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "40000" } });
+    fireEvent.change(slider("Retirement age"), { target: { value: "65" } });
+    await lastRequest(
+      (input) => input.employment_income === 40_000 && input.retirement_age === 65,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Retire 2 years later" }));
+    const request = await lastRequest(
+      (input) => input.employment_income === 40_000 && input.retirement_age === 67,
+    );
+    expect(request.current_age).toBe(50);
+  });
+
+  it("offers later retirement only to someone with pay who can still retire later", () => {
+    render(<UKSimulatorPage />);
+    const button = () => screen.queryByRole("button", { name: "Retire 2 years later" });
+    // The page starts with no pay.
+    expect(button()).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /£0/ }));
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "40000" } });
+    expect(button()).toBeInTheDocument();
+    // 80 is the latest the simulator takes.
+    fireEvent.change(slider("Retirement age"), { target: { value: "79" } });
+    expect(button()).not.toBeInTheDocument();
+    fireEvent.change(slider("Retirement age"), { target: { value: "78" } });
+    expect(button()).toBeInTheDocument();
+    // Already retired, whatever the pay says.
+    fireEvent.change(slider("Current age"), { target: { value: "79" } });
+    expect(button()).not.toBeInTheDocument();
+  });
 });
