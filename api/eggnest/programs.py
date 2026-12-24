@@ -70,6 +70,7 @@ PROGRAMS: list[ProgramSpec] = [
             "Policy logic is delegated to PolicyEngine-US.",
             "Current household surface captures annual income and the benefits PolicyEngine-US models; detailed monthly expenses are not yet modeled.",
             "Health coverage is excluded from net income.",
+            "Medicare premiums depend on income two years earlier, which the household input doesn't ask for. PolicyEngine-US estimates it from this year's income, and the marginal tax rate, the earnings grid and a before-and-after comparison of the same adults hold it at that estimate.",
             "The household input has no county, so PolicyEngine-US places the household in the alphabetically first county in its state (for example Albany County, NY, or Alameda County, CA); county- and city-specific rules are that county's, so New York City income tax and city wage taxes such as Philadelphia's do not apply.",
         ],
     ),
