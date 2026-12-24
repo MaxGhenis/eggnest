@@ -161,8 +161,8 @@ def _assumptions(inputs: UKSimulationInput, *, axiom_tax: bool) -> dict[str, Any
             if axiom_tax
             else "Each tax year from 2026/27 uses the cited income tax and "
             "National Insurance limits and dividend rates in "
-            "eggnest/data/uk_tax_years.yaml, whose last entry holds for later "
-            "years. Other rates are PolicyEngine UK compiled's, and years after "
+            "eggnest/data/uk_tax_years.yaml. Limits rise with each path's prices "
+            "after 2030/31. Other rates are PolicyEngine UK compiled's, and years after "
             f"{LATEST_PARAMETER_YEAR} use its {LATEST_PARAMETER_YEAR} ones."
         ),
         "account_rules": {
@@ -175,6 +175,11 @@ def _assumptions(inputs: UKSimulationInput, *, axiom_tax: bool) -> dict[str, Any
         "success_definition": (
             "A path succeeds if no simulated year it is alive has more than "
             f"£{UNMET_TOLERANCE:.0f} of the spending target unmet."
+        ),
+        "timing": (
+            "The first simulated year uses the inputs as entered, in today's "
+            "money. Prices rise from the second year, and the State Pension with "
+            "them."
         ),
         "returns": (
             "ISA and SIPP balances earn the total return; GIA dividends are "
@@ -246,12 +251,14 @@ def _caveats(inputs: UKSimulationInput, *, axiom_tax: bool = False) -> list[str]
         "Educational calculator output only; not financial, tax, or legal advice.",
         "Single-person UK simulator; couples, annuities, and means-tested benefits are not yet modeled.",
         (
-            "Future tax years beyond the encoded rulespec-uk parameter versions use the latest encoded version."
+            "Future tax years beyond the encoded rulespec-uk parameter versions use the latest encoded version, with every limit raised by each path's prices after 2030/31."
             if axiom_tax
-            else "Income tax limits follow the law to 2030/31. National Insurance limits follow the law for 2026/27 and the announced freeze to April 2031. Later years keep the 2030/31 limits."
+            else "Income tax limits follow the law to 2030/31. National Insurance limits follow the law for 2026/27 and the announced freeze to April 2031. After that the Personal Allowance and the basic rate limit rise with each path's prices, as Income Tax Act 2007 ss.21 and 57 have them do, and the £100,000 at which the allowance starts to go stays. National Insurance and Scottish limits rise the same way, which is an assumption: no law raises them."
         ),
         "Net income is income less income tax and employee National Insurance; benefits such as Pension Credit and Universal Credit are not added.",
-        "Neither the State Pension nor earnings is uprated with inflation: the State Pension stays at its input amount and earnings follow the chosen earnings model.",
+        "The amounts you enter are in today's money, and the first year uses them as they are. The State Pension then rises each year with that path's prices, and never falls. The law makes it rise by at least the growth in average earnings (Social Security Administration Act 1992 s.150A), and the government's triple lock gives it the highest of earnings, prices and 2.5%. The simulator has no earnings series, so it can understate the pension.",
+        "Nobody gets the State Pension before their State Pension age. Claiming it later adds one-ninth of 1% for each week of the wait, once that comes to 1% (Pensions Act 2014 s.17; SI 2015/173 regs 10 and 12). Those rules cover people who reached State Pension age from 6 April 2016. A pension claimed before today is taken to be the amount entered.",
+        "Earnings follow the chosen earnings model in cash terms, and do not rise with prices.",
         "GIA sales are modeled without Capital Gains Tax, and pension contributions without tax relief.",
         "The income tax cut announced for people over State Pension age in 2027/28 to 2029/30, the Pension Tax Allowance, is not yet law and is left out. In 2027/28 it would save up to about £93 for someone with an income between £12,570 and £13,319.",
         "State Pension age follows Pensions Act 1995 Sch 4 for a birth date one current_age before the run date; employee National Insurance stops on earnings after it.",
@@ -259,7 +266,7 @@ def _caveats(inputs: UKSimulationInput, *, axiom_tax: bool = False) -> list[str]
         "The minimum pension age here leaves out protected pension ages (Finance Act 2004 Sch 36 paras 21-23ZC), ill health (s.165 pension rule 1), and armed forces, police and fire service schemes, where it stays 55 (s.279(1), (4)).",
     ]
     caveats.append(
-        "pension_credit, when present, is a guarantee credit screen (State Pension Credit Act 2002 s.2; SI 2002/1792 regs 6 and 15(6)) of up to 500 simulated paths, not a benefits decision. It counts the State Pension from the qualifying age even when its claim is deferred (reg 18(1)) and compares every simulated year with today's minimum guarantee, using that year's nominal income and capital. It omits notional income from undrawn pension pots (reg 18), savings credit and housing costs, and is never added to spendable income."
+        "pension_credit, when present, is a guarantee credit screen (State Pension Credit Act 2002 s.2; SI 2002/1792 regs 6 and 15(6)) of up to 500 simulated paths, not a benefits decision. It counts the State Pension from the qualifying age even when its claim is deferred (reg 18(1)). It raises today's minimum guarantee with each path's prices, because the law uprates it as it does the State Pension (Social Security Administration Act 1992 s.150A(1)(d)), and gives the credit in today's money. It omits notional income from undrawn pension pots (reg 18), savings credit and housing costs, and is never added to spendable income."
     )
     if inputs.region == "Scotland":
         caveats.append(

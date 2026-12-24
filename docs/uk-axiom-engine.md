@@ -103,9 +103,12 @@ guarantee credit:
   savings credit, housing costs, couples. The screen can overstate
   entitlement where a SIPP sits undrawn.
 
-Every simulated year is compared with today's minimum guarantee (reg 6
-in rulespec-uk has a single, current rate), using that year's nominal
-income and capital.
+Each simulated year's nominal income and capital are compared with today's
+minimum guarantee (reg 6 in rulespec-uk has a single, current rate) raised by
+that path's prices since the first year. Social Security Administration Act 1992
+s.150A(1)(d) uprates the guarantee by the same rule as the State Pension, so the
+two keep their places. The £10,000 and £500 of reg 15(6) stay as they are. The
+credit is then put back in today's money.
 
 The result reports the share of screened paths with credit indicated
 (overall and by age), the median credit by age where indicated, the
@@ -157,10 +160,21 @@ dividends, it rises from £8,937.25 to £8,967.62.
    2031. It has the 2025/26 dividend rates too. `tax_uk.py` puts the figures in
    `api/eggnest/data/uk_tax_years.yaml` in place of all of these. That file cites
    each one and says whether it is law, announced, proposed or assumed.
+7. It has one set of limits for every household in a run, and none after 2029/30.
+   From 2031/32 the law raises the Personal Allowance and the basic rate limit with
+   prices (ITA 2007 ss.57 and 21), holds the £100,000 where the allowance starts to
+   go, and sets the higher rate limit at twice the allowance plus that £100,000
+   (s.10(5A)). Prices differ on each simulated path. So `tax_uk.py` puts each path's
+   income at 2030/31 prices, charges it at 2030/31 limits with the fixed sums
+   shrunk to match, and puts the tax back at that year's prices. National Insurance
+   and Scottish limits rise the same way, as an assumption: no law raises them. The
+   rounding up to £10 and £100 in ss.57 and 21 is left out.
 
 Differences that remain:
 
 - The Axiom backend ignores region, so it has no Scottish or Welsh rates.
+- After 2030/31 the Axiom backend raises every limit with prices, including the
+  £100,000, the £500 of dividends and the savings allowance, which the Act holds.
 - policyengine-uk-compiled leaves out s.35(3)'s rounding of a tapered allowance
   up to a pound, worth up to 65p, or 67p at Scottish rates.
 - Its savings rates stay at 20%, 40% and 45%. Finance Act 2026 s.5 set 22%, 42%

@@ -9,6 +9,7 @@ test_axiom_uk_wiring.py.
 """
 
 import os
+from datetime import date
 
 import numpy as np
 import pytest
@@ -485,10 +486,15 @@ class TestPensionCreditScreen:
                 gia_balance=0,
                 annual_spending=9_000,
                 state_pension_annual=6_000,  # partial NI record
+                # Prices that never fall, so the pension and the guarantee keep
+                # their value in today's money.
+                return_source="gaussian",
+                inflation_rate=0.03,
                 n_simulations=100,
                 random_seed=11,
                 include_mortality=False,
-            )
+            ),
+            today=date(2026, 12, 24),
         )
         screen = result.pension_credit
         assert screen is not None

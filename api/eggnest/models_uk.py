@@ -56,11 +56,23 @@ class UKSimulationInput(BaseModel):
     state_pension_annual: SimulatedAmount = Field(
         default=12547.60,
         description=(
-            "Annual State Pension. Default: the full new State Pension for "
+            "Annual State Pension in today's money: what is in payment now, or "
+            "what the person would get at State Pension age without deferring. It "
+            "rises with prices each year. Default: the full new State Pension for "
             "2026/27, £241.30 a week x 52 (gov.uk/new-state-pension/what-youll-get)."
         ),
     )
-    state_pension_start_age: int = Field(ge=55, le=75, default=67)
+    state_pension_start_age: int | None = Field(
+        ge=55,
+        le=75,
+        default=None,
+        description=(
+            "Age at which the person claims the State Pension. Left out, or "
+            "below their State Pension age, they claim on the day they reach "
+            "that age, because nothing is payable sooner. Claiming later raises "
+            "the pension for life."
+        ),
+    )
     employment_income: SimulatedAmount = Field(
         default=0.0,
         description=(
@@ -249,7 +261,10 @@ class UKPensionCreditScreen(BaseModel):
     )
     weekly_minimum_guarantee: float | None = Field(
         default=None,
-        description="Single claimant's standard minimum guarantee (reg 6).",
+        description=(
+            "Single claimant's standard minimum guarantee today (reg 6). Later "
+            "years raise it with prices, as the State Pension."
+        ),
     )
     paths_screened: int = 0
     share_of_paths_indicated: float = Field(
@@ -269,16 +284,17 @@ class UKPensionCreditScreen(BaseModel):
     median_annual_amount_by_age: list[float] = Field(
         default=[],
         description=(
-            "Median annual guarantee credit among paths indicated at each "
-            "age (0 when none), pro rata in the year the qualifying age falls."
+            "Median annual guarantee credit in today's money among paths "
+            "indicated at each age (0 when none), pro rata in the year the "
+            "qualifying age falls."
         ),
     )
     median_annual_amount: float = Field(
         default=0.0,
         description=(
-            "Median guarantee credit across every path-year with credit "
-            "indicated, at its full-year rate (the qualifying year is not "
-            "pro rata here); 0 when none."
+            "Median guarantee credit in today's money across every path-year "
+            "with credit indicated, at its full-year rate (the qualifying year "
+            "is not pro rata here); 0 when none."
         ),
     )
     first_age_indicated: int | None = Field(

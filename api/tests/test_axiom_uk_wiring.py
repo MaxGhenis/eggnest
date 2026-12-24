@@ -32,10 +32,11 @@ from eggnest.tax_uk import (
 WEEKLY_GUARANTEE = 238.0
 
 
-def fake_screen(*, year, weekly_income, capital):
+def fake_screen(*, year, weekly_income, capital, guarantee_growth):
     """Pure-Python stand-in for the engine: reg 15(6) and s.2 by hand."""
     tariff = np.ceil(np.maximum(np.asarray(capital) - 10_000.0, 0.0) / 500.0)
-    credit = np.maximum(WEEKLY_GUARANTEE - (np.asarray(weekly_income) + tariff), 0)
+    guarantee = WEEKLY_GUARANTEE * guarantee_growth
+    credit = np.maximum(guarantee - (np.asarray(weekly_income) + tariff), 0)
     return {
         "weekly_deemed_income": tariff,
         "annual_amount": credit * 52.0,
@@ -231,6 +232,8 @@ def _years(birth, ages, weekly_income, capital, alive=None):
             alive=alive,
             weekly_income=np.asarray(weekly_income, dtype=float),
             capital=np.asarray(capital, dtype=float),
+            start_prices=np.ones(n),
+            uprating=np.ones(n),
         )
         for age in ages
     ]

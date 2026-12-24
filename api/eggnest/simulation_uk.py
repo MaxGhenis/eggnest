@@ -27,6 +27,11 @@ Each simulated year, per path:
    reinvest inside the wrapper); the GIA earns price growth, because its
    dividends are paid out as taxable cash in step 2.
 
+The inputs are in today's money, which is what the first year uses. From the second
+year on, real spending follows each path's prices. The State Pension rises with
+them too, and so do the tax limits after the last tax year the law sets them for.
+Neither falls when prices do.
+
 Paths keep simulating after death so the strict-horizon measures can ignore
 mortality; mortality only decides which years count toward ``success_rate``.
 """
@@ -54,13 +59,16 @@ from .state_pension_age import (
     PENSION_CREDIT_QUALIFYING_AGE_URL,
     anniversary,
     assumed_birth_date,
+    deferral_increase,
     pension_credit_qualifying_date,
     share_of_period_from,
     state_pension_age_citation,
+    state_pension_age_date,
     whole_months_between,
 )
 from .state_pension_age import SCHEDULE_URL as SPA_SCHEDULE_URL
 from .tax_uk import (
+    LAST_SET_LIMITS_YEAR,
     UKYearInputs,
     UKYearResults,
     get_uk_tax_calculator,
@@ -142,9 +150,14 @@ class UKYearFlows:
     age: int
     sipp_open: bool  # old enough to draw the SIPP this year
     alive: np.ndarray
+    start_prices: np.ndarray  # at the start of the year, with 1 in the first
+    uprating: np.ndarray  # rises with prices since the first year, falls left out
     spending_target: np.ndarray
     employment_income: np.ndarray
     state_pension: np.ndarray
+    # A year of the State Pension the person has, or could have by claiming when
+    # the year starts, whether or not they are old enough yet.
+    state_pension_claimable: np.ndarray
     gia_dividends: np.ndarray
     gia_start: np.ndarray
     isa_start: np.ndarray
@@ -311,6 +324,7 @@ class _YearTax:
     dividends: np.ndarray
     employment: np.ndarray
     birth_date: date | None = None
+    limit_growth: np.ndarray | None = None  # see UKYearInputs
 
     def __call__(
         self, taxable_sipp: np.ndarray, idx: np.ndarray | None = None
@@ -327,6 +341,9 @@ class _YearTax:
                 employment_income=self.employment[sel],
                 region=self.region,
                 birth_date=self.birth_date,
+                limit_growth=(
+                    None if self.limit_growth is None else self.limit_growth[sel]
+                ),
             )
         )
 
@@ -348,6 +365,7 @@ class _YearBudget:
     spending_target: np.ndarray
     employment: np.ndarray
     state_pension: np.ndarray
+    state_pension_claimable: np.ndarray
     gia_dividends: np.ndarray
     contributions: np.ndarray  # SIPP and ISA together
     contribution_sipp: np.ndarray
@@ -489,6 +507,28 @@ def _sipp_open(birth_date: date, age: int) -> bool:
     return age >= minimum_pension_age_on(anniversary(birth_date, age))
 
 
+def _state_pension_claim(
+    inputs: UKSimulationInput, birth_date: date, today: date
+) -> tuple[date, date]:
+    """The days the person reaches State Pension age and claims the State Pension,
+    which is payable from the later of that day and the claim age's birthday."""
+    reached = state_pension_age_date(birth_date, inputs.gender)
+    if inputs.state_pension_start_age is None:
+        return reached, reached
+    return reached, max(
+        reached, anniversary(birth_date, inputs.state_pension_start_age)
+    )
+
+
+def _at_year_starts(growth: np.ndarray) -> np.ndarray:
+    """Yearly growth factors, compounded up to the start of each year: 1 for the
+    first year."""
+    return np.cumprod(
+        np.hstack([np.ones((len(growth), 1)), growth[:, :-1]]),
+        axis=1,
+    )
+
+
 def _iterate_years(
     inputs: UKSimulationInput,
     rng: np.random.Generator,
@@ -550,46 +590,75 @@ def _iterate_years(
         horizon_failure_year=np.full(n_sims, -1),
         sipp_locked_shortfall=np.zeros(n_sims, dtype=bool),
     )
-    cumulative_inflation = np.cumprod(1.0 + inflation_paths, axis=1)
+    start_prices = _at_year_starts(1.0 + inflation_paths)
+    # The State Pension and the tax limits rise with prices and never fall. The law
+    # only ever orders an increase in the pension (Social Security Administration
+    # Act 1992 s.150A(2)), and only a rise in prices moves the limits (ITA 2007
+    # ss.21(1), 57(2)). s.150A sets the pension's floor by earnings, for which the
+    # simulator has no series, so it takes prices.
+    uprating = _at_year_starts(np.maximum(1.0 + inflation_paths, 1.0))
+    pension_age_date, claim_date = _state_pension_claim(inputs, birth_date, today)
     zeros = np.zeros(n_sims)
+
+    def state_pension_rate(claimed: date) -> float:
+        """A year's State Pension in today's money, claimed on this day. One claimed
+        before today is in payment, and the input is what it pays."""
+        increase = (
+            deferral_increase(pension_age_date, claimed) if claimed >= today else 0.0
+        )
+        return inputs.state_pension_annual * (1.0 + increase)
 
     def budget_for(year_idx: int, gia: np.ndarray) -> _YearBudget:
         """The year's budget for paths that open it with ``gia`` in the GIA."""
         age = inputs.current_age + year_idx
         spending_target = inputs.annual_spending * (
-            cumulative_inflation[:, year_idx]
+            start_prices[:, year_idx]
             if inputs.spending_mode == "real"
             else np.ones(n_sims)
         )
         # Employment income per path (zero past retirement_age enforced in
         # sample_earnings_paths). Stochastic trajectories diverge across sims.
         employment = earnings_paths[:, year_idx]
-        # State Pension only from state_pension_start_age
-        sp_val = (
-            float(inputs.state_pension_annual)
-            if age >= inputs.state_pension_start_age
-            else 0.0
+        # The State Pension is paid from the claim, which can come part way
+        # through a year when State Pension age does.
+        year_start = anniversary(birth_date, age)
+        state_pension = (
+            uprating[:, year_idx]
+            * state_pension_rate(claim_date)
+            * share_of_period_from(
+                year_start, anniversary(birth_date, age + 1), claim_date
+            )
         )
-        state_pension = np.full(n_sims, sp_val)
+        state_pension_claimable = uprating[:, year_idx] * state_pension_rate(
+            min(claim_date, max(year_start, pension_age_date))
+        )
         # GIA dividends are paid out as taxable cash on the opening balance.
         gia_dividends = gia * div_yield[:, year_idx]
         # Contributions: savings_rate of gross pay goes into the SIPP and
         # ISA. The money comes out of pay, so it is not available to spend.
         contributions = employment * inputs.savings_rate
+        year = start_year + year_idx
+        last_set = max(LAST_SET_LIMITS_YEAR - start_year, 0)
         tax_for = _YearTax(
             calculator=tax_calculator,
             age=age,
-            year=start_year + year_idx,
+            year=year,
             region=inputs.region,
             state_pension=state_pension,
             dividends=gia_dividends,
             employment=employment,
             birth_date=birth_date,
+            limit_growth=(
+                uprating[:, year_idx] / uprating[:, last_set]
+                if year_idx > last_set
+                else None
+            ),
         )
         return _YearBudget(
             spending_target=spending_target,
             employment=employment,
             state_pension=state_pension,
+            state_pension_claimable=state_pension_claimable,
             gia_dividends=gia_dividends,
             contributions=contributions,
             contribution_sipp=contributions * inputs.sipp_contribution_share,
@@ -725,9 +794,12 @@ def _iterate_years(
             age=age,
             sipp_open=sipp_open,
             alive=alive,
+            start_prices=start_prices[:, year_idx],
+            uprating=uprating[:, year_idx],
             spending_target=spending_target,
             employment_income=budget.employment,
             state_pension=budget.state_pension,
+            state_pension_claimable=budget.state_pension_claimable,
             gia_dividends=gia_dividends,
             gia_start=gia_start,
             isa_start=isa_start,
@@ -866,6 +938,8 @@ class _PensionCreditYear:
     alive: np.ndarray
     weekly_income: np.ndarray  # before income deemed from capital
     capital: np.ndarray  # ISA + GIA at the start of the year
+    start_prices: np.ndarray
+    uprating: np.ndarray
 
 
 def _pension_credit_sample(n_sims: int) -> np.ndarray:
@@ -873,9 +947,7 @@ def _pension_credit_sample(n_sims: int) -> np.ndarray:
     return np.unique(np.linspace(0, n_sims - 1, count).round().astype(int))
 
 
-def _pension_credit_year(
-    flows: UKYearFlows, sample: np.ndarray, state_pension_entitlement: float
-) -> _PensionCreditYear:
+def _pension_credit_year(flows: UKYearFlows, sample: np.ndarray) -> _PensionCreditYear:
     """The income and capital State Pension Credit would count.
 
     Income (SPC Act 2002 ss.15-16; SI 2002/1792): State Pension in full,
@@ -898,7 +970,7 @@ def _pension_credit_year(
         0.0,
     )
     counted = (
-        np.maximum(flows.state_pension[sample], state_pension_entitlement)
+        np.maximum(flows.state_pension[sample], flows.state_pension_claimable[sample])
         + flows.withdrawal_sipp[sample]
         + earnings
         - flows.total_tax[sample]
@@ -908,6 +980,8 @@ def _pension_credit_year(
         alive=flows.alive[sample],
         weekly_income=np.maximum(counted, 0.0) / 52.0,
         capital=flows.isa_start[sample] + flows.gia_start[sample],
+        start_prices=flows.start_prices[sample],
+        uprating=flows.uprating[sample],
     )
 
 
@@ -972,6 +1046,7 @@ def _pension_credit_screen(
             year=today.year,
             weekly_income=np.concatenate([year.weekly_income for year, _ in screened]),
             capital=np.concatenate([year.capital for year, _ in screened]),
+            guarantee_growth=np.concatenate([year.uprating for year, _ in screened]),
         )
         full_year = np.asarray(screen["annual_amount"], dtype=float).reshape(
             len(screened), n_paths
@@ -988,6 +1063,8 @@ def _pension_credit_screen(
         logger.warning("Pension Credit screen skipped: %r", exc)
         return None
 
+    # In today's money, like the inputs.
+    full_year = full_year / np.array([year.start_prices for year, _ in screened])
     alive = np.array([year.alive for year, _ in screened])
     share = np.array([share for _, share in screened])[:, None]
     amounts = full_year * share * alive
@@ -1125,11 +1202,7 @@ def run_uk_simulation_with_progress(
     calculator = tax_calculator or get_uk_tax_calculator()
     for breakdown, state, flows, sy in _iterate_years(inputs, rng, calculator, today):
         year_idx = flows.year_index
-        pension_credit_years.append(
-            _pension_credit_year(
-                flows, pension_credit_sample, inputs.state_pension_annual
-            )
-        )
+        pension_credit_years.append(_pension_credit_year(flows, pension_credit_sample))
         year_breakdown.append(breakdown)
         portfolio_over_time[:, year_idx] = flows.portfolio_end
         tax_over_time[:, year_idx] = flows.total_tax

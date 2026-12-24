@@ -11,7 +11,8 @@
 # taxable income. The engine still supplies every rate that isn't here.
 #
 # `from` is the year a tax year starts in (2027 is 2027/28). An entry holds until
-# the next one, and the last holds for good. `status` is one of:
+# the next one. Limits stop at 2030/31, and tax_uk.py raises later years' with
+# prices, as the law raises the Personal Allowance. `status` is one of:
 #   law        in force for those years
 #   announced  government policy that is not yet law
 #   proposed   in a draft budget that the Scottish Parliament hasn't voted on
