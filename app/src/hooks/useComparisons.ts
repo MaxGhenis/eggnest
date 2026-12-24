@@ -93,7 +93,11 @@ function getResultIdentityToken(result: unknown): string {
 export function useComparisons(deps: ComparisonDeps): UseComparisonsReturn {
   const { params, spouse, annuity, portfolioMode, holdings, withdrawalStrategy, result } = deps;
 
-  const [selectedCompareStates, setSelectedCompareStates] = useState<string[]>([]);
+  const [pickedStates, setPickedStates] = useState<string[]>([]);
+  // A state picked for an earlier plan can be this plan's own.
+  const selectedCompareStates = useMemo(
+    () => pickedStates.filter(s => s !== params.state), [pickedStates, params.state],
+  );
   const [birthYear, setBirthYear] = useState<number>(1960);
   const [piaMonthly, setPiaMonthly] = useState<number>(2000);
 
@@ -131,12 +135,12 @@ export function useComparisons(deps: ComparisonDeps): UseComparisonsReturn {
   }, [result, params.state, getFullParams, startStates]);
 
   const toggleCompareState = useCallback((state: string) => {
-    setSelectedCompareStates(prev =>
-      prev.includes(state)
-        ? prev.filter(s => s !== state)
-        : prev.length < 5 ? [...prev, state] : prev
+    setPickedStates(
+      selectedCompareStates.includes(state)
+        ? selectedCompareStates.filter(s => s !== state)
+        : selectedCompareStates.length < 5 ? [...selectedCompareStates, state] : selectedCompareStates
     );
-  }, []);
+  }, [selectedCompareStates]);
 
   const { start: startSSTiming } = ssTiming;
   const handleCompareSSTimings = useCallback(async () => {

@@ -2,6 +2,8 @@ import { useState, useCallback, useEffect, useRef } from "react";
 import {
   runSimulationWithProgress,
   compareAnnuity,
+  isSimulationResult,
+  NetworkError,
   type SimulationInput,
   type SimulationResult,
   type YearProgressSummary,
@@ -14,6 +16,7 @@ import {
   buildFullParams,
   type AnnuityComparisonResult,
 } from "../lib/simulatorUtils";
+import { DEFAULT_SPOUSE } from "../lib/constants";
 import type { PortfolioMode, WithdrawalStrategy } from "./usePortfolio";
 
 export interface SimulationProgress {
@@ -24,16 +27,47 @@ export interface SimulationProgress {
   yearSummary?: YearProgressSummary | null;
 }
 
+/** Everything on the form that a simulation is made from. */
+export interface SimulationInputs {
+  params: SimulationInput;
+  spouse: SpouseInput;
+  annuity: AnnuityInput;
+  portfolioMode: PortfolioMode;
+  holdings: Holding[];
+  withdrawalStrategy: WithdrawalStrategy;
+}
+
+/** A finished run. Its parts are kept together, so none can be shown with another run's. */
+interface FinishedRun {
+  result: SimulationResult;
+  annuityResult: AnnuityComparisonResult | null;
+  inputs: SimulationInputs;
+}
+
+/** The same text for the same simulation, whatever order the fields come in. */
+function inputsKey({ params, spouse, annuity, portfolioMode, holdings, withdrawalStrategy }: SimulationInputs): string {
+  return JSON.stringify(
+    buildFullParams(params, spouse, annuity, portfolioMode, holdings, withdrawalStrategy),
+    (_, value: unknown) => value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : value,
+  );
+}
+
 export interface UseSimulationReturn {
   result: SimulationResult | null;
   annuityResult: AnnuityComparisonResult | null;
+  /** The inputs that produced `result`. The form may have changed since. */
+  inputs: SimulationInputs | null;
   isLoading: boolean;
   error: unknown;
   progress: SimulationProgress;
   selectedYearIndex: number | null;
   setSelectedYearIndex: React.Dispatch<React.SetStateAction<number | null>>;
   setError: React.Dispatch<React.SetStateAction<unknown>>;
-  setResult: React.Dispatch<React.SetStateAction<SimulationResult | null>>;
+  /** Stops a run made from other inputs than these, which are on the form now. */
+  stopOutdatedRun: (current: SimulationInputs) => void;
+  /** Both answer whether the run ended by itself, with a result or an error, and wasn't stopped. */
   handleSimulate: (
     params: SimulationInput,
     spouse: SpouseInput,
@@ -41,7 +75,7 @@ export interface UseSimulationReturn {
     portfolioMode: PortfolioMode,
     holdings: Holding[],
     withdrawalStrategy: WithdrawalStrategy,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   handleSimulateWithParams: (
     simParams: SimulationInput,
     simSpouse: SpouseInput | undefined,
@@ -49,12 +83,11 @@ export interface UseSimulationReturn {
     portfolioMode: PortfolioMode,
     holdings: Holding[],
     withdrawalStrategy: WithdrawalStrategy,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
 }
 
 export function useSimulation(): UseSimulationReturn {
-  const [result, setResult] = useState<SimulationResult | null>(null);
-  const [annuityResult, setAnnuityResult] = useState<AnnuityComparisonResult | null>(null);
+  const [finished, setFinished] = useState<FinishedRun | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [progress, setProgress] = useState<SimulationProgress>({ currentYear: 0, totalYears: 0 });
@@ -63,26 +96,41 @@ export function useSimulation(): UseSimulationReturn {
   // Each run owns an AbortController; starting a new run cancels the previous
   // one so a slow earlier run can never overwrite a newer result, and
   // unmounting cancels whatever is in flight.
-  const runControllerRef = useRef<AbortController | null>(null);
+  const runRef = useRef<{ controller: AbortController; key: string } | null>(null);
 
   useEffect(() => {
-    return () => runControllerRef.current?.abort();
+    return () => runRef.current?.controller.abort();
   }, []);
 
-  const beginRun = useCallback((): AbortController => {
-    runControllerRef.current?.abort();
+  const beginRun = useCallback((inputs: SimulationInputs): AbortController => {
+    runRef.current?.controller.abort();
     const controller = new AbortController();
-    runControllerRef.current = controller;
+    runRef.current = { controller, key: inputsKey(inputs) };
     return controller;
+  }, []);
+
+  const stopOutdatedRun = useCallback((current: SimulationInputs) => {
+    const run = runRef.current;
+    if (!run || run.key === inputsKey(current)) return;
+    runRef.current = null;
+    run.controller.abort();
+    setIsLoading(false);
   }, []);
 
   /** Run the simulation (with annuity comparison when configured). */
   const executeRun = useCallback(async (
     fullParams: SimulationInput,
-    annuity: AnnuityInput,
+    inputs: SimulationInputs,
     controller: AbortController,
   ) => {
     const { signal } = controller;
+    const { annuity } = inputs;
+    const finish = (result: SimulationResult, annuityResult: AnnuityComparisonResult | null) => {
+      if (!isSimulationResult(result)) {
+        throw new NetworkError("We couldn't reach the calculation service. Please try again.");
+      }
+      setFinished({ result, annuityResult, inputs });
+    };
 
     if (fullParams.has_annuity && annuity.monthly_payment > 0) {
       // Annuity comparison doesn't support streaming yet, use regular API
@@ -94,8 +142,7 @@ export function useSimulation(): UseSimulationReturn {
         signal,
       );
       if (signal.aborted) return;
-      setResult(comparison.simulation_result);
-      setAnnuityResult(comparison);
+      finish(comparison.simulation_result, comparison);
       return;
     }
 
@@ -110,9 +157,12 @@ export function useSimulation(): UseSimulationReturn {
           yearSummary: event.year_summary,
         });
       } else if (event.type === "complete") {
-        setResult(event.result);
+        finish(event.result, null);
+        return;
       }
     }
+    // The connection closed before the end, without an error.
+    if (!signal.aborted) throw new NetworkError("We lost contact with the server while your simulation was running.");
   }, []);
 
   /** Update the browser URL to reflect current simulation params (for sharing). */
@@ -130,28 +180,30 @@ export function useSimulation(): UseSimulationReturn {
     holdings: Holding[],
     withdrawalStrategy: WithdrawalStrategy,
   ) => {
-    const controller = beginRun();
+    const inputs: SimulationInputs = {
+      params, spouse: spouse ?? DEFAULT_SPOUSE, annuity, portfolioMode, holdings, withdrawalStrategy,
+    };
+    const controller = beginRun(inputs);
     setIsLoading(true);
     setError(null);
-    setAnnuityResult(null);
     setProgress({ currentYear: 0, totalYears: params.max_age - params.current_age });
 
     try {
       const fullParams = buildFullParams(params, spouse, annuity, portfolioMode, holdings, withdrawalStrategy);
-      await executeRun(fullParams, annuity, controller);
+      await executeRun(fullParams, inputs, controller);
       if (!controller.signal.aborted) {
         updateUrlForSharing(params, spouse);
       }
     } catch (err) {
       if (!controller.signal.aborted) {
         setError(err);
-        setResult(null);
-      }
-    } finally {
-      if (!controller.signal.aborted) {
-        setIsLoading(false);
+        setFinished(null);
       }
     }
+    if (controller.signal.aborted) return false;
+    runRef.current = null;
+    setIsLoading(false);
+    return true;
   }, [beginRun, executeRun]);
 
   const handleSimulate = useCallback(async (
@@ -163,7 +215,7 @@ export function useSimulation(): UseSimulationReturn {
     withdrawalStrategy: WithdrawalStrategy,
   ) => {
     const resolvedSpouse = params.has_spouse ? spouse : undefined;
-    await runSimulationFlow(params, resolvedSpouse, annuity, portfolioMode, holdings, withdrawalStrategy);
+    return runSimulationFlow(params, resolvedSpouse, annuity, portfolioMode, holdings, withdrawalStrategy);
   }, [runSimulationFlow]);
 
   const handleSimulateWithParams = useCallback(async (
@@ -174,19 +226,20 @@ export function useSimulation(): UseSimulationReturn {
     holdings: Holding[],
     withdrawalStrategy: WithdrawalStrategy,
   ) => {
-    await runSimulationFlow(simParams, simSpouse, annuity, portfolioMode, holdings, withdrawalStrategy);
+    return runSimulationFlow(simParams, simSpouse, annuity, portfolioMode, holdings, withdrawalStrategy);
   }, [runSimulationFlow]);
 
   return {
-    result,
-    annuityResult,
+    result: finished?.result ?? null,
+    annuityResult: finished?.annuityResult ?? null,
+    inputs: finished?.inputs ?? null,
     isLoading,
     error,
     progress,
     selectedYearIndex,
     setSelectedYearIndex,
     setError,
-    setResult,
+    stopOutdatedRun,
     handleSimulate,
     handleSimulateWithParams,
   };

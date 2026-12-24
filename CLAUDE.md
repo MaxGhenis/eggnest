@@ -133,6 +133,8 @@ eggnest/
 - `runSimulation()` - Standard POST request
 - `runSimulationWithProgress()` - AsyncGenerator for SSE events
 - TypeScript interfaces mirror Pydantic models
+- Read a background job with `fetchJob`, which counts any answer that isn't that job's status as lost contact. One clock covers the submit and the polling
+- A result is shown only with the inputs that produced it: on the results page read `simulation.inputs`, never the form's `params`. `stopOutdatedRun` stops a run when the form changes
 
 ## Conventions
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, useCallback, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from "react";
 import type { SimulationInput, SpouseInput, AnnuityInput } from "../lib/api";
 import { useSimulation, type UseSimulationReturn } from "../hooks/useSimulation";
 import type { PortfolioMode, WithdrawalStrategy } from "../hooks/usePortfolio";
@@ -78,24 +78,32 @@ export function SimulationProvider({ children, portfolioMode, holdings, withdraw
 
   const simulation = useSimulation();
 
+  // Whatever changed the form (a saved scenario, an example, an edit), the run
+  // under way no longer answers it.
+  const { stopOutdatedRun } = simulation;
+  useEffect(() => {
+    stopOutdatedRun({ params, spouse, annuity, portfolioMode, holdings, withdrawalStrategy });
+  }, [stopOutdatedRun, params, spouse, annuity, portfolioMode, holdings, withdrawalStrategy]);
+
   const updateParam = useCallback(<K extends keyof SimulationInput>(key: K, value: SimulationInput[K]) => {
     setParams((prev) => ({ ...prev, [key]: value }));
   }, []);
 
   const handleSimulate = useCallback(async () => {
-    await simulation.handleSimulate(
+    const ended = await simulation.handleSimulate(
       params, spouse, annuity,
       portfolioMode, holdings, withdrawalStrategy,
     );
-    setShowWizard(false);
+    // After a stopped run the form stays: it holds what stopped it.
+    if (ended) setShowWizard(false);
   }, [params, spouse, annuity, portfolioMode, holdings, withdrawalStrategy, simulation]);
 
   const handleSimulateWithParams = useCallback(async (simParams: SimulationInput, simSpouse?: SpouseInput) => {
-    await simulation.handleSimulateWithParams(
+    const ended = await simulation.handleSimulateWithParams(
       simParams, simSpouse, annuity,
       portfolioMode, holdings, withdrawalStrategy,
     );
-    setShowWizard(false);
+    if (ended) setShowWizard(false);
   }, [annuity, portfolioMode, holdings, withdrawalStrategy, simulation]);
 
   const loadPersona = useCallback((persona: Persona, runImmediately: boolean = false) => {
@@ -107,10 +115,12 @@ export function SimulationProvider({ children, portfolioMode, holdings, withdraw
     }
   }, [handleSimulateWithParams]);
 
+  const { inputs: shownInputs } = simulation;
   const runWhatIfScenario = useCallback((modifier: Partial<SimulationInput>) => {
-    setParams((prev) => ({ ...prev, ...modifier }));
+    // The panel offers changes to the plan it shows.
+    setParams((prev) => ({ ...(shownInputs?.params ?? prev), ...modifier }));
     setShowWizard(true);
-  }, []);
+  }, [shownInputs]);
 
   return (
     <SimulationContext.Provider value={{

@@ -32,11 +32,13 @@ interface ResultsPanelProps {
 const sectionCls = "section-card";
 
 export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
-  const { params, annuity, simulation } = useSimulationContext();
+  const { simulation } = useSimulationContext();
   const comparisons = useComparisonContext();
   const scenarios = useScenarioContext();
 
   const result = simulation.result!;
+  // The inputs behind this result, never the form's, which may have changed.
+  const { params, annuity } = simulation.inputs!;
   const hasTenYearHorizon = result.percentile_paths.p50.length > 10;
   const { annuityResult, selectedYearIndex, setSelectedYearIndex } = simulation;
 
@@ -152,7 +154,7 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
         </div>
       )}
 
-      <WhatIfScenarios params={params} onWhatIf={onWhatIf} />
+      <WhatIfScenarios params={params} hasAccountList={comparisons.hasAccountList} onWhatIf={onWhatIf} />
       <NextStepsCTA hasAnnuity={params.has_annuity} />
     </div>
   );
@@ -353,7 +355,7 @@ function ScenarioIcon({ icon: Component }: { icon: Icon }) {
   return <Component size={20} stroke={1.75} />;
 }
 
-function WhatIfScenarios({ params, onWhatIf }: { params: SimulationInput; onWhatIf: (mod: Partial<SimulationInput>) => void }) {
+function WhatIfScenarios({ params, hasAccountList, onWhatIf }: { params: SimulationInput; hasAccountList: boolean; onWhatIf: (mod: Partial<SimulationInput>) => void }) {
   return (
     <div className={sectionCls}>
       <h3 className="text-lg font-semibold">Explore scenarios</h3>
@@ -364,7 +366,8 @@ function WhatIfScenarios({ params, onWhatIf }: { params: SimulationInput; onWhat
           { label: "Spend 10% more", value: `${formatCurrency(Math.round(params.annual_spending * 1.1))}/yr`, icon: IconArrowUp, mod: { annual_spending: Math.round(params.annual_spending * 1.1) } },
           { label: "10% more savings", value: formatCurrency(Math.round((params.initial_capital ?? 0) * 1.1)), icon: IconPigMoney, mod: { initial_capital: Math.round((params.initial_capital ?? 0) * 1.1) } },
           ...(params.social_security_start_age < 70 ? [{ label: "Delay SS to 70", value: "+24% benefit", icon: IconClock, mod: { social_security_start_age: 70 } }] : []),
-        ].map(({ label, value, icon, mod }) => (
+        ].filter(({ mod }) => !(hasAccountList && "initial_capital" in mod)) // A list of accounts replaces that total.
+          .map(({ label, value, icon, mod }) => (
           <button key={label}
             className="flex flex-col items-center gap-2 rounded-[var(--radius-md)] border border-[var(--color-border-light)] bg-[var(--color-bg-card)] p-4 text-center transition-all hover:border-[var(--color-primary-200)] hover:shadow-[var(--shadow-md)] hover:-translate-y-0.5"
             onClick={() => onWhatIf(mod)}>

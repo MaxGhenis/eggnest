@@ -23,14 +23,20 @@ const result = {
   year_breakdown: [], initial_withdrawal_rate: 4, prob_10_year_failure: 0,
 } as SimulationResult;
 
-const simulation = { result, annuityResult: null, selectedYearIndex: null, setSelectedYearIndex: vi.fn() };
-const context = { params, annuity: {} as AnnuityInput, simulation };
+const annuity = {} as AnnuityInput;
+const simulation = {
+  result, inputs: { params, annuity }, annuityResult: null, selectedYearIndex: null, setSelectedYearIndex: vi.fn(),
+};
+// The form is on another plan than the result, which nothing here may use.
+const context = {
+  params: { ...params, state: "NY", current_age: 30, max_age: 99 }, annuity: { guarantee_years: 99 }, simulation,
+};
 
 vi.mock("../../contexts/SimulationContext", () => ({ useSimulationContext: () => context }));
 vi.mock("../../contexts/ScenarioContext", () => ({ useScenarioContext: () => ({}) }));
 vi.mock("../../contexts/ComparisonContext", () => ({
   useComparisonContext: () => useComparisons({
-    params, spouse: {} as SpouseInput, annuity: context.annuity, portfolioMode: "simple",
+    params, spouse: {} as SpouseInput, annuity, portfolioMode: "simple",
     holdings: [], withdrawalStrategy: "taxable_first", result,
   }),
 }));
