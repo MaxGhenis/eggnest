@@ -1488,6 +1488,43 @@ describe("inputProblem", () => {
     expect(inputProblem({ ...EXAMPLE_INPUTS, cash_savings: 100_000_000 })).toBeNull();
   });
 
+  it("caps the year's income with the draw at $25 million, as the API does", () => {
+    const tooMuch =
+      "We can’t work out a year with more than $25 million of income, counting withdrawals, Roth conversions and the draw. Enter less.";
+    const base: USDrawdownYearInput = {
+      ...EXAMPLE_INPUTS,
+      you: { ...NEW_SPOUSE, traditional_balance: 100_000_000, roth_balance: 100_000_000 },
+      taxable_interest: 0,
+      tax_exempt_interest: 0,
+      dividends: 0,
+      taxable_balance: 100_000_000,
+      cash_savings: 100_000_000,
+      taxable_gain_share: 0.5,
+      draw_amount: 0,
+    };
+    const problem = (changes: Partial<USDrawdownYearInput>) => inputProblem({ ...base, ...changes });
+    for (const draw_source of ["traditional", "roth"] as const) {
+      expect(problem({ draw_source, draw_amount: 25_000_000 })).toBeNull();
+      expect(problem({ draw_source, draw_amount: 25_000_000.01 })).toBe(tooMuch);
+    }
+    // A sale counts its gain, and a cash draw counts nothing.
+    expect(problem({ draw_source: "taxable", draw_amount: 50_000_000 })).toBeNull();
+    expect(problem({ draw_source: "taxable", draw_amount: 50_000_000.02 })).toBe(tooMuch);
+    expect(problem({ draw_source: "cash", draw_amount: 100_000_000 })).toBeNull();
+    for (const field of [
+      "social_security",
+      "pension_income",
+      "government_pension_income",
+      "earnings",
+      "other_traditional_withdrawals",
+      "roth_conversion",
+    ] as const) {
+      const you = { ...base.you, [field]: 24_999_999.99 };
+      expect(problem({ you, dividends: 0.01 })).toBeNull();
+      expect(problem({ you, dividends: 0.02 })).toBe(tooMuch);
+    }
+  });
+
   it("refuses withdrawals and conversions beyond the traditional balance, as the API does", () => {
     const you = {
       ...EXAMPLE_INPUTS.you,
@@ -1517,7 +1554,8 @@ describe("inputProblem", () => {
     // page said a $10,000.30 balance couldn't cover them.
     const tooMuch =
       "Your other traditional withdrawals and Roth conversion add up to more than your traditional balance. Enter a balance that covers them.";
-    const cents = fc.integer({ min: 0, max: 5_000_000_000 });
+    // Together with the example's income, within the $25 million limit.
+    const cents = fc.integer({ min: 0, max: 1_200_000_000 });
     fc.assert(
       fc.property(cents, cents, fc.integer({ min: -1, max: 1 }), (other, conversion, spare) => {
         const balance = other + conversion + spare;

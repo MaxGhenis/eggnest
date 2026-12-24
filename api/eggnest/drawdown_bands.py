@@ -39,11 +39,19 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-Series = list[tuple[np.ndarray, float]]
+# Each series' values at the draws, and how far it can stray from a straight
+# line: one figure for every draw, or one each.
+Tolerance = float | np.ndarray
+Series = list[tuple[np.ndarray, Tolerance]]
 CENT = 0.01
 
 # A change of rate smaller than this is no change.
 KINK_MIN_RATE_CHANGE = 0.005
+
+
+def _at(tolerance: Tolerance, part: slice) -> Tolerance:
+    """The tolerance at a slice of the draws."""
+    return tolerance[part] if isinstance(tolerance, np.ndarray) else tolerance
 
 
 def band_breaks(draws: np.ndarray, series: Series) -> list[int]:
@@ -62,7 +70,8 @@ def band_breaks(draws: np.ndarray, series: Series) -> list[int]:
         split, worst = None, 1.0
         for values, tolerance in series:
             chord = values[low] + share * (values[high] - values[low])
-            excess = np.abs(values[low + 1 : high] - chord) / tolerance
+            inside = slice(low + 1, high)
+            excess = np.abs(values[inside] - chord) / _at(tolerance, inside)
             at = int(np.argmax(excess))
             if excess[at] > worst:
                 split, worst = low + 1 + at, float(excess[at])
@@ -106,7 +115,7 @@ def crossing_point(
 
 
 def _fits(
-    draws: np.ndarray, values: np.ndarray, span: tuple[int, int], tolerance: float
+    draws: np.ndarray, values: np.ndarray, span: tuple[int, int], tolerance: Tolerance
 ) -> bool:
     """Whether the line through a span's ends passes within ``tolerance`` of
     every point between them."""
@@ -115,13 +124,14 @@ def _fits(
         return True
     share = (draws[low + 1 : high] - draws[low]) / (draws[high] - draws[low])
     chord = values[low] + share * (values[high] - values[low])
-    return bool(np.all(np.abs(values[low + 1 : high] - chord) <= tolerance))
+    inside = slice(low + 1, high)
+    return bool(np.all(np.abs(values[inside] - chord) <= _at(tolerance, inside)))
 
 
 def _line_span(
     draws: np.ndarray,
     values: np.ndarray,
-    tolerance: float,
+    tolerance: Tolerance,
     span: tuple[int, int],
     gap_above: bool,
 ) -> tuple[int, int]:
@@ -553,7 +563,10 @@ def edges_between_jumps(
                 float(edge)
                 for edge in band_edges(
                     draws[part],
-                    [(values[part], tolerance) for values, tolerance in series],
+                    [
+                        (values[part], _at(tolerance, part))
+                        for values, tolerance in series
+                    ],
                     min_width=min_width,
                 )
             )

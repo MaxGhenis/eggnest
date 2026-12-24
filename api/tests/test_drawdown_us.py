@@ -43,7 +43,7 @@ Invariants held for every input:
   (the US twin of the UK's 93f5753). Tested on the stand-in with Medicare's
   five lines for one person born 1955 in Texas with no income but $0 or
   $24,000 of Social Security, drawing whole cents from a balance of whole
-  cents in each source, up to the $100 million the inputs allow, and on a
+  cents in each source, up to the largest the inputs allow, and on a
   stand-in whose run needs a third evaluation. CI's profile runs four pinned
   households and 20 drawn ones; without the rounding, the four pinned and 6
   of the drawn (3 traditional, 2 Roth, 1 taxable, no cash) ask for a draw
@@ -179,6 +179,7 @@ from eggnest.drawdown_us import (
     CALIFORNIA_SNAP_SENTENCE,
     MSP_LIMITS,
     NEXT_DRAW_STEP,
+    _band_series,
     _Evaluated,
     cash_income,
     cliff_intervals,
@@ -200,6 +201,7 @@ from eggnest.programs import list_programs
 from eggnest.us_year_engine import (
     USYearArrays,
     build_situation,
+    entered_market_income,
     latest_year_in_every_file,
     own_savings,
     rule_changes,
@@ -1426,7 +1428,8 @@ def test_two_medicare_lines_in_one_interval_keep_their_own_steps():
     pension=st.floats(0.0, 60_000.0),
     social_security=st.sampled_from([0.0, 30_000.0, 60_000.0]),
     joint=st.booleans(),
-    balance=st.sampled_from([1_000_000.0, 4_000_000.0, 12_000_000.0, 30_000_000.0]),
+    # With both incomes, the largest is within the $25 million a year can total.
+    balance=st.sampled_from([1_000_000.0, 4_000_000.0, 12_000_000.0, 24_800_000.0]),
 )
 def test_each_medicare_marker_carries_its_own_lines_step(
     pension, social_security, joint, balance
@@ -1789,7 +1792,8 @@ _DIVISOR_TENTHS = {73: 265, 74: 255, 75: 246, 80: 202, 90: 122, 100: 64, 120: 20
 
 @given(
     age=st.sampled_from(sorted(_DIVISOR_TENTHS)),
-    balance=st.integers(0, 10_000_000_000),
+    # With $20,000 of wages, within the $25 million income can total.
+    balance=st.integers(0, 2_498_000_000),
     data=st.data(),
 )
 def test_whatever_conversion_we_accept_leaves_enough_for_the_minimum(
@@ -1964,9 +1968,9 @@ def test_the_reviewers_cent_amounts_are_accepted(balance, other, conversion, lef
 @st.composite
 def _traditional_cents(draw):
     """A traditional balance, other withdrawals and a conversion in whole
-    cents, up to $100 million, the withdrawals and conversion within the
-    balance and, half the time, taking all of it."""
-    balance = draw(st.integers(0, 10_000_000_000))
+    cents, up to the $25 million a year's income can total, the withdrawals
+    and conversion within the balance and, half the time, taking all of it."""
+    balance = draw(st.integers(0, 2_500_000_000))
     other = draw(st.integers(0, balance))
     conversion = draw(
         st.one_of(st.just(balance - other), st.integers(0, balance - other))
@@ -2043,6 +2047,90 @@ def test_a_conversion_moves_money_and_loses_none(figures, roth):
         )
 
     assert held("traditional") + held("roth") + other == balance + roth
+
+
+INCOME_FIELDS = (
+    "social_security",
+    "pension_income",
+    "government_pension_income",
+    "earnings",
+    "other_traditional_withdrawals",
+    "roth_conversion",
+)
+
+
+@given(
+    income=st.lists(st.integers(0, 330_000_000), min_size=12, max_size=12),
+    invested=st.lists(st.integers(0, 330_000_000), min_size=3, max_size=3),
+    over=st.integers(-2, 2),
+    source=st.sampled_from(["traditional", "roth", "taxable", "cash"]),
+)
+def test_income_with_the_draw_is_capped_at_25_million(income, invested, over, source):
+    """PolicyEngine's 32-bit floats are too coarse above it. The draw makes up
+    what is left of the $25 million, ``over`` cents more or less. A sale counts
+    its gain, half here, so it can be twice as large; a cash draw counts nothing,
+    so other income is all that is capped."""
+    limit = 2_500_000_000
+    other = sum(income) + sum(invested)
+    counted = max(limit - other + over, 0)
+    draw_cents = {"taxable": 2 * counted, "cash": 3_000_000_000}.get(source, counted)
+    accepted = other + (0 if source == "cash" else counted) <= limit
+
+    def person(amounts):
+        return {
+            "birth_year": 1960,
+            # Room for a conversion past the required minimum, and for the draw.
+            "traditional_balance": 100_000_000.0,
+            "roth_balance": 100_000_000.0,
+            **{
+                field: _from_cents(value)
+                for field, value in zip(INCOME_FIELDS, amounts, strict=True)
+            },
+        }
+
+    household = {
+        "filing_status": "married_filing_jointly",
+        "you": person(income[:6]),
+        "spouse": person(income[6:]),
+        "taxable_interest": _from_cents(invested[0]),
+        "tax_exempt_interest": _from_cents(invested[1]),
+        "dividends": _from_cents(invested[2]),
+        "taxable_balance": 100_000_000.0,
+        "cash_savings": 100_000_000.0,
+        "taxable_gain_share": 0.5,
+        "draw_source": source,
+        "draw_amount": _from_cents(draw_cents),
+    }
+    if accepted:
+        inputs = _inputs(**household)
+        # The sweep reaches past the draw, but not to where floats are $4 apart.
+        top = sweep_draws(inputs)[-1:]
+        assert entered_market_income(inputs, top)[0] < 2**25
+    else:
+        with pytest.raises(ValidationError, match=r"more than \$25,000,000"):
+            _inputs(**household)
+
+
+def test_band_tolerances_grow_only_where_floats_are_a_dollar_apart():
+    """Each draw goes by the income at that draw, so the largest income of the
+    sweep sets nothing for the draws below it. test_drawdown_us_policyengine.py
+    shows what the tolerances do to PolicyEngine-US's own rounding."""
+    sweep = [
+        (0.0, 2.0, 1.0),
+        (1_000_000.0, 2.0, 1.0),
+        (2.0**23 - 0.5, 2.0, 1.0),  # the last float before they are $1 apart
+        (2.0**23, 4.0, 2.0),
+        (2.0**24, 8.0, 4.0),
+        (31_250_000.0, 8.0, 4.0),  # the most the sweep reaches
+    ]
+    income, tax, other_income = (list(column) for column in zip(*sweep, strict=True))
+    evaluated = _series(np.arange(float(len(sweep))), np.zeros(len(sweep)))
+    evaluated.medicare_income = np.array(income)
+    tolerances = [
+        np.broadcast_to(tolerance, len(sweep)).tolist()
+        for _, tolerance in _band_series(evaluated)
+    ]
+    assert tolerances == [tax, [15.0] * len(sweep), other_income, other_income]
 
 
 def test_next_1000_stops_at_the_end_of_the_account():
@@ -2221,9 +2309,9 @@ def test_a_third_run_adds_its_draw_to_the_rows_once():
 def cent_draws(draw):
     """A draw of whole cents from a balance of whole cents, in each source:
     a balance up to $1,000, up to $500,000, or up to the $100 million the
-    inputs allow, and a draw anywhere in it or over $200,000, where the
-    sweep's top is 125% of the draw (the whole balance when it holds $200,000
-    or less).
+    inputs allow, and a draw anywhere in it, up to $24.97 million, or over
+    $200,000, where the sweep's top is 125% of the draw (the whole balance when
+    it holds $200,000 or less).
     A taxable draw's gain share of 0.37 puts the draws where Medicare income
     reaches a line between cents."""
     balance = draw(
@@ -2233,10 +2321,10 @@ def cent_draws(draw):
             st.integers(0, 10_000_000_000),
         )
     )
+    # With $24,000 of Social Security, within the $25 million income can total.
+    most = min(balance, 2_497_000_000)
     amount = draw(
-        st.one_of(
-            st.integers(0, balance), st.integers(min(balance, 20_000_001), balance)
-        )
+        st.one_of(st.integers(0, most), st.integers(min(most, 20_000_001), most))
     )
     source = draw(st.sampled_from(["traditional", "roth", "taxable", "cash"]))
     you = {
