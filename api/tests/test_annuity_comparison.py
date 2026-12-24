@@ -134,9 +134,11 @@ def test_both_sides_match_separate_runs(tax_calls, overrides):
     np.testing.assert_array_equal(net_withdrawn, without._net_withdrawn)
     assert result != portfolio_result
 
-    # One tax call a year covers both plans.
+    # One tax call a year covers both plans. Paths with the same income share a
+    # row, so once households die there are fewer rows than the 400 paths.
     assert len(together) <= 15
-    assert set(together) == {400}
+    assert max(together) <= 400
+    assert together[-1] < 400
 
 
 @PLANS

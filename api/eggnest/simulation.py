@@ -771,23 +771,32 @@ def run_together(simulators: list[MonteCarloSimulator]) -> list[SimulationResult
             raise ValueError("Plans run together must need tax in the same years")
 
         requests = [request for _, request in events]
-        joined = {}
+        shared, columns = {}, {}
         for name, value in requests[0].items():
             values = [request[name] for request in requests]
             if isinstance(value, np.ndarray):
-                joined[name] = np.concatenate(values)
+                columns[name] = np.concatenate(values)
             elif all(other == value for other in values):
-                joined[name] = value
+                shared[name] = value
             else:
                 raise ValueError(f"Plans run together must share one {name}")
-        taxes = simulators[0].tax_calc.calculate_batch_taxes(**joined)
-        ends = np.cumsum([len(r["capital_gains_array"]) for r in requests])[:-1]
-        split = {
-            name: np.split(np.asarray(value), ends) for name, value in taxes.items()
-        }
+
+        # Many paths have the same income, such as every one where the
+        # household has died. PolicyEngine sees each combination once.
+        _, first, which = np.unique(
+            np.column_stack(list(columns.values())),
+            axis=0,
+            return_index=True,
+            return_inverse=True,
+        )
+        taxes = simulators[0].tax_calc.calculate_batch_taxes(
+            **shared, **{name: column[first] for name, column in columns.items()}
+        )
+        sizes = [len(request["capital_gains_array"]) for request in requests]
+        paths = np.split(which.reshape(-1), np.cumsum(sizes)[:-1])
         replies = [
-            {name: pieces[i] for name, pieces in split.items()}
-            for i in range(len(requests))
+            {name: np.asarray(value)[rows] for name, value in taxes.items()}
+            for rows in paths
         ]
 
 
