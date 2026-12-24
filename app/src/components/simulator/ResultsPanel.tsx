@@ -335,7 +335,7 @@ export function TaxSummary({ result, state }: { result: SimulationResult; state:
         </p>
       )}
       <p className="mt-3 text-xs text-[var(--color-text-light)]">
-        PolicyEngine-US works out federal and {state} income tax, and the payroll taxes taken from wages. All of a stock fund&apos;s dividends get the lower qualified rates, which understates tax a little. We count every dollar you take from a taxable account as a gain, which overstates it.
+        PolicyEngine-US works out federal and {state}{" "}income tax, and the payroll taxes taken from wages. All of a stock fund&apos;s dividends get the lower qualified rates, which understates tax a little. We count every dollar you take from a taxable account as a gain, which overstates it.
       </p>
     </div>
   );
