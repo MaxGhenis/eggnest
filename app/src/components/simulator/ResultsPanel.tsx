@@ -105,7 +105,7 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
       </div>
 
       <p className="text-xs text-[var(--color-text-muted)]">
-        Spending and Social Security rise {formatPercent(ASSUMED_INFLATION)} a year with inflation. Pensions and annuity payments don&apos;t. Balances are in future dollars, so they buy less than the same amount today.
+        Spending and Social Security rise {formatPercent(ASSUMED_INFLATION)}{" "}a year with inflation. Pensions and annuity payments don&apos;t. Balances are in future dollars, so they buy less than the same amount today.
       </p>
 
       {/* Portfolio chart */}
