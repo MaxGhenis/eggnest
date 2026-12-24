@@ -12,6 +12,7 @@ from eggnest.constants import (
     FILING_STATUS_PE_SITUATION,
     STATE_FIPS,
 )
+from eggnest.deep_stack import deep_stack
 
 
 class MonteCarloDataset(Dataset):
@@ -162,6 +163,7 @@ class TaxCalculator:
             calc_year=calc_year,
         )
 
+    @deep_stack
     def _calculate_batch_taxes_with_situation(
         self,
         capital_gains_array: np.ndarray,
@@ -264,6 +266,7 @@ def _filing_status_for_situation(filing_status: str) -> str:
 class DatasetTaxCalculator(TaxCalculator):
     """Legacy HDF5 dataset tax path kept for debugging and comparisons."""
 
+    @deep_stack
     def calculate_batch_taxes(
         self,
         capital_gains_array: np.ndarray,
