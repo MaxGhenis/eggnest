@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["release-two--all"]
+        req: ["release-final--expected"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
