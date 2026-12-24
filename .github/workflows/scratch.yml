@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["us-update--r3-old"]
+        req: ["api-limits--d-api", "api-limits--d-old"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
