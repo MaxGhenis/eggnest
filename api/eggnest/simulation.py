@@ -13,6 +13,10 @@ from .tax import TaxCalculator
 # Base year for calendar year calculations
 START_YEAR = datetime.now().year
 
+# One cent, less room for float error: $30,000 - $29,999.99 is a trillionth
+# of a dollar under 0.01. The error stays far below this for any household.
+ONE_CENT = 0.01 - 1e-6
+
 
 def _display_progress_year(raw_year: float, total_years: int) -> int:
     """Convert fractional internal progress into a human-readable year number."""
@@ -316,6 +320,10 @@ class MonteCarloSimulator:
                         primary_alive[:, year], p.annuity.monthly_payment * 12, 0
                     )
 
+            # A guarantee that outlives the household pays its estate, which is
+            # not household income.
+            annuity_income = np.where(alive, annuity_income, 0.0)
+
             # Portfolio dividend income
             if self.tracker:
                 # Only taxable-account dividends are distributed as cash;
@@ -434,7 +442,7 @@ class MonteCarloSimulator:
             # started with nothing fails once it needs a portfolio, as it
             # would with a single cent. A smaller need is rounding: incomes
             # that add up to spending can miss it by a trillionth of a dollar.
-            needed = net_need + estimated_taxes >= 0.01
+            needed = net_need + estimated_taxes >= ONE_CENT
             depleted = alive & (new_value <= 0) & ((current_value > 0) | needed)
             depleted_mask = depleted & (failure_year > year)
             failure_year[depleted_mask] = year + 1
@@ -447,11 +455,7 @@ class MonteCarloSimulator:
             yearly_ss[:, year] = ss_income
             yearly_pension[:, year] = pension_total
             yearly_dividends[:, year] = dividends
-            yearly_annuity[:, year] = (
-                np.broadcast_to(annuity_income, n_sims)
-                if isinstance(annuity_income, np.ndarray)
-                else annuity_income
-            )
+            yearly_annuity[:, year] = annuity_income
             yearly_withdrawal[:, year] = gross_withdrawal
             yearly_federal_tax[:, year] = np.asarray(
                 tax_results["federal_income_tax"]
