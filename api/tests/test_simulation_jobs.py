@@ -31,6 +31,13 @@ class MemorySnapshotStore:
         with self._lock:
             self._data[key] = value
 
+    def put_if_absent(self, key: str, value: dict) -> bool:
+        with self._lock:
+            if key in self._data:
+                return False
+            self._data[key] = value
+            return True
+
     def get(self, key: str) -> dict | None:
         with self._lock:
             return self._data.get(key)
@@ -629,7 +636,7 @@ def test_a_lost_worker_ends_its_job_as_failed(kind, status, silent_for, ends):
     assert (data.completed_at is not None) == ends
     assert bool(data.error) == ends
     # Stored, so another container gives the same answer.
-    assert store.get(key)["status"] == data.status
+    assert _manager_with_external_runner(kind, store, 3600, 100).get(job_id) == data
 
 
 @pytest.mark.parametrize("kind", ["core", "simulation"])
@@ -639,7 +646,8 @@ def test_a_worker_heard_from_just_in_time_is_not_failed(kind):
     class WakingStore(MemorySnapshotStore):
         def get(self, key):
             snapshot = super().get(key)
-            self.put(key, {**snapshot, "updated_at": _iso(datetime.now(UTC))})
+            if snapshot is not None:
+                self.put(key, {**snapshot, "updated_at": _iso(datetime.now(UTC))})
             return snapshot
 
     store = WakingStore()
@@ -651,7 +659,7 @@ def test_a_worker_heard_from_just_in_time_is_not_failed(kind):
     store.put(key, {**store.get(key), "status": "running", "updated_at": then})
 
     assert manager.get(job_id).status == "running"
-    assert store.get(key)["status"] == "running"
+    assert {stored["status"] for _, stored in store.items()} == {"running"}
 
 
 @pytest.mark.parametrize("kind", ["core", "simulation"])
@@ -675,9 +683,18 @@ def test_a_late_worker_leaves_a_failed_job_alone(kind):
     assert manager.get(job_id) == told
 
 
+def _submitted_job(store) -> tuple[SimulationJobManager, str]:
+    """A queued job that only the test's own worker will run."""
+    manager = _manager_with_external_runner("simulation", store, 3600, 100)
+    manager.set_external_runner(lambda job_id, params: None)
+    return manager, _submit("simulation", manager).job_id
+
+
 def test_a_slow_worker_stops_once_its_job_has_ended(monkeypatch):
     """The job is given up on halfway; the worker stops at its next step."""
     store = MemorySnapshotStore()
+    manager, job_id = _submitted_job(store)
+    key = f"simulation:{job_id}"
     steps = []
 
     class SlowSimulator:
@@ -688,21 +705,21 @@ def test_a_slow_worker_stops_once_its_job_has_ended(monkeypatch):
             for year in range(1, 5):
                 steps.append(year)
                 if year == 2:
-                    snapshot = store.get("simulation:slow")
-                    store.put("simulation:slow", {**snapshot, "status": "failed"})
+                    store.put(key, {**store.get(key), "status": "failed"})
                 yield {"type": "progress", "year": year, "total_years": 4}
 
     monkeypatch.setattr("eggnest.simulation_jobs.MonteCarloSimulator", SlowSimulator)
 
-    run_simulation_job_to_store("slow", small_input(), store)
+    run_simulation_job_to_store(job_id, small_input(), store)
 
     assert steps == [1, 2]
-    assert store.get("simulation:slow")["status"] == "failed"
+    assert manager.get(job_id).status == "failed"
 
 
 def test_a_worker_with_a_long_silent_step_keeps_reporting(monkeypatch):
     """The step outlasts several heartbeats without reporting progress."""
     store = MemorySnapshotStore()
+    manager, job_id = _submitted_job(store)
     monkeypatch.setattr("eggnest.simulation_jobs.WORKER_HEARTBEAT_SECONDS", 0.02)
     beats = set()
 
@@ -713,27 +730,31 @@ def test_a_worker_with_a_long_silent_step_keeps_reporting(monkeypatch):
         def run_with_progress(self):
             deadline = time.monotonic() + 10
             while len(beats) < 3 and time.monotonic() < deadline:
-                beats.add(store.get("simulation:silent")["updated_at"])
+                beats.add(store.get(f"simulation:{job_id}")["updated_at"])
                 time.sleep(0.005)
             raise ValueError("Cannot simulate this")
             yield
 
     monkeypatch.setattr("eggnest.simulation_jobs.MonteCarloSimulator", SilentSimulator)
 
-    run_simulation_job_to_store("silent", small_input(), store)
+    run_simulation_job_to_store(job_id, small_input(), store)
 
     assert len(beats) == 3
-    ended = store.get("simulation:silent")
-    assert ended["status"] == "failed"
-    assert ended["error"] == "Cannot simulate this"
+    ended = manager.get(job_id)
+    assert ended.status == "failed"
+    assert ended.error == "Cannot simulate this"
+    left = store.items()
     time.sleep(0.1)
-    assert store.get("simulation:silent") == ended
+    assert store.items() == left
+    assert manager.get(job_id) == ended
 
 
 def test_an_interrupted_worker_leaves_its_job_to_the_restart(monkeypatch):
     """Modal restarts a preempted input elsewhere, so an interrupt is not a
     failure: the next attempt carries the job to its end."""
     store = MemorySnapshotStore()
+    manager, job_id = _submitted_job(store)
+    key = f"simulation:{job_id}"
 
     class InterruptedSimulator:
         def __init__(self, params):
@@ -749,13 +770,13 @@ def test_an_interrupted_worker_leaves_its_job_to_the_restart(monkeypatch):
         )
         patch.setattr("eggnest.simulation_jobs.WORKER_HEARTBEAT_SECONDS", 0.02)
         with pytest.raises(KeyboardInterrupt):
-            run_simulation_job_to_store("moved", small_input(), store)
+            run_simulation_job_to_store(job_id, small_input(), store)
         # A heartbeat that went on would hide that nobody is working.
         time.sleep(0.05)
-        left = store.get("simulation:moved")
+        left = store.get(key)
         time.sleep(0.2)
-        assert store.get("simulation:moved") == left
+        assert store.get(key) == left
     assert left["status"] == "running"
 
-    run_simulation_job_to_store("moved", small_input(), store)
-    assert store.get("simulation:moved")["status"] == "succeeded"
+    run_simulation_job_to_store(job_id, small_input(), store)
+    assert manager.get(job_id).status == "succeeded"

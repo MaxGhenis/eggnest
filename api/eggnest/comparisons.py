@@ -36,6 +36,10 @@ from .simulation import MonteCarloSimulator
 from .ss_timing import calculate_adjusted_benefit, get_full_retirement_age
 
 
+class ComparisonNotPossible(ValueError):
+    """The inputs are valid, but this comparison would say nothing about them."""
+
+
 @dataclass(frozen=True)
 class OptionComparison:
     """A comparison that runs one simulation per option.
@@ -178,6 +182,14 @@ def _combine_ss_timing(
 def _allocation_options(
     comparison: AllocationInput,
 ) -> list[tuple[str | int | float, SimulationInput]]:
+    if comparison.base_input.holdings:
+        # The simulator takes each holding's own fund and ignores
+        # stock_allocation, so every row would be the same portfolio.
+        raise ComparisonNotPossible(
+            "Stock and bond mixes can't be compared for a list of accounts, "
+            "because each account already has its own fund. Enter one portfolio "
+            "total instead to compare mixes."
+        )
     return [
         (stocks, comparison.base_input.model_copy(update={"stock_allocation": stocks}))
         for stocks in sorted(comparison.allocations)

@@ -147,6 +147,10 @@ class ModalDictJobSnapshotStore:
     def put(self, key: str, value: dict) -> None:
         self._dict.put(key, value)
 
+    def put_if_absent(self, key: str, value: dict) -> bool:
+        # One step on Modal's side: of several containers, one gets True.
+        return self._dict.put(key, value, skip_if_exists=True)
+
     def get(self, key: str) -> dict | None:
         return self._dict.get(key)
 
@@ -188,8 +192,10 @@ def run_simulation_job_worker(job_id: str, params_payload: dict):
     )
 
 
-# Comparisons start a worker per option. Their own container cap bounds what
-# they can cost and keeps them from holding up run_simulation_job_worker.
+# Comparisons start a worker per option. This container cap is the hard bound on
+# what they can cost, as the limits in eggnest/comparison_jobs.py can be passed
+# by requests that arrive together. It also keeps comparisons from holding up
+# run_simulation_job_worker.
 @app.function(
     image=image,
     cpu=4.0,

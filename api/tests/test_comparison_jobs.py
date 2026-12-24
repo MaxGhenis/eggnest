@@ -8,7 +8,7 @@ deliver its result late.
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from threading import Barrier, Event, current_thread
+from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
@@ -19,7 +19,6 @@ import main
 from eggnest import simulation_jobs
 from eggnest.comparison_jobs import (
     OPTION_PREFIX,
-    RECENT_KEY,
     ComparisonJobManager,
     ComparisonLimitReached,
 )
@@ -42,6 +41,7 @@ from eggnest.simulation_jobs import (
     InMemorySnapshotStore,
     run_simulation_job_to_store,
 )
+from tests.job_doubles import Clock, StagedStore
 
 STATE_TAXES = {"CA": 90_000, "TX": 55_000, "FL": 58_000}
 
@@ -297,7 +297,7 @@ def test_options_queued_in_this_process_wait_as_long_as_they_need():
 
 def test_a_repeated_submit_starts_nothing_new(manager, workers):
     first = compare_states(manager, ["TX", "FL"])
-    again = compare_states(manager, ["TX", "FL"], caller="5.6.7.8")
+    again = compare_states(manager, ["TX", "FL"])
     assert again.job_id == first.job_id
     assert len(workers.spawned) == 3
 
@@ -311,13 +311,30 @@ def test_a_repeated_submit_starts_nothing_new(manager, workers):
     assert compare_states(manager, ["TX"]).job_id != first.job_id
 
 
+def test_visitors_do_not_share_a_comparison(manager, workers):
+    first = compare_states(manager, ["TX", "FL"])
+    other = compare_states(manager, ["TX", "FL"], caller="5.6.7.8")
+
+    assert other.job_id != first.job_id
+    assert len(workers.spawned) == 6
+    assert compare_states(manager, ["TX", "FL"]).job_id == first.job_id
+
+
 def test_a_comparison_that_lost_an_option_can_run_again(manager, workers):
-    first = compare_states(manager, ["NV"])
+    """But only once its other options have ended."""
+    first = compare_states(manager, ["NV", "TX"])
+    workers.run(workers.job_for("NV"))
+    assert option_states(manager.get(first.job_id))["NV"] == "failed"
+    assert compare_states(manager, ["NV", "TX"]).job_id == first.job_id
+    assert len(workers.spawned) == 3
+
     for worker_job in list(workers.spawned):
         workers.run(worker_job)
     assert manager.get(first.job_id).status == "partial"
 
-    assert compare_states(manager, ["NV"]).job_id != first.job_id
+    second = compare_states(manager, ["NV", "TX"])
+    assert second.job_id != first.job_id
+    assert compare_states(manager, ["NV", "TX"]).job_id == second.job_id
 
 
 def test_a_repeated_option_runs_once(manager, workers):
@@ -340,7 +357,20 @@ def test_a_caller_is_limited_until_one_finishes(workers):
 
     for worker_job in first_jobs:
         workers.run(worker_job)
-    assert compare_states(manager, ["WA"]).status == "queued"
+
+    # Six different ones arrive together, and one place is free.
+    together = Barrier(6)
+
+    def submit(state):
+        together.wait()
+        try:
+            return compare_states(manager, [state]).status
+        except ComparisonLimitReached:
+            return None
+
+    with ThreadPoolExecutor(6) as pool:
+        statuses = list(pool.map(submit, ["WA", "NH", "TN", "SD", "WY", "OR"]))
+    assert sorted(filter(None, statuses)) == ["queued"]
 
 
 def test_all_callers_together_are_limited(workers):
@@ -421,28 +451,6 @@ def test_a_comparison_added_while_another_starts_is_kept(workers):
             compare_states(b, ["AK"], caller=caller)
 
 
-def test_a_comparison_added_while_limits_are_checked_is_kept(workers, monkeypatch):
-    """Before refusing, a container asks which comparisons have ended, which
-    takes a read per option. Another container takes a submit meanwhile."""
-    a, b = (make_manager(workers.store, max_active_per_caller=1) for _ in range(2))
-    a.set_external_runner(workers.spawn)
-    b.set_external_runner(workers.spawn)
-    compare_states(a, ["TX"], caller="a")
-    is_finished = a._is_finished
-    meanwhile = []
-
-    def is_finished_while_b_submits(job_id):
-        if not meanwhile:
-            meanwhile.append(compare_states(b, ["FL"], caller="b").job_id)
-        return is_finished(job_id)
-
-    monkeypatch.setattr(a, "_is_finished", is_finished_while_b_submits)
-    with pytest.raises(ComparisonLimitReached):
-        compare_states(a, ["AK"], caller="a")
-
-    assert compare_states(b, ["FL"], caller="b").job_id == meanwhile[0]
-
-
 def test_the_store_keeps_no_paths_and_no_address(manager, workers):
     compare_states(manager, ["TX"], caller="203.0.113.7")
     for worker_job in workers.spawned:
@@ -454,117 +462,349 @@ def test_the_store_keeps_no_paths_and_no_address(manager, workers):
     assert "203.0.113.7" not in repr(workers.store.items())
 
 
-def test_an_expired_comparison_is_gone(manager, workers):
+# === Two containers, one of them stopped at any point ===
+
+
+class Containers:
+    """Two API containers over one store, and the workers they start."""
+
+    def __init__(self, **limits):
+        self.store = StagedStore()
+        self.workers = Workers(self.store)
+        self.a = make_manager(self.store, **limits)
+        self.b = make_manager(self.store, **limits)
+        self.a.set_external_runner(self.workers.spawn)
+        self.b.set_external_runner(self.workers.spawn)
+
+    def entries(self) -> list[dict]:
+        return [v for k, v in self.store.data.items() if k.startswith("comparison:")]
+
+
+def at_every_step(make, act, meanwhile):
+    """Run ``act`` once for each of its store operations, with ``meanwhile``
+    happening just before that operation, and yield the state after each."""
+    step = 0
+    while True:
+        containers = make()
+        containers.store.stop_at_step(step, lambda c=containers: meanwhile(c))
+        act(containers)
+        if containers.store.stops_left:
+            assert step >= 3, "the action used the store less than expected"
+            return
+        yield containers
+        step += 1
+
+
+@pytest.mark.parametrize("earlier", [None, "failed"])
+@pytest.mark.parametrize("hour_ends", [False, True])
+def test_two_containers_start_a_repeat_once(monkeypatch, earlier, hour_ends):
+    """Whatever the first container is doing when the second gets the same
+    request, also when both replace a comparison that failed, and when the
+    hour that names the claims ends between the two."""
+    start = datetime(2026, 12, 24, 11, 59, 59, tzinfo=UTC)
+    clock = Clock(monkeypatch, start)
+    ids = {}
+
+    def make():
+        clock.time = start - timedelta(seconds=60)
+        containers = Containers()
+        if earlier:
+            compare_states(containers.a, ["NV"])
+            for worker_job in list(containers.workers.spawned):
+                containers.workers.run(worker_job)
+            containers.workers.spawned.clear()
+        clock.time = start
+        return containers
+
+    def submit(name, containers):
+        manager = getattr(containers, name)
+        ids[name] = compare_states(manager, ["NV"]).job_id
+
+    def meanwhile(containers):
+        if hour_ends:
+            clock.move(2)
+        submit("b", containers)
+
+    for containers in at_every_step(make, lambda c: submit("a", c), meanwhile):
+        assert ids["a"] == ids["b"]
+        assert len(containers.workers.spawned) == 2
+        # The one that came second left nothing behind.
+        started = [
+            entry
+            for entry in containers.entries()
+            if {option["job_id"] for option in entry["options"]}
+            == set(containers.workers.spawned)
+        ]
+        assert [entry["job_id"] for entry in started] == [ids["a"]]
+        assert len(containers.entries()) == (2 if earlier else 1)
+        assert compare_states(containers.b, ["NV"]).job_id == ids["a"]
+        assert len(containers.workers.spawned) == 2
+
+
+def test_two_containers_lose_no_comparison():
+    """Each takes a different comparison at the same time. Both can be read,
+    both count toward the limits, and a repeat of either finds it."""
+    ids = {}
+
+    def submit(name, state, containers):
+        ids[name] = compare_states(getattr(containers, name), [state]).job_id
+
+    for containers in at_every_step(
+        lambda: Containers(max_active_per_caller=2),
+        lambda c: submit("a", "TX", c),
+        lambda c: submit("b", "FL", c),
+    ):
+        for manager in (containers.a, containers.b):
+            assert manager.get(ids["a"]).status == "queued"
+            assert manager.get(ids["b"]).status == "queued"
+            assert compare_states(manager, ["TX"]).job_id == ids["a"]
+            assert compare_states(manager, ["FL"]).job_id == ids["b"]
+            with pytest.raises(ComparisonLimitReached, match="already have 2"):
+                compare_states(manager, ["AK"])
+        assert len(containers.workers.spawned) == 4
+
+
+def test_a_sweep_takes_only_what_is_old(monkeypatch):
+    """One container is sweeping when the other takes a repeat of the
+    comparison being swept."""
+    clock = Clock(monkeypatch)
+    new = []
+
+    def make():
+        containers = Containers()
+        compare_states(containers.a, ["TX"])
+        for worker_job in list(containers.workers.spawned):
+            containers.workers.run(worker_job)
+        containers.workers.spawned.clear()
+        clock.move(3601)
+        return containers
+
+    def meanwhile(containers):
+        new.append(compare_states(containers.b, ["TX"]).job_id)
+
+    for containers in at_every_step(make, lambda c: c.a.sweep(), meanwhile):
+        assert [entry["job_id"] for entry in containers.entries()] == new[-1:]
+        assert containers.a.get(new[-1]).status == "queued"
+        assert compare_states(containers.a, ["TX"]).job_id == new[-1]
+        assert len(containers.workers.spawned) == 2
+
+
+def test_a_retried_write_does_not_look_like_a_rival():
+    """The store carried out the first try of a write, whose answer was lost,
+    so the second try reports that the key was there."""
+
+    class RetryingStore(StagedStore):
+        retried = 0
+
+        def put_if_absent(self, key, value):
+            if super().put_if_absent(key, value):
+                self.retried += 1
+            return False
+
+    workers = Workers(RetryingStore())
+    manager = make_manager(workers.store)
+    manager.set_external_runner(workers.spawn)
+
     job_id = compare_states(manager, ["TX"]).job_id
-    key = f"comparison:{job_id}"
-    hour_ago = (datetime.now(UTC) - timedelta(seconds=3601)).isoformat()
-    workers.store.put(key, {**workers.store.get(key), "updated_at": hour_ago})
-    manager._last_sweep = None
+    for worker_job in list(workers.spawned):
+        workers.run(worker_job)
 
+    assert workers.store.retried > 0
+    assert manager.get(job_id).status == "succeeded"
+    assert compare_states(manager, ["TX"]).job_id == job_id
+    assert len(workers.spawned) == 2
+
+
+def test_a_submitter_that_dies_leaves_a_comparison_that_ends(monkeypatch):
+    """The container stops after claiming the comparison and before starting
+    its workers. A repeat waits with it, and starts a new one once it failed."""
+    clock = Clock(monkeypatch)
+    containers = Containers(max_active_per_caller=1)
+
+    def die(job_id, params):
+        raise KeyboardInterrupt
+
+    containers.a.set_external_runner(die)
+    with pytest.raises(KeyboardInterrupt):
+        compare_states(containers.a, ["TX"])
+
+    left = compare_states(containers.b, ["TX"])
+    assert left.status == "queued"
+    assert containers.workers.spawned == {}
+
+    clock.move(901)
+    ended = containers.b.get(left.job_id)
+    assert ended.status == "failed"
+    assert "waited too long" in ended.error
+    assert compare_states(containers.b, ["TX"]).job_id != left.job_id
+    assert len(containers.workers.spawned) == 2
+
+
+# === The deadline and the sweep ===
+
+
+def test_a_comparison_and_its_options_go_together(monkeypatch, workers):
+    """An hour after it was submitted, however late its options finished."""
+    clock = Clock(monkeypatch)
+    manager = make_manager(workers.store)
+    manager.set_external_runner(workers.spawn)
+    job_id = compare_states(manager, ["TX"]).job_id
+    clock.move(600)
+    for worker_job in list(workers.spawned):
+        workers.run(worker_job)
+
+    clock.move(2999)
+    status = manager.get(job_id)
+    assert status.status == "succeeded"
+    assert len(status.result.results) == 2
+
+    clock.move(2)
     assert manager.get(job_id) is None
-    assert workers.store.get(key) is None
+    # Out of sight at once, and deleted by the next sweep, a minute later.
+    clock.move(60)
+    assert manager.get(job_id) is None
+    assert not [k for k, _ in workers.store.items() if k.startswith(OPTION_PREFIX)]
 
 
-def make_older(store, seconds: float) -> None:
-    """Move every record in the store back in time."""
+def test_a_read_that_meets_the_deadline_reports_no_failure(monkeypatch):
+    """Whatever the read is doing when the hour ends and another container
+    deletes the comparison, it answers as before or says it is gone."""
+    clock = Clock(monkeypatch)
+    seen = []
 
-    def earlier(record: dict) -> dict:
-        moved = {}
-        for name, value in record.items():
-            if name in {"created_at", "updated_at", "completed_at"} and value:
-                then = datetime.fromisoformat(value.replace("Z", "+00:00"))
-                value = (then - timedelta(seconds=seconds)).isoformat()
-            moved[name] = value
-        return moved
+    def make():
+        containers = Containers()
+        containers.job_id = compare_states(containers.a, ["TX"]).job_id
+        for worker_job in containers.workers.spawned:
+            containers.workers.run(worker_job)
+        clock.move(3599)
+        containers.a.sweep()
+        return containers
 
-    for key, value in store.items():
-        if key == RECENT_KEY:
-            store.put(key, {name: earlier(entry) for name, entry in value.items()})
-        else:
-            store.put(key, earlier(value))
+    def meanwhile(containers):
+        clock.move(2)
+        containers.b.sweep()
+
+    def read(containers):
+        seen.append(containers.a.get(containers.job_id))
+
+    for _ in at_every_step(make, read, meanwhile):
+        assert seen[-1] is None or seen[-1].status == "succeeded"
+    assert None in seen
+
+
+def test_results_are_not_removed_to_make_room(manager, workers):
+    """Losing one option would change a comparison that has ended, so a new
+    one is refused instead."""
+    manager = make_manager(workers.store, max_option_records=5)
+    manager.set_external_runner(workers.spawn)
+    first = compare_states(manager, ["TX"]).job_id
+    second = compare_states(manager, ["FL", "AK"]).job_id
+    for worker_job in list(workers.spawned):
+        workers.run(worker_job)
+
+    with pytest.raises(ComparisonLimitReached, match="in the past hour"):
+        compare_states(manager, ["WA"])
+
+    assert manager.get(first).status == "succeeded"
+    assert manager.get(second).status == "succeeded"
 
 
 @pytest.mark.parametrize(
-    ("method", "path", "body"),
+    ("method", "path", "body", "code"),
     [
-        ("GET", "/simulate/jobs/unknown", None),
-        ("GET", "/core/jobs/unknown", None),
-        ("GET", "/comparison-jobs/unknown", None),
-        ("POST", "/simulate/jobs", base_input().model_dump(mode="json")),
+        ("GET", "/simulate/jobs/unknown", None, 404),
+        ("GET", "/core/jobs/unknown", None, 404),
+        ("GET", "/comparison-jobs/unknown", None, 404),
+        ("POST", "/simulate/jobs", base_input().model_dump_json(), 202),
         (
             "POST",
             "/core/jobs",
-            build_us_retirement_scenario(base_input()).model_dump(mode="json"),
+            build_us_retirement_scenario(base_input()).model_dump_json(),
+            202,
         ),
+        # Refused requests count as well.
+        ("POST", "/simulate/jobs", "{}", 422),
+        ("POST", "/simulate/jobs", "not JSON", 422),
+        (
+            "POST",
+            "/simulate/jobs",
+            base_input(n_simulations=100_000)
+            .model_copy(update={"n_simulations": 100_001})
+            .model_dump_json(),
+            None,
+        ),
+        ("POST", "/core/jobs", "{}", 422),
+        ("POST", "/compare-states/jobs", "{}", 422),
+        ("POST", "/compare-ss-timing/jobs", "{}", 422),
+        ("POST", "/compare-allocations/jobs", "{}", 422),
     ],
 )
-def test_any_job_request_deletes_comparisons_over_an_hour_old(
-    monkeypatch, workers, method, path, body
+def test_any_job_request_deletes_what_is_over_an_hour_old(
+    monkeypatch, workers, method, path, body, code
 ):
     """Inputs, results and hashed addresses go after an hour even if nobody
-    compares anything again."""
+    compares anything again. The one thing left is the claim, which holds only
+    a hash and an id, and it goes within the next hour."""
+    clock = Clock(monkeypatch, datetime(2026, 12, 24, 12, 30, tzinfo=UTC))
     store = workers.store
     manager = make_manager(store)
     manager.set_external_runner(workers.spawn)
     monkeypatch.setattr(main, "comparison_jobs", manager)
     for jobs in (main.simulation_jobs, main.core_jobs):
         monkeypatch.setattr(jobs, "_external_runner", lambda job_id, params: None)
+
+    def request():
+        response = TestClient(main.app).request(method, path, content=body)
+        assert response.status_code < 500
+        assert code in {None, response.status_code}
+
+    def stored(prefix=""):
+        return {
+            key
+            for key, _ in store.items()
+            if key.startswith(prefix) and not key.startswith("comparison-claim:")
+        }
+
     compare_states(manager, ["TX"])
-    workers.run(workers.job_for("TX"))
-    make_older(store, 1800)
+    clock.move(600)
+    for worker_job in list(workers.spawned):
+        workers.run(worker_job)
+    old = stored()
+    clock.move(1200)
     newer = compare_states(manager, ["FL"], caller="5.6.7.8").job_id
-    parent = f"comparison:{newer}"
-    options = {f"{OPTION_PREFIX}{o['job_id']}" for o in store.get(parent)["options"]}
+    both = stored()
 
-    # 59 minutes and 29 minutes old: nothing goes.
-    make_older(store, 1740)
-    before = {key for key, _ in store.items()}
-    _make_sweep_due(manager)
-    assert TestClient(main.app).request(method, path, json=body).status_code < 500
-    assert {key for key, _ in store.items()} == before
-    assert len(store.get(RECENT_KEY)) == 2
+    # 59 and 29 minutes old: nothing goes.
+    clock.move(1740)
+    request()
+    assert stored() == both
 
-    # 61 minutes and 31 minutes old: the older one goes.
-    make_older(store, 120)
-    _make_sweep_due(manager)
-    assert TestClient(main.app).request(method, path, json=body).status_code < 500
-    assert {key for key, _ in store.items()} == {parent, RECENT_KEY, *options}
-    assert [entry["job_id"] for entry in store.get(RECENT_KEY).values()] == [newer]
+    # 61 and 31 minutes old: the older one goes, all of it.
+    clock.move(120)
+    request()
+    assert stored() == both - old
+    assert f"comparison:{newer}" in stored()
+
+    clock.move(3600)
+    request()
+    assert stored() == set()
+    claims = dict(store.items())
+    assert all(set(v) == {"job_id", "created_at", "deadline"} for v in claims.values())
+    clock.move(3600)
+    request()
+    assert store.items() == []
 
 
-def _make_sweep_due(manager) -> None:
-    manager._last_sweep = None
-    manager._options._last_snapshot_sweep = None
+def test_a_failing_sweep_fails_no_request(monkeypatch):
+    class BrokenStore(StagedStore):
+        def items(self):
+            raise ConnectionError
 
+    manager = make_manager(BrokenStore())
+    monkeypatch.setattr(main, "comparison_jobs", manager)
 
-def test_a_sweep_does_not_undo_a_submit():
-    """The sweep has read the list and is about to write it when a submit
-    arrives; the submit waits its turn instead of being overwritten."""
-    about_to_write, submitted = Event(), Event()
-
-    class PausingStore(InMemorySnapshotStore):
-        def put(self, key, value):
-            if key == RECENT_KEY and current_thread().name.startswith("sweep"):
-                about_to_write.set()
-                submitted.wait(0.5)
-            super().put(key, value)
-
-    workers = Workers(PausingStore())
-    manager = make_manager(workers.store)
-    manager.set_external_runner(workers.spawn)
-    compare_states(manager, ["TX"])
-    make_older(workers.store, 3601)
-    _make_sweep_due(manager)
-
-    with ThreadPoolExecutor(1, thread_name_prefix="sweep") as pool:
-        sweep = pool.submit(manager.sweep)
-        assert about_to_write.wait(10)
-        job_id = compare_states(manager, ["FL"]).job_id
-        submitted.set()
-        sweep.result()
-
-    recent = workers.store.get(RECENT_KEY)
-    assert [entry["job_id"] for entry in recent.values()] == [job_id]
+    assert TestClient(main.app).get("/comparison-jobs/unknown").status_code == 404
 
 
 # === Any mix of option outcomes ===
@@ -710,6 +950,26 @@ def test_break_even_age_needs_age_62_in_the_comparison(client):
     rows = client.post("/compare-ss-timing", json=body).json()["results"]
 
     assert [row["breakeven_vs_62"] for row in rows] == [None, None]
+
+
+@pytest.mark.parametrize("path", ["/compare-allocations", "/compare-allocations/jobs"])
+def test_mixes_are_refused_for_a_list_of_accounts(client, path):
+    """Each account has its own fund, so the simulator ignores the mix and
+    every row would be the same portfolio."""
+    accounts = [{"account_type": "taxable", "fund": "vt", "balance": 100_000}]
+    body = AllocationInput(base_input=base_input(holdings=accounts)).model_dump(
+        mode="json"
+    )
+
+    response = client.post(path, json=body)
+
+    assert response.status_code == 422
+    assert "each account already has its own fund" in response.json()["detail"]
+    assert FakeSimulator.runs == []
+
+    # An empty list means one portfolio.
+    body["base_input"]["holdings"] = []
+    assert client.post(path, json=body).status_code < 300
 
 
 def test_paths_are_capped_as_in_the_synchronous_endpoint(client):

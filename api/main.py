@@ -1,13 +1,24 @@
 """Eggnest API - Main FastAPI application."""
 
 import json
+import logging
 import math
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import (
+    APIRouter,
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+)
+from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.routing import APIRoute
 from pydantic import ValidationError
 
 from eggnest.comparison_jobs import ComparisonJobManager, ComparisonLimitReached
@@ -15,6 +26,7 @@ from eggnest.comparisons import (
     ALLOCATION_COMPARISON,
     SS_TIMING_COMPARISON,
     STATE_COMPARISON,
+    ComparisonNotPossible,
     OptionComparison,
     compare_historical_cohorts,
     compare_withdrawal_strategies,
@@ -64,6 +76,8 @@ from eggnest.supabase_client import (
     save_simulation,
     verify_jwt,
 )
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="Eggnest API",
@@ -136,6 +150,40 @@ def configure_job_external_runners(
     comparison_jobs.set_external_runner(comparison_runner)
 
 
+def _sweep_jobs() -> None:
+    """Delete expired jobs of every kind.
+
+    Each of the three managers does so at most once a minute in this
+    container, however often it is asked.
+    """
+    for jobs in (simulation_jobs, core_jobs, comparison_jobs):
+        try:
+            jobs.sweep()
+        except Exception:
+            # Tidying up must not fail the request that happened to trigger it.
+            logger.exception("Sweeping expired jobs failed")
+
+
+class JobRoute(APIRoute):
+    """A job address: any request to it also deletes expired jobs.
+
+    This runs before the request is read, so requests that are then refused
+    sweep too.
+    """
+
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def sweep_then_handle(request: Request):
+            await run_in_threadpool(_sweep_jobs)
+            return await handle(request)
+
+        return sweep_then_handle
+
+
+job_routes = APIRouter(route_class=JobRoute)
+
+
 # CORS. The regex admits localhost (dev) and this project's Vercel preview
 # deployments only — not arbitrary *.vercel.app origins, which anyone can
 # create.
@@ -171,9 +219,13 @@ def _cap_comparison(params):
 def _run_comparison(comparison: OptionComparison, params):
     """Run every option in this request, one after another."""
     params = _cap_comparison(params)
+    try:
+        options = comparison.options(params)
+    except ComparisonNotPossible as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     rows = [
         comparison.row(params, option, MonteCarloSimulator(option_params).run())
-        for option, option_params in comparison.options(params)
+        for option, option_params in options
     ]
     return comparison.combine(params, rows)
 
@@ -187,6 +239,8 @@ def _submit_comparison(comparison: OptionComparison, params, request: Request):
         raise HTTPException(
             status_code=429, detail=str(exc), headers={"Retry-After": "60"}
         ) from exc
+    except ComparisonNotPossible as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=_first_message(exc)) from exc
 
@@ -286,13 +340,14 @@ async def run_simulation_stream(params: SimulationInput):
     )
 
 
-@app.post("/simulate/jobs", response_model=SimulationJobStatus, status_code=202)
+@job_routes.post("/simulate/jobs", response_model=SimulationJobStatus, status_code=202)
 def create_simulation_job(params: SimulationInput):
     """
     Start a simulation in the background and return a pollable job status.
 
     This is easier for browsers, CLIs, and AI agents to resume than a single
-    long-lived HTTP stream.
+    long-lived HTTP stream. The job and its result are gone one hour after this
+    request.
     """
     if params.n_simulations > settings.max_n_simulations:
         raise HTTPException(
@@ -300,14 +355,12 @@ def create_simulation_job(params: SimulationInput):
             detail=f"n_simulations cannot exceed {settings.max_n_simulations}",
         )
 
-    comparison_jobs.sweep()
     return simulation_jobs.submit(params)
 
 
-@app.get("/simulate/jobs/{job_id}", response_model=SimulationJobStatus)
+@job_routes.get("/simulate/jobs/{job_id}", response_model=SimulationJobStatus)
 def get_simulation_job(job_id: str):
     """Get the latest status or final result for a background simulation."""
-    comparison_jobs.sweep()
     job = simulation_jobs.get(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Simulation job not found")
@@ -408,7 +461,8 @@ def compare_allocations_endpoint(allocation_input: AllocationInput):
     Compare simulation outcomes across different asset allocations.
 
     Runs the same simulation for each stock/bond allocation and compares
-    success rates, volatility, and final values.
+    success rates, volatility, and final values. Answers 422 for a list of
+    holdings: each has its own fund, so the mix would change nothing.
 
     Takes minutes per allocation and answers only at the end. Prefer
     /compare-allocations/jobs, which returns at once and reports progress.
@@ -416,33 +470,64 @@ def compare_allocations_endpoint(allocation_input: AllocationInput):
     return _run_comparison(ALLOCATION_COMPARISON, allocation_input)
 
 
-@app.post("/compare-states/jobs", response_model=ComparisonJobStatus, status_code=202)
+@job_routes.post(
+    "/compare-states/jobs", response_model=ComparisonJobStatus, status_code=202
+)
 def create_state_comparison_job(comparison: StateComparisonInput, request: Request):
-    """Start a state comparison in the background and return a pollable status."""
+    """
+    Start a state comparison in the background and return a pollable status.
+
+    Returns at once with a job_id. Poll /comparison-jobs/{job_id} every few
+    seconds: it lists each option's progress, and the rows finished so far.
+
+    Sending the same comparison again from the same address within the hour
+    returns the one already started, while it runs or if every option
+    succeeded. If an option failed, a repeat starts a new comparison, but only
+    once the others have ended.
+
+    The comparison and its results are gone one hour after this request.
+    Answers 429, with a message, if this address already has 4 comparisons
+    running or the service is busy.
+    """
     return _submit_comparison(STATE_COMPARISON, comparison, request)
 
 
-@app.post(
+@job_routes.post(
     "/compare-ss-timing/jobs", response_model=ComparisonJobStatus, status_code=202
 )
 def create_ss_timing_comparison_job(timing_input: SSTimingInput, request: Request):
-    """Start a claiming-age comparison in the background."""
+    """
+    Start a claiming-age comparison in the background.
+
+    Works like /compare-states/jobs.
+    """
     return _submit_comparison(SS_TIMING_COMPARISON, timing_input, request)
 
 
-@app.post(
+@job_routes.post(
     "/compare-allocations/jobs", response_model=ComparisonJobStatus, status_code=202
 )
 def create_allocation_comparison_job(
     allocation_input: AllocationInput, request: Request
 ):
-    """Start an allocation comparison in the background."""
+    """
+    Start an allocation comparison in the background.
+
+    Works like /compare-states/jobs. Answers 422 for a list of holdings: each
+    has its own fund, so the mix would change nothing.
+    """
     return _submit_comparison(ALLOCATION_COMPARISON, allocation_input, request)
 
 
-@app.get("/comparison-jobs/{job_id}", response_model=ComparisonJobStatus)
+@job_routes.get("/comparison-jobs/{job_id}", response_model=ComparisonJobStatus)
 def get_comparison_job(job_id: str):
-    """Get a background comparison's progress and the options finished so far."""
+    """
+    Get a background comparison's progress and the options finished so far.
+
+    ``status`` is ``partial`` when every option has ended and some failed. An
+    option that has ended never changes. Answers 404 from one hour after the
+    comparison was submitted.
+    """
     job = comparison_jobs.get(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Comparison job not found")
@@ -646,9 +731,13 @@ def run_core_simulation_endpoint(scenario: EngineScenario):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.post("/core/jobs", response_model=EngineJobStatus, status_code=202)
+@job_routes.post("/core/jobs", response_model=EngineJobStatus, status_code=202)
 def create_core_job(scenario: EngineScenario):
-    """Start a stable core engine scenario as a background job."""
+    """
+    Start a stable core engine scenario as a background job.
+
+    The job and its result are gone one hour after this request.
+    """
     from eggnest.models import HouseholdInput, SimulationInput
     from eggnest.models_uk import UKSimulationInput
     from eggnest.models_uk_drawdown import UKDrawdownYearInput
@@ -680,14 +769,12 @@ def create_core_job(scenario: EngineScenario):
             detail=f"n_simulations cannot exceed {settings.max_n_simulations}",
         )
 
-    comparison_jobs.sweep()
     return core_jobs.submit(scenario)
 
 
-@app.get("/core/jobs/{job_id}", response_model=EngineJobStatus)
+@job_routes.get("/core/jobs/{job_id}", response_model=EngineJobStatus)
 def get_core_job(job_id: str):
     """Get the latest status or final result for a background core engine job."""
-    comparison_jobs.sweep()
     job = core_jobs.get(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Core job not found")
@@ -742,6 +829,9 @@ async def run_uk_simulation_stream(params: dict):
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
     )
+
+
+app.include_router(job_routes)
 
 
 if __name__ == "__main__":

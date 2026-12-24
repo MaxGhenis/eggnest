@@ -22,8 +22,12 @@ class BlockingModalDict:
     def __init__(self):
         self._data: dict[str, dict] = {}
 
-    def put(self, key, value):
+    def put(self, key, value, *, skip_if_exists=False):
+        """As in modal 1.3.0.post1: False if the key was there and kept."""
+        if skip_if_exists and key in self._data:
+            return False
         self._data[key] = value
+        return True
 
     def get(self, key, default=None):
         return self._data.get(key, default)
@@ -55,6 +59,12 @@ def test_items_reads_the_blocking_dict(store):
     store.delete("core:a")
     store.delete("never-stored")
     assert store.items() == [("simulation:b", {"status": "running"})]
+
+
+def test_the_first_of_two_writers_has_the_key(store):
+    assert store.put_if_absent("core:a:end", {"status": "succeeded"}) is True
+    assert store.put_if_absent("core:a:end", {"status": "failed"}) is False
+    assert store.get("core:a:end") == {"status": "succeeded"}
 
 
 @pytest.mark.parametrize("kind", ["core", "simulation"])

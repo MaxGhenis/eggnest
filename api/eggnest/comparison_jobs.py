@@ -1,9 +1,14 @@
 """Background comparisons: one simulation job per option.
 
-A comparison is a parent record, written once, that lists its option jobs.
-Nothing coordinates them: the comparison's state is worked out from those jobs
-each time it is read, so there is no coordinator to die and concurrent polls
-cannot overwrite each other.
+A comparison is an entry, written once, that lists its option jobs. Nothing
+coordinates them: the comparison's state is worked out from those jobs each
+time it is read, so there is no coordinator to die and concurrent polls cannot
+overwrite each other. The entry and its options share one deadline, so they
+disappear together.
+
+A repeat is found through a claim, a key made from the caller, the tool and the
+inputs. Claims are written with ``put_if_absent`` before any worker starts, so
+of several containers that get the same request at once only one starts it.
 """
 
 from __future__ import annotations
@@ -11,13 +16,22 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from threading import Lock
 from uuid import uuid4
 
 from pydantic import BaseModel
 
 from eggnest.comparisons import OPTION_COMPARISONS, OptionComparison
+from eggnest.job_store import (
+    END_SUFFIX,
+    FINISHED_STATES,
+    InMemorySnapshotStore,
+    JobSnapshotStore,
+    is_expired,
+    iso,
+    lost_job_error,
+)
 from eggnest.models import (
     ComparisonJobState,
     ComparisonJobStatus,
@@ -26,23 +40,74 @@ from eggnest.models import (
     SimulationJobStatus,
 )
 from eggnest.simulation_jobs import (
-    FINISHED_STATES,
     SNAPSHOT_SWEEP_INTERVAL_SECONDS,
-    InMemorySnapshotStore,
-    JobSnapshotStore,
     SimulationJobManager,
-    _now_iso,
-    _sweep_snapshots,
+    Update,
+    _run_simulation,
+    is_sweep_recent,
 )
 
 PARENT_PREFIX = "comparison:"
 OPTION_PREFIX = "comparison-option:"
-# One record listing the last hour's comparisons, for limits and repeats.
-RECENT_KEY = "comparison-recent"
+CLAIM_PREFIX = "comparison-claim:"
 
 
 class ComparisonLimitReached(Exception):
-    """Too many unfinished comparisons, for this caller or in total."""
+    """Too many comparisons, for this caller or in total."""
+
+
+class _OptionJobs(SimulationJobManager):
+    """The simulations behind comparisons, which keep only their totals.
+
+    ComparisonJobManager writes, starts, reads and sweeps them with their
+    comparison, so ``submit`` and ``get`` are not used.
+    """
+
+    default_prefix = OPTION_PREFIX
+
+    def _execute(self, work: SimulationInput, update: Update) -> dict:
+        return _run_simulation(work, update, summary_only=True)
+
+    def add(self, params: SimulationInput, created_at: str, deadline: str):
+        """Write a queued job without starting it."""
+        record = self._new_record(
+            params, created_at=created_at, updated_at=created_at, deadline=deadline
+        )
+        self._add(record)
+        return record
+
+    def start(self, record) -> None:
+        self._start(record)
+
+    def read(self, job_id: str) -> SimulationJobStatus | None:
+        return self._read(job_id)
+
+    def discard(self, record) -> None:
+        """Delete a job that was never started."""
+        with self._lock:
+            self._jobs.pop(record.job_id, None)
+        self._stored.store.delete(self._stored.key(record.job_id))
+
+    def is_unfinished(self, job_id: str, listing: dict[str, dict]) -> bool:
+        """Whether a job still runs or waits, going by a listing of the store."""
+        key = self._stored.key(job_id)
+        record = listing.get(key)
+        if record is None or key + END_SUFFIX in listing:
+            return False
+        if (
+            self._external_runner is not None
+            and lost_job_error(record, datetime.now(UTC)) is not None
+        ):
+            # Reading it records that its worker is lost.
+            job = self.read(job_id)
+            return job is not None and job.status not in FINISHED_STATES
+        return record.get("status") not in FINISHED_STATES
+
+    def sweep_listing(self, listing: list[tuple[str, dict]], now: datetime) -> None:
+        self._cleanup_registry(now)
+        self._stored.sweep(
+            listing, now=now, ttl_seconds=self._ttl_seconds, max_records=None
+        )
 
 
 class ComparisonJobManager:
@@ -57,25 +122,24 @@ class ComparisonJobManager:
         max_active_options: int,
         snapshot_store: JobSnapshotStore | None = None,
     ):
-        self._options = SimulationJobManager(
-            max_workers=max_workers,
-            ttl_seconds=ttl_seconds,
-            max_records=max_option_records,
-            snapshot_prefix=OPTION_PREFIX,
+        # Options are never removed one by one to make room, because that
+        # would change a comparison that has ended. _check_limits bounds them.
+        self._options = _OptionJobs(
+            max_workers=max_workers, ttl_seconds=ttl_seconds, max_records=None
         )
         self._ttl_seconds = ttl_seconds
+        self._max_option_records = max_option_records
         self._max_active_per_caller = max_active_per_caller
         self._max_active_options = max_active_options
         self._last_sweep: datetime | None = None
         self._submit_lock = Lock()
-        self._recent_lock = Lock()
         self._sweep_lock = Lock()
         self.set_snapshot_store(snapshot_store)
 
     def set_snapshot_store(self, snapshot_store: JobSnapshotStore | None) -> None:
         """Share comparisons across API containers, or keep them in memory."""
         self._store = snapshot_store or InMemorySnapshotStore()
-        self._options.set_snapshot_store(snapshot_store, prefix=OPTION_PREFIX)
+        self._options.set_snapshot_store(self._store)
 
     def set_external_runner(
         self, runner: Callable[[str, SimulationInput], None] | None
@@ -86,11 +150,15 @@ class ComparisonJobManager:
     def submit(
         self, comparison: OptionComparison, request: BaseModel, caller: str
     ) -> ComparisonJobStatus:
-        """Start a comparison, or return the same one if it already ran.
+        """Start a comparison, or return the caller's own if it repeats one.
+
+        A repeat gets the comparison that is running or has succeeded. Once
+        one has ended with a failed option, a repeat starts a new one.
 
         Raises ValueError for an option that cannot be simulated, and
         ComparisonLimitReached when too much is already running.
         """
+        self.sweep()
         # A repeated option is the same simulation. Validating here reports a
         # bad option to the caller instead of failing in a worker.
         options = {
@@ -98,48 +166,62 @@ class ComparisonJobManager:
             for option, params in comparison.options(request)
         }
         payload = request.model_dump(mode="json")
+        caller_key = _digest(caller.encode())
         fingerprint = _digest(
-            json.dumps([comparison.kind, payload], sort_keys=True).encode()
+            json.dumps([caller_key, comparison.kind, payload], sort_keys=True).encode()
         )
 
-        # Held while the options start, so a repeat that arrives meanwhile
-        # finds this comparison.
+        # Makes the limits exact within this container.
         with self._submit_lock:
-            earlier = self._recent().get(fingerprint)
-            if earlier is not None:
-                status = self.get(earlier["job_id"])
-                if status is not None and status.status not in {"partial", "failed"}:
-                    return status
+            while True:
+                now = datetime.now(UTC)
+                repeated = self._find_or_claim(fingerprint, now)
+                if repeated is not None:
+                    return repeated
+                self._check_limits(caller_key, fingerprint, len(options), now)
 
-            caller_key = _digest(caller.encode())
-            self._check_limits(caller_key, len(options))
+                # Everything a reader needs is in the store before the claim,
+                # so whoever finds the claim finds the comparison. If this
+                # process dies before starting the workers, the options count
+                # as queued too long after 15 minutes, and the comparison ends
+                # as failed, which lets a repeat start a new one.
+                times = {
+                    "created_at": iso(now),
+                    "deadline": iso(now + timedelta(seconds=self._ttl_seconds)),
+                }
+                jobs = {
+                    option: self._options.add(params, **times)
+                    for option, params in options.items()
+                }
+                job_id = uuid4().hex
+                parent_key = f"{PARENT_PREFIX}{job_id}"
+                self._store.put(
+                    parent_key,
+                    {
+                        "job_id": job_id,
+                        "kind": comparison.kind,
+                        "request": payload,
+                        "options": [
+                            {"option": option, "job_id": job.job_id}
+                            for option, job in jobs.items()
+                        ],
+                        "n_options": len(jobs),
+                        "caller": caller_key,
+                        "fingerprint": fingerprint,
+                        **times,
+                    },
+                )
+                repeated = self._find_or_claim(fingerprint, now, job_id)
+                if repeated is None:
+                    break
+                # Another container claimed it first. Nobody has seen this one.
+                self._store.delete(parent_key)
+                for job in jobs.values():
+                    self._options.discard(job)
+                return repeated
 
-            jobs = [
-                {"option": option, "job_id": self._options.submit(params).job_id}
-                for option, params in options.items()
-            ]
-            job_id = uuid4().hex
-            created_at = _now_iso()
-            self._store.put(
-                f"{PARENT_PREFIX}{job_id}",
-                {
-                    "job_id": job_id,
-                    "kind": comparison.kind,
-                    "request": payload,
-                    "options": jobs,
-                    "created_at": created_at,
-                    # The sweep expires a record by this time.
-                    "updated_at": created_at,
-                },
-            )
-            entry = {
-                "job_id": job_id,
-                "caller": caller_key,
-                "n_options": len(options),
-                "created_at": created_at,
-                "finished": False,
-            }
-            self._change_recent(lambda recent: recent.update({fingerprint: entry}))
+            for job in jobs.values():
+                self._options.start(job)
 
         status = self.get(job_id)
         assert status is not None
@@ -147,7 +229,7 @@ class ComparisonJobManager:
 
     def get(self, job_id: str) -> ComparisonJobStatus | None:
         self.sweep()
-        parent = self._store.get(f"{PARENT_PREFIX}{job_id}")
+        parent = self._entry(job_id)
         if parent is None:
             return None
         comparison = OPTION_COMPARISONS[parent["kind"]]
@@ -157,8 +239,11 @@ class ComparisonJobManager:
         rows = []
         jobs = []
         for entry in parent["options"]:
-            job = self._options.get(entry["job_id"])
+            job = self._options.read(entry["job_id"])
             if job is None:
+                # Its options go at the same moment as the comparison itself.
+                if self._entry(job_id) is None:
+                    return None
                 options.append(
                     ComparisonOptionStatus(
                         option=entry["option"],
@@ -200,63 +285,115 @@ class ComparisonJobManager:
             completed_at=updated_at if ended else None,
         )
 
-    def _recent(self) -> dict[str, dict]:
-        """The last hour's comparisons by fingerprint."""
-        now = datetime.now(UTC)
-        recent = self._store.get(RECENT_KEY) or {}
-        return {
-            fingerprint: dict(entry)
-            for fingerprint, entry in recent.items()
-            if not self._is_expired(entry, now)
-        }
+    def sweep(self) -> None:
+        """Delete comparisons past their deadline, at most once a minute.
 
-    def _is_expired(self, entry: dict, now: datetime) -> bool:
-        created = datetime.fromisoformat(entry["created_at"].replace("Z", "+00:00"))
-        return (now - created).total_seconds() > self._ttl_seconds
-
-    def _change_recent(self, change: Callable[[dict[str, dict]], None]) -> dict:
-        """Apply one change to the shared list, and drop its expired entries.
-
-        Reads the list again just before writing it, because another container
-        may have added to it since. The store has no compare-and-set, so this
-        narrows that race to one read and one write rather than closing it.
+        The API calls this on every job request of any kind, so a household's
+        inputs and results don't outstay the hour just because nobody is
+        comparing.
         """
-        with self._recent_lock:
-            recent = self._recent()
-            change(recent)
-            self._store.put(RECENT_KEY, recent)
-        return recent
+        now = datetime.now(UTC)
+        with self._sweep_lock:
+            if is_sweep_recent(self._last_sweep, now, SNAPSHOT_SWEEP_INTERVAL_SECONDS):
+                return
+            self._last_sweep = now
+        listing = self._store.items()
+        # Entries go first, so no reader finds one without its options.
+        for key, value in listing:
+            if key.startswith((PARENT_PREFIX, CLAIM_PREFIX)) and _is_over(value, now):
+                self._store.delete(key)
+        self._options.sweep_listing(listing, now)
 
-    def _check_limits(self, caller: str, adding: int) -> None:
-        recent = self._recent()
-        if self._limit_problem(recent, caller, adding) is None:
-            return
-        # Nothing marks an entry finished when its comparison ends, so ask
-        # before refusing. Asking only now keeps the usual submit quick.
-        finished = {
-            entry["job_id"]
-            for entry in recent.values()
-            if entry["finished"] or self._is_finished(entry["job_id"])
+    def _entry(self, job_id: str) -> dict | None:
+        entry = self._store.get(f"{PARENT_PREFIX}{job_id}")
+        return None if entry is None or _is_over(entry, datetime.now(UTC)) else entry
+
+    def _find_or_claim(
+        self, fingerprint: str, now: datetime, job_id: str | None = None
+    ) -> ComparisonJobStatus | None:
+        """The comparison that already answers these inputs, if there is one.
+
+        If there is none, claims them for ``job_id`` when given.
+
+        Claims are numbered: a comparison that ended with a failure keeps its
+        claim, and the next attempt takes the next number. Whoever writes a
+        number first has it, and nobody changes or frees a claim, so two
+        containers cannot both think they replaced the same one.
+
+        The numbers start again every hour, the time a comparison lives. A
+        request therefore looks at the hour before as well, and first closes
+        it at the first free number, so that a request still on its way there
+        moves on to this hour too. Old claims are deleted only when their hour
+        and the one after it are over, when no request reads them any more.
+        """
+        this_hour = int(now.timestamp() // self._ttl_seconds)
+        hour, number = this_hour - 1, 0
+        while True:
+            key = f"{CLAIM_PREFIX}{fingerprint}:{hour}:{number}"
+            claim = self._store.get(key)
+            if claim is None:
+                closing = hour < this_hour
+                if job_id is None and not closing:
+                    return None
+                self._store.put_if_absent(
+                    key, self._claim(hour, None if closing else job_id)
+                )
+                # Read it back, because a store that retried the write says
+                # the key was there even if this wrote it.
+                claim = self._store.get(key)
+                if claim is None:
+                    continue
+            if claim["job_id"] is None:
+                hour, number = hour + 1, 0
+                continue
+            if claim["job_id"] == job_id:
+                return None
+            status = self.get(claim["job_id"])
+            if status is not None and status.status not in {"partial", "failed"}:
+                return status
+            number += 1
+
+    def _claim(self, hour: int, job_id: str | None) -> dict:
+        """A claim for a comparison, or a mark that its hour is closed."""
+        start = datetime.fromtimestamp(hour * self._ttl_seconds, UTC)
+        return {
+            "job_id": job_id,
+            "created_at": iso(start),
+            "deadline": iso(start + timedelta(seconds=2 * self._ttl_seconds)),
         }
 
-        def mark_finished(recent: dict[str, dict]) -> None:
-            for entry in recent.values():
-                entry["finished"] = entry["finished"] or entry["job_id"] in finished
+    def _check_limits(
+        self, caller: str, fingerprint: str, adding: int, now: datetime
+    ) -> None:
+        """Refuse a comparison that would be one too many.
 
-        recent = self._change_recent(mark_finished)
-        problem = self._limit_problem(recent, caller, adding)
-        if problem is not None:
-            raise ComparisonLimitReached(problem)
-
-    def _limit_problem(
-        self, recent: dict[str, dict], caller: str, adding: int
-    ) -> str | None:
-        active = [entry for entry in recent.values() if not entry["finished"]]
+        Counts the entries in the store. Another container may be counting at
+        the same moment, and then both can admit one, so these limits can be
+        passed by a comparison per container. The cap on workers in
+        modal_app.py is what bounds the cost.
+        """
+        listing = dict(self._store.items())
+        entries = [
+            value
+            for key, value in listing.items()
+            if key.startswith(PARENT_PREFIX) and not _is_over(value, now)
+        ]
+        active = [
+            entry
+            for entry in entries
+            # The same inputs under way elsewhere: the claim decides which of
+            # the two runs, so they count once.
+            if entry["fingerprint"] != fingerprint
+            and any(
+                self._options.is_unfinished(option["job_id"], listing)
+                for option in entry["options"]
+            )
+        ]
         if (
             sum(entry["caller"] == caller for entry in active)
             >= self._max_active_per_caller
         ):
-            return (
+            raise ComparisonLimitReached(
                 f"You already have {self._max_active_per_caller} comparisons "
                 "running. Please wait for one to finish, then try again."
             )
@@ -264,51 +401,23 @@ class ComparisonJobManager:
             sum(entry["n_options"] for entry in active) + adding
             > self._max_active_options
         ):
-            return (
+            raise ComparisonLimitReached(
                 "Too many comparisons are running right now. "
                 "Please try again in a few minutes."
             )
-        return None
+        if (
+            sum(entry["n_options"] for entry in entries) + adding
+            > self._max_option_records
+        ):
+            raise ComparisonLimitReached(
+                "Too many comparisons have run in the past hour. "
+                "Please try again later."
+            )
 
-    def _is_finished(self, job_id: str) -> bool:
-        parent = self._store.get(f"{PARENT_PREFIX}{job_id}")
-        if parent is None:
-            return True
-        for entry in parent["options"]:
-            job: SimulationJobStatus | None = self._options.get(entry["job_id"])
-            if job is not None and job.status not in FINISHED_STATES:
-                return False
-        return True
 
-    def sweep(self) -> None:
-        """Delete what is over an hour old, at most once a minute.
-
-        The records hold a household's inputs and results, and the list of
-        recent comparisons holds hashed addresses. Requests for other kinds of
-        job call this too, so they don't outstay the hour just because nobody
-        is comparing.
-        """
-        now = datetime.now(UTC)
-        with self._sweep_lock:
-            if (
-                self._last_sweep is not None
-                and (now - self._last_sweep).total_seconds()
-                < SNAPSHOT_SWEEP_INTERVAL_SECONDS
-            ):
-                return
-            self._last_sweep = now
-        _sweep_snapshots(
-            self._store,
-            PARENT_PREFIX,
-            now=now,
-            ttl_seconds=self._ttl_seconds,
-            # Applies to records marked finished; parents never are.
-            max_records=0,
-        )
-        recent = self._store.get(RECENT_KEY) or {}
-        if any(self._is_expired(entry, now) for entry in recent.values()):
-            self._change_recent(lambda recent: None)
-        self._options.sweep()
+def _is_over(value: dict, now: datetime) -> bool:
+    """Whether an entry or claim is past its deadline, or never had one."""
+    return "deadline" not in value or is_expired(value, now)
 
 
 def _overall_status(states: list[str]) -> ComparisonJobState:

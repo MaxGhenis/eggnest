@@ -1,0 +1,409 @@
+"""Races between the containers and workers that share the job store.
+
+Every test runs for the three kinds of job: the main simulator's, the core
+engine's and a comparison's options.
+"""
+
+import pytest
+
+from eggnest import simulation_jobs
+from eggnest.comparison_jobs import OPTION_PREFIX
+from eggnest.core.us_retirement import build_us_retirement_scenario
+from eggnest.models import SimulationInput, SimulationResult
+from eggnest.simulation_jobs import (
+    CoreJobManager,
+    SimulationJobManager,
+    run_core_job_to_store,
+    run_simulation_job_to_store,
+)
+from tests.job_doubles import Clock, StagedStore
+
+HOUR = 3600
+PARAMS = SimulationInput(
+    current_age=65,
+    max_age=68,
+    initial_capital=100_000,
+    annual_spending=10_000,
+    n_simulations=100,
+)
+
+
+class FakeSimulator:
+    """Three quick years. ``during`` runs in the second one."""
+
+    years: list[int] = []
+    during = staticmethod(lambda: None)
+    error: Exception | None = None
+
+    def __init__(self, params):
+        pass
+
+    def run_with_progress(self):
+        for year in (1, 2, 3):
+            FakeSimulator.years.append(year)
+            if year == 2:
+                FakeSimulator.during()
+            yield {"type": "progress", "year": year, "total_years": 3, "progress": 0.3}
+        if FakeSimulator.error:
+            raise FakeSimulator.error
+        result = SimulationResult(
+            success_rate=0.75,
+            median_final_value=1,
+            mean_final_value=1,
+            percentiles={"p5": 1, "p95": 1},
+            total_withdrawn_median=1,
+            total_taxes_median=1,
+            net_withdrawn_median=0,
+            percentile_paths={"p50": [1.0]},
+            initial_withdrawal_rate=10,
+        )
+        yield {"type": "complete", "result": result.model_dump()}
+
+
+@pytest.fixture(autouse=True)
+def fake_simulator(monkeypatch):
+    monkeypatch.setattr(FakeSimulator, "years", [])
+    monkeypatch.setattr(FakeSimulator, "during", staticmethod(lambda: None))
+    monkeypatch.setattr(FakeSimulator, "error", None)
+    monkeypatch.setattr(simulation_jobs, "MonteCarloSimulator", FakeSimulator)
+
+
+class Jobs:
+    """One kind of job, two API containers and a worker, over one store."""
+
+    def __init__(self, kind: str):
+        self.store = StagedStore()
+        self.prefix = {
+            "simulation": "simulation:",
+            "core": "core:",
+            "option": OPTION_PREFIX,
+        }[kind]
+        self.is_core = kind == "core"
+        self.work = build_us_retirement_scenario(PARAMS) if self.is_core else PARAMS
+        self.a = self.container()
+        self.b = self.container()
+
+    def container(self, max_records=100, in_process=False):
+        manager = (CoreJobManager if self.is_core else SimulationJobManager)(
+            max_workers=1,
+            ttl_seconds=HOUR,
+            max_records=max_records,
+            snapshot_store=self.store,
+            snapshot_prefix=self.prefix,
+        )
+        if not in_process:
+            manager.set_external_runner(lambda job_id, work: None)
+        return manager
+
+    def submit(self) -> str:
+        return self.a.submit(self.work).job_id
+
+    def run_worker(self, job_id: str) -> None:
+        run = run_core_job_to_store if self.is_core else run_simulation_job_to_store
+        run(job_id, self.work, self.store, snapshot_prefix=self.prefix)
+
+    def key(self, job_id: str) -> str:
+        return f"{self.prefix}{job_id}"
+
+    def change(self, job_id: str, **changes) -> None:
+        key = self.key(job_id)
+        self.store.data[key] = {**self.store.data[key], **changes}
+
+    def write_as_the_last_release_did(self, job_id: str, **changes) -> None:
+        """One record per job, which holds its end itself and no deadline."""
+        self.change(job_id, **changes)
+        self.store.data[self.key(job_id)].pop("deadline", None)
+
+    def stop_worker_before_it_writes(self, status: str, then) -> None:
+        self.store.stop(
+            lambda operation, _, value: operation == "put"
+            and value.get("status") == status,
+            then,
+        )
+
+
+@pytest.fixture(params=["simulation", "core", "option"])
+def jobs(request):
+    return Jobs(request.param)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    return Clock(monkeypatch)
+
+
+# === An end never changes ===
+
+
+def test_a_result_that_lands_as_a_reader_gives_up_stands(jobs, clock):
+    """The reader has found the worker silent and is about to write so."""
+    job_id = jobs.submit()
+    jobs.change(job_id, status="running")
+    clock.move(121)
+    jobs.stop_worker_before_it_writes("failed", lambda: jobs.run_worker(job_id))
+
+    told = jobs.a.get(job_id)
+
+    assert jobs.store.stops_left == 0
+    assert told.status == "succeeded"
+    assert jobs.b.get(job_id) == told
+
+
+@pytest.mark.parametrize("error", [None, ValueError("Cannot simulate this")])
+def test_a_worker_cannot_change_what_a_reader_was_told(jobs, clock, error):
+    """The worker has finished and is about to write its result or its error
+    when a reader gives up on it."""
+    FakeSimulator.error = error
+    job_id = jobs.submit()
+    told = []
+
+    def give_up():
+        clock.move(121)
+        told.append(jobs.a.get(job_id))
+
+    jobs.stop_worker_before_it_writes("failed" if error else "succeeded", give_up)
+    jobs.run_worker(job_id)
+
+    assert told[0].status == "failed"
+    assert "stopped before it finished" in told[0].error
+    assert jobs.a.get(job_id) == told[0]
+    assert jobs.b.get(job_id) == told[0]
+
+
+def test_progress_in_flight_cannot_undo_an_end(jobs, clock):
+    """A progress report is on its way to the store when a reader gives up.
+    The worker then stops at its next report."""
+    job_id = jobs.submit()
+    told = []
+
+    def give_up():
+        clock.move(121)
+        told.append(jobs.a.get(job_id))
+
+    FakeSimulator.during = lambda: jobs.stop_worker_before_it_writes("running", give_up)
+    jobs.run_worker(job_id)
+
+    assert told[0].status == "failed"
+    assert jobs.b.get(job_id) == told[0]
+    assert FakeSimulator.years == [1, 2, 3]
+    assert jobs.a.get(job_id) == told[0]
+
+
+def test_two_readers_that_give_up_at_once_say_the_same(jobs, clock):
+    job_id = jobs.submit()
+    jobs.change(job_id, status="running")
+    clock.move(121)
+    told = []
+
+    def other_reader():
+        clock.move(1)
+        told.append(jobs.b.get(job_id))
+
+    jobs.stop_worker_before_it_writes("failed", other_reader)
+
+    assert jobs.a.get(job_id) == told[0]
+    assert jobs.b.get(job_id) == told[0]
+
+
+# === Nothing comes back after deletion ===
+
+
+@pytest.mark.parametrize("status", ["running", "succeeded"])
+def test_a_write_in_flight_does_not_bring_back_a_deleted_job(jobs, clock, status):
+    """The sweep deletes the job while its worker's write is under way."""
+    job_id = jobs.submit()
+
+    def delete():
+        clock.move(HOUR + 1)
+        assert jobs.b.get("another") is None
+        assert jobs.store.data == {}
+
+    jobs.stop_worker_before_it_writes(status, delete)
+    jobs.run_worker(job_id)
+
+    assert jobs.store.stops_left == 0
+    assert jobs.store.data == {}
+    assert jobs.a.get(job_id) is None
+
+
+def test_the_container_that_deletes_can_have_a_faster_clock(jobs, clock):
+    """Its clock says the hour is over up to two minutes before the worker's
+    does, and the worker still knows to stop."""
+    job_id = jobs.submit()
+
+    def delete():
+        clock.move(HOUR - 118)
+        with clock.ahead(119):
+            assert jobs.b.get(job_id) is None
+        assert jobs.store.data == {}
+
+    jobs.stop_worker_before_it_writes("running", delete)
+    jobs.run_worker(job_id)
+
+    assert jobs.store.data == {}
+    assert FakeSimulator.years == []
+
+
+def test_a_worker_whose_job_is_gone_does_nothing(jobs):
+    jobs.run_worker("gone")
+
+    assert jobs.store.data == {}
+    assert FakeSimulator.years == []
+
+
+def test_a_worker_past_the_deadline_does_nothing(jobs, clock):
+    """Nobody has asked for anything since, so nothing was swept."""
+    job_id = jobs.submit()
+    jobs.change(job_id, status="running")
+    clock.move(HOUR + 1)
+    before = dict(jobs.store.data)
+
+    jobs.run_worker(job_id)
+
+    assert jobs.store.data == before
+    assert FakeSimulator.years == []
+
+
+@pytest.mark.parametrize("status", ["running", "succeeded"])
+def test_a_job_removed_to_make_room_stays_gone(jobs, clock, status):
+    """Its worker was given up on, but was only slow."""
+    job_id = jobs.submit()
+    small = jobs.container(max_records=0)
+
+    def give_up_and_remove():
+        clock.move(121)
+        assert jobs.a.get(job_id).status == "failed"
+        small.get("another")
+        assert jobs.a.get(job_id) is None
+
+    FakeSimulator.during = lambda: jobs.stop_worker_before_it_writes(
+        status, give_up_and_remove
+    )
+    jobs.run_worker(job_id)
+
+    assert jobs.store.stops_left == 0
+    assert jobs.a.get(job_id) is None
+    assert jobs.b.get(job_id) is None
+
+
+def test_a_thread_of_this_process_does_not_bring_its_job_back(jobs, clock):
+    """Without Modal the same rules hold: the job is deleted while it runs."""
+    local = jobs.container(in_process=True)
+
+    def delete():
+        clock.move(HOUR + 1)
+        assert jobs.b.get("another") is None
+        assert jobs.store.data == {}
+
+    FakeSimulator.during = delete
+    job_id = local.submit(jobs.work).job_id
+    local._executor.shutdown(wait=True)
+
+    assert FakeSimulator.years == [1, 2]
+    assert jobs.store.data == {}
+    assert local.get(job_id) is None
+
+
+# === Waiting, silence and clocks ===
+
+
+def test_a_worker_that_starts_too_late_ends_its_job_unasked(jobs, clock):
+    """Nobody polls, so the worker itself finds that the job waited too long."""
+    in_time, too_late = jobs.submit(), jobs.submit()
+    clock.move(899)
+    jobs.run_worker(in_time)
+    assert FakeSimulator.years == [1, 2, 3]
+    clock.move(2)
+    jobs.run_worker(too_late)
+    assert FakeSimulator.years == [1, 2, 3]
+
+    assert jobs.a.get(in_time).status == "succeeded"
+    status = jobs.a.get(too_late)
+    assert status.status == "failed"
+    assert "waited too long" in status.error
+
+
+@pytest.mark.parametrize(
+    ("worker_ahead", "silent_for", "status"),
+    [
+        # Clocks may differ by about 100 seconds without harm to a worker that
+        # reports every 20.
+        (-99, 20, "running"),
+        (119, 0, "running"),
+        (0, 121, "failed"),
+    ],
+)
+def test_a_wrong_clock_does_not_keep_a_job_alive(
+    jobs, clock, worker_ahead, silent_for, status
+):
+    """A small difference harms no worker, and a time from the far future is a
+    wrong clock, not a sign of life."""
+    job_id, other = jobs.submit(), jobs.submit()
+    with clock.ahead(worker_ahead):
+        jobs.stop_worker_before_it_writes("succeeded", _stop_the_worker)
+        with pytest.raises(KeyboardInterrupt):
+            jobs.run_worker(job_id)
+    clock.move(silent_for)
+
+    assert jobs.a.get(job_id).status == status
+    jobs.change(other, status="running", updated_at="2999-01-01T00:00:00Z")
+    assert jobs.a.get(other).status == "failed"
+
+
+def _stop_the_worker():
+    raise KeyboardInterrupt
+
+
+def test_a_job_from_the_far_future_is_deleted(jobs, clock):
+    with clock.ahead(30 * 24 * HOUR):
+        job_id = jobs.submit()
+
+    assert jobs.b.get(job_id) is None
+    assert jobs.store.data == {}
+
+
+def test_sweeps_go_on_after_the_clock_is_set_back(jobs, clock):
+    with clock.ahead(24 * HOUR):
+        jobs.a.get("another")
+    jobs.submit()
+    clock.move(HOUR + 1)
+
+    jobs.a.get("another")
+
+    assert jobs.store.data == {}
+
+
+# === Jobs from the release before this one ===
+
+
+def test_a_worker_of_the_last_release_is_given_its_fifteen_minutes(jobs, clock):
+    """It sends no heartbeat, so only its time limit says that it is dead."""
+    job_id = jobs.submit()
+    jobs.write_as_the_last_release_did(job_id, status="running")
+
+    clock.move(899)
+    assert jobs.a.get(job_id).status == "running"
+    clock.move(2)
+    assert jobs.a.get(job_id).status == "failed"
+
+
+def test_an_end_the_last_release_wrote_stands(jobs, clock):
+    """An old worker writes its result into the job's own record just as a
+    reader gives up on it, and another reader sees that result first."""
+    job_id = jobs.submit()
+    jobs.write_as_the_last_release_did(job_id, status="running")
+    clock.move(901)
+    told = []
+
+    def old_worker_finishes():
+        done = simulation_jobs.datetime.now().isoformat()
+        jobs.write_as_the_last_release_did(
+            job_id, status="succeeded", updated_at=done, completed_at=done
+        )
+        told.append(jobs.b.get(job_id))
+
+    jobs.stop_worker_before_it_writes("failed", old_worker_finishes)
+
+    assert jobs.a.get(job_id) == told[0]
+    assert told[0].status == "succeeded"
+    assert jobs.b.get(job_id) == told[0]
