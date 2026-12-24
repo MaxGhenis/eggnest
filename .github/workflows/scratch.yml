@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["check-sim--iowa", "release-two--iowa"]
+        req: ["release-two--all"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
