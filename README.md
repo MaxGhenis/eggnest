@@ -97,6 +97,47 @@ curl -sS -X POST https://policyengine--eggnest-api-fastapi-app.modal.run/core/jo
 curl -sS https://policyengine--eggnest-api-fastapi-app.modal.run/core/jobs/JOB_ID
 ```
 
+A job and its result are gone one hour after it was submitted. A job that has
+ended never changes.
+
+### Comparison jobs
+
+Three tools run one full simulation per option, side by side, in the
+background:
+
+| Start with | Compares |
+|---|---|
+| `POST /compare-states/jobs` | States |
+| `POST /compare-ss-timing/jobs` | Social Security claiming ages |
+| `POST /compare-allocations/jobs` | Stock and bond mixes |
+
+Each takes the same body as the address without `/jobs`, which answers only
+when every option is done, and returns a `job_id` at once. Poll
+`GET /comparison-jobs/JOB_ID` for each option's progress and the rows finished
+so far. `status` ends as `succeeded`, `failed`, or `partial` when only some
+options failed.
+
+- **Repeats.** The same request from the same address returns the comparison
+  already started, while it runs or once it has succeeded. If an option failed
+  while others still run, a repeat returns the running comparison. Once they
+  have all ended, a repeat starts a new one.
+- **Deadline.** A comparison and its results are gone one hour after it was
+  submitted. The address then answers 404.
+- **Limits.** 5,000 paths an option, 4 unfinished comparisons per address, 60
+  options in unfinished comparisons, and 1,000 options an hour. Over a limit,
+  the answer is 429 with a message. Requests that reach two servers at the same
+  instant can pass a limit by one comparison. The cap of 20 workers is what
+  bounds the cost.
+- **Lists of accounts.** `/compare-allocations` and `/compare-allocations/jobs`
+  answer 422 when `holdings` has any entries: each account has its own fund, so
+  the mix would change nothing.
+
+How long data stays: any request to a job address, refused ones included,
+deletes what is past its hour, at most once a minute for each kind of job on
+each server. If nobody sends one, it stays until somebody does. A repeat is
+found through a hash of the address, the tool and the inputs. That hash is
+deleted in the same way, between one and two hours after the request.
+
 Supported core engines are currently `us_household_resources`, `us_retirement`, and `uk_retirement`. The response wraps numerical outputs with assumptions, FinBot-style `citations: [{id, url}]`, sources, caveats, and reproducibility metadata. Household resource payloads also include `output_citations` keyed by fields such as `benefits.snap`. Legacy endpoints such as `/simulate`, `/simulate-uk`, and `/calculate-household` keep their existing response shape while delegating to shared calculation logic where available.
 
 ## Agent and CLI Calls

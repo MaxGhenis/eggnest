@@ -60,6 +60,9 @@ eggnest/
 │       ├── drawdown_uk.py   # One-year UK drawdown calculator
 │       ├── drawdown_us.py   # One-year US drawdown calculator
 │       ├── us_year_engine.py # PolicyEngine-US households for each US draw amount
+│       ├── job_store.py     # The store that background jobs share, and its rules
+│       ├── simulation_jobs.py # Background simulation and core engine jobs
+│       ├── comparison_jobs.py # Background comparisons, one job per option
 │       ├── mortality.py     # SSA mortality tables
 │       └── models.py        # Pydantic request/response models
 ├── app/                     # Next.js frontend (unified)
@@ -110,7 +113,17 @@ eggnest/
 - `POST /compare-annuity` - Compare portfolio withdrawals vs annuity cash flows
 - `POST /compare-withdrawal-strategies` - Compare holdings withdrawal orders under shared market/tax assumptions
 - `POST /compare-historical-cohorts` - Compare contiguous historical market cohorts under shared tax assumptions
+- `POST /compare-states`, `/compare-ss-timing`, `/compare-allocations` - Run every option inside one request, which takes minutes per option
+- `POST` the same three with `/jobs`, then `GET /comparison-jobs/{id}` - The same comparisons as background jobs, one worker per option
+- `POST /simulate/jobs`, `POST /core/jobs`, and `GET` with `/{id}` - Pollable background jobs
 - `POST /simulate-uk` - Run UK simulation
+
+### Background jobs (`api/eggnest/job_store.py`)
+- Containers share one store with no transactions. Never read a value and write it back to decide something: use `put_if_absent`, which one caller wins
+- A job's end goes to `<key>:end`, once. The first writer wins, and everyone else reads it
+- Only submitting creates a job's record. A worker whose record is gone, or past its deadline, stops
+- Everything stored has a `deadline`; readers ignore what is past it, whether or not the sweep has run
+- Test a race by stopping one container at each of its store operations (`tests/job_doubles.py`)
 
 ### Frontend API Client (`app/src/lib/api.ts`)
 - `runSimulation()` - Standard POST request

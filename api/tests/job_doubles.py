@@ -109,3 +109,21 @@ class StagedStore:
     def items(self) -> list[tuple[str, dict]]:
         self._step("items")
         return list(self.data.items())
+
+
+def at_every_step(make, act, meanwhile):
+    """Run ``act`` once for each of its store operations, with ``meanwhile``
+    happening just before that operation, and yield the state after each.
+
+    ``make`` returns a fresh state, which has a ``store``, for each run.
+    """
+    step = 0
+    while True:
+        state = make()
+        state.store.stop_at_step(step, lambda state=state: meanwhile(state))
+        act(state)
+        if state.store.stops_left:
+            assert step >= 3, "the action used the store less than expected"
+            return
+        yield state
+        step += 1

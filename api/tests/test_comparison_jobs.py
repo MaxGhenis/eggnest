@@ -41,7 +41,7 @@ from eggnest.simulation_jobs import (
     InMemorySnapshotStore,
     run_simulation_job_to_store,
 )
-from tests.job_doubles import Clock, StagedStore
+from tests.job_doubles import Clock, StagedStore, at_every_step
 
 STATE_TAXES = {"CA": 90_000, "TX": 55_000, "FL": 58_000}
 
@@ -478,21 +478,6 @@ class Containers:
 
     def entries(self) -> list[dict]:
         return [v for k, v in self.store.data.items() if k.startswith("comparison:")]
-
-
-def at_every_step(make, act, meanwhile):
-    """Run ``act`` once for each of its store operations, with ``meanwhile``
-    happening just before that operation, and yield the state after each."""
-    step = 0
-    while True:
-        containers = make()
-        containers.store.stop_at_step(step, lambda c=containers: meanwhile(c))
-        act(containers)
-        if containers.store.stops_left:
-            assert step >= 3, "the action used the store less than expected"
-            return
-        yield containers
-        step += 1
 
 
 @pytest.mark.parametrize("earlier", [None, "failed"])

@@ -16,7 +16,7 @@ from eggnest.simulation_jobs import (
     run_core_job_to_store,
     run_simulation_job_to_store,
 )
-from tests.job_doubles import Clock, StagedStore
+from tests.job_doubles import Clock, StagedStore, at_every_step
 
 HOUR = 3600
 PARAMS = SimulationInput(
@@ -122,9 +122,27 @@ class Jobs:
         )
 
 
-@pytest.fixture(params=["simulation", "core", "option"])
+KINDS = ["simulation", "core", "option"]
+
+
+@pytest.fixture(params=KINDS)
 def jobs(request):
     return Jobs(request.param)
+
+
+@pytest.fixture(params=KINDS)
+def submitted(request):
+    """Makes one submitted job, ``job_id``, in a new store."""
+
+    def make(**changes):
+        jobs = Jobs(request.param)
+        jobs.job_id = jobs.submit()
+        jobs.told = []
+        if changes:
+            jobs.change(jobs.job_id, **changes)
+        return jobs
+
+    return make
 
 
 @pytest.fixture
@@ -135,39 +153,56 @@ def clock(monkeypatch):
 # === An end never changes ===
 
 
-def test_a_result_that_lands_as_a_reader_gives_up_stands(jobs, clock):
-    """The reader has found the worker silent and is about to write so."""
-    job_id = jobs.submit()
-    jobs.change(job_id, status="running")
-    clock.move(121)
-    jobs.stop_worker_before_it_writes("failed", lambda: jobs.run_worker(job_id))
+def test_a_result_that_lands_as_a_reader_gives_up_stands(submitted, clock):
+    """A silent worker delivers after all, at any point while a reader is
+    giving up on it."""
 
-    told = jobs.a.get(job_id)
+    def make():
+        jobs = submitted(status="running")
+        clock.move(121)
+        return jobs
 
-    assert jobs.store.stops_left == 0
-    assert told.status == "succeeded"
-    assert jobs.b.get(job_id) == told
+    def give_up(jobs):
+        jobs.told.append(jobs.a.get(jobs.job_id))
+
+    def deliver(jobs):
+        jobs.run_worker(jobs.job_id)
+        jobs.told.append(jobs.b.get(jobs.job_id))
+
+    outcomes = set()
+    for jobs in at_every_step(make, give_up, deliver):
+        by_b, by_a = jobs.told
+        outcomes.add(by_b.status)
+        # At worst the other answer is a moment old, never a different end.
+        assert by_a == by_b or by_a.status == "running"
+        assert jobs.a.get(jobs.job_id) == by_b
+        assert jobs.b.get(jobs.job_id) == by_b
+    # Delivered in time at first, and too late once the reader has written.
+    assert outcomes == {"succeeded", "failed"}
 
 
 @pytest.mark.parametrize("error", [None, ValueError("Cannot simulate this")])
-def test_a_worker_cannot_change_what_a_reader_was_told(jobs, clock, error):
-    """The worker has finished and is about to write its result or its error
-    when a reader gives up on it."""
+def test_a_worker_cannot_change_what_a_reader_was_told(submitted, clock, error):
+    """A reader gives up at any point of the worker's run, also as the worker
+    is about to write its result or its error."""
     FakeSimulator.error = error
-    job_id = jobs.submit()
-    told = []
+    given_up = 0
 
-    def give_up():
+    def give_up(jobs):
         clock.move(121)
-        told.append(jobs.a.get(job_id))
+        jobs.told.append(jobs.a.get(jobs.job_id))
 
-    jobs.stop_worker_before_it_writes("failed" if error else "succeeded", give_up)
-    jobs.run_worker(job_id)
-
-    assert told[0].status == "failed"
-    assert "stopped before it finished" in told[0].error
-    assert jobs.a.get(job_id) == told[0]
-    assert jobs.b.get(job_id) == told[0]
+    for jobs in at_every_step(
+        submitted, lambda jobs: jobs.run_worker(jobs.job_id), give_up
+    ):
+        final = jobs.b.get(jobs.job_id)
+        assert final.completed_at
+        told = jobs.told[0]
+        if told.completed_at:
+            given_up += "stopped before it finished" in told.error if told.error else 0
+            assert final == told
+        assert jobs.a.get(jobs.job_id) == final
+    assert given_up > 3
 
 
 def test_progress_in_flight_cannot_undo_an_end(jobs, clock):
@@ -208,21 +243,61 @@ def test_two_readers_that_give_up_at_once_say_the_same(jobs, clock):
 # === Nothing comes back after deletion ===
 
 
-@pytest.mark.parametrize("status", ["running", "succeeded"])
-def test_a_write_in_flight_does_not_bring_back_a_deleted_job(jobs, clock, status):
-    """The sweep deletes the job while its worker's write is under way."""
-    job_id = jobs.submit()
+@pytest.mark.parametrize("error", [None, ValueError("Cannot simulate this")])
+def test_a_write_in_flight_does_not_bring_back_a_deleted_job(submitted, clock, error):
+    """The sweep deletes the job at any point of its worker's run."""
+    FakeSimulator.error = error
 
-    def delete():
+    def delete(jobs):
         clock.move(HOUR + 1)
         assert jobs.b.get("another") is None
         assert jobs.store.data == {}
 
-    jobs.stop_worker_before_it_writes(status, delete)
+    for jobs in at_every_step(
+        submitted, lambda jobs: jobs.run_worker(jobs.job_id), delete
+    ):
+        assert jobs.store.data == {}
+        assert jobs.a.get(jobs.job_id) is None
+
+
+def test_a_reader_does_not_bring_back_a_deleted_job(submitted, clock):
+    """The hour ends and the sweep deletes the job while a reader gives up
+    on it."""
+
+    def make():
+        jobs = submitted(status="running")
+        clock.move(HOUR - 1)
+        jobs.a.get("another")
+        return jobs
+
+    def delete(jobs):
+        clock.move(2)
+        assert jobs.b.get("another") is None
+        assert jobs.store.data == {}
+
+    for jobs in at_every_step(make, lambda jobs: jobs.a.get(jobs.job_id), delete):
+        assert jobs.store.data == {}
+        assert jobs.a.get(jobs.job_id) is None
+
+
+@pytest.mark.parametrize("swept", [False, True])
+def test_a_worker_that_fails_after_the_hour_writes_nothing(jobs, clock, swept):
+    """Its last step was long, and fails without another report before it."""
+    job_id = jobs.submit()
+    before = []
+
+    def long_step():
+        clock.move(HOUR + 1)
+        if swept:
+            jobs.b.get("another")
+        before.append(dict(jobs.store.data))
+        raise ValueError("Cannot simulate this")
+
+    FakeSimulator.during = long_step
     jobs.run_worker(job_id)
 
-    assert jobs.store.stops_left == 0
-    assert jobs.store.data == {}
+    assert jobs.store.data == before[0]
+    assert (jobs.store.data == {}) == swept
     assert jobs.a.get(job_id) is None
 
 
@@ -264,26 +339,26 @@ def test_a_worker_past_the_deadline_does_nothing(jobs, clock):
     assert FakeSimulator.years == []
 
 
-@pytest.mark.parametrize("status", ["running", "succeeded"])
-def test_a_job_removed_to_make_room_stays_gone(jobs, clock, status):
-    """Its worker was given up on, but was only slow."""
-    job_id = jobs.submit()
-    small = jobs.container(max_records=0)
+def test_a_job_removed_to_make_room_stays_gone(submitted, clock):
+    """Its worker was given up on, but was only slow: the job is removed at any
+    point of its run."""
+    removed = 0
 
-    def give_up_and_remove():
+    def give_up_and_remove(jobs):
         clock.move(121)
-        assert jobs.a.get(job_id).status == "failed"
-        small.get("another")
-        assert jobs.a.get(job_id) is None
+        told = jobs.a.get(jobs.job_id)
+        jobs.container(max_records=0).get("another")
+        jobs.told.append(told.completed_at is not None)
+        assert (jobs.a.get(jobs.job_id) is None) == jobs.told[0]
 
-    FakeSimulator.during = lambda: jobs.stop_worker_before_it_writes(
-        status, give_up_and_remove
-    )
-    jobs.run_worker(job_id)
-
-    assert jobs.store.stops_left == 0
-    assert jobs.a.get(job_id) is None
-    assert jobs.b.get(job_id) is None
+    for jobs in at_every_step(
+        submitted, lambda jobs: jobs.run_worker(jobs.job_id), give_up_and_remove
+    ):
+        if jobs.told[0]:
+            removed += 1
+            assert jobs.a.get(jobs.job_id) is None
+            assert jobs.b.get(jobs.job_id) is None
+    assert removed > 3
 
 
 def test_a_thread_of_this_process_does_not_bring_its_job_back(jobs, clock):
@@ -387,23 +462,28 @@ def test_a_worker_of_the_last_release_is_given_its_fifteen_minutes(jobs, clock):
     assert jobs.a.get(job_id).status == "failed"
 
 
-def test_an_end_the_last_release_wrote_stands(jobs, clock):
-    """An old worker writes its result into the job's own record just as a
-    reader gives up on it, and another reader sees that result first."""
-    job_id = jobs.submit()
-    jobs.write_as_the_last_release_did(job_id, status="running")
-    clock.move(901)
-    told = []
+def test_an_end_the_last_release_wrote_stands(submitted, clock):
+    """An old worker writes its result into the job's own record at any point
+    while a reader gives up on it, and another reader sees that result."""
 
-    def old_worker_finishes():
-        done = simulation_jobs.datetime.now().isoformat()
+    def make():
+        jobs = submitted()
+        jobs.write_as_the_last_release_did(jobs.job_id, status="running")
+        clock.move(901)
+        return jobs
+
+    def old_worker_finishes(jobs):
+        done = clock.time.isoformat()
         jobs.write_as_the_last_release_did(
-            job_id, status="succeeded", updated_at=done, completed_at=done
+            jobs.job_id, status="succeeded", updated_at=done, completed_at=done
         )
-        told.append(jobs.b.get(job_id))
+        jobs.told.append(jobs.b.get(jobs.job_id))
 
-    jobs.stop_worker_before_it_writes("failed", old_worker_finishes)
+    def give_up(jobs):
+        jobs.told.append(jobs.a.get(jobs.job_id))
 
-    assert jobs.a.get(job_id) == told[0]
-    assert told[0].status == "succeeded"
-    assert jobs.b.get(job_id) == told[0]
+    for jobs in at_every_step(make, give_up, old_worker_finishes):
+        by_b, by_a = jobs.told
+        assert by_a == by_b
+        assert jobs.a.get(jobs.job_id) == by_b
+        assert jobs.b.get(jobs.job_id) == by_b
