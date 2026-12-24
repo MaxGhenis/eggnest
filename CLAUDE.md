@@ -119,7 +119,9 @@ eggnest/
 - `POST /simulate-uk` - Run UK simulation
 
 ### Background jobs (`api/eggnest/job_store.py`)
-- Containers share one store with no transactions. Never read a value and write it back to decide something: use `put_if_absent`, which one caller wins
+- Containers share one store with no transactions. Never read a value and write it back to decide something: use `put_if_absent`, which one caller wins. This also relies on a finished write being visible to every container, which Modal doesn't document
+- Whatever fails after a claim is written, give every option a worker or an end, or repeats find a comparison that nobody runs
+- Look jobs up with `_get_job` in `main.py`, which refuses ids the server didn't make
 - A job's end goes to `<key>:end`, once. The first writer wins, and everyone else reads it
 - Only submitting creates a job's record. A worker whose record is gone, or past its deadline, stops
 - Everything stored has a `deadline`; readers ignore what is past it, whether or not the sweep has run

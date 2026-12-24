@@ -10,6 +10,10 @@ writing it back unchanged by others. A job has two keys:
   whether that is the worker or a reader that finds the job silent, and
   everybody else reads that key and accepts it.
 
+Two properties of the store carry this. ``put_if_absent`` lets one of several
+writers win. And a finished write is visible to every container from then on.
+Modal documents the option behind the first, and nothing about the second.
+
 An end outranks the record, so late progress can never undo it. Every job has
 one deadline, fixed when it is submitted. Readers ignore a job past its
 deadline whatever the store still holds, and the sweep deletes it.
