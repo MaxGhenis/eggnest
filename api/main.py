@@ -144,11 +144,6 @@ app.add_middleware(
 )
 
 
-def _json_errors(exc: ValidationError) -> list[dict]:
-    """The error list, with any NaN or infinity in the input shown as null."""
-    return json.loads(exc.json(), parse_constant=lambda _: None)
-
-
 def _cap_comparison_simulations(params):
     """Bound per-run paths for comparison endpoints that fan out N runs."""
     cap = settings.comparison_max_simulations
@@ -614,10 +609,37 @@ async def handle_request_validation(
     """
     errors = jsonable_encoder(
         exc.errors(),
-        custom_encoder={float: lambda value: value if math.isfinite(value) else None},
+        custom_encoder={
+            float: lambda value: value if math.isfinite(value) else None,
+            # A body that isn't declared as JSON is echoed as bytes.
+            bytes: lambda value: value.decode(errors="replace"),
+        },
     )
     return Response(
         json.dumps({"detail": errors}, allow_nan=False),
+        status_code=422,
+        media_type="application/json",
+    )
+
+
+@app.exception_handler(UnicodeError)
+async def handle_text_that_is_not_unicode(
+    request: Request, exc: UnicodeError
+) -> Response:
+    """A 422 for text that holds half of a surrogate pair.
+
+    JSON can escape such text, so it gets past the parser. Pydantic then fails
+    when an error message quotes it, before the handler above can run. Which
+    field held it is lost by then.
+    """
+    logger.warning("Refused text that is not valid Unicode", exc_info=exc)
+    error = {
+        "type": "value_error",
+        "loc": ["body"],
+        "msg": "The request holds text that is not valid Unicode",
+    }
+    return Response(
+        json.dumps({"detail": [error]}),
         status_code=422,
         media_type="application/json",
     )
@@ -739,7 +761,7 @@ def run_core_simulation_endpoint(scenario: EngineScenario):
         else:
             parsed = None
     except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=_json_errors(exc)) from exc
+        raise RequestValidationError(exc.errors()) from exc
 
     if (
         parsed is not None
@@ -780,7 +802,7 @@ def create_core_job(scenario: EngineScenario):
         else:
             parsed = None
     except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=_json_errors(exc)) from exc
+        raise RequestValidationError(exc.errors()) from exc
 
     if (
         parsed is not None
