@@ -361,13 +361,16 @@ class MonteCarloSimulator:
 
             # Guaranteed income pays for spending first, then dividends. The
             # dividends left over go back into the portfolio (dead paths have
-            # none). Wages, Social Security, pensions and annuities beyond
-            # spending don't: the model has no saving from income.
+            # none). Guaranteed income left after spending pays tax before the
+            # portfolio does. What is left after that stays outside: the model
+            # has no saving from income.
             #
             # The gross surplus goes back. The tax call below already taxes
-            # every dividend and the whole RMD, and that tax leaves the
-            # portfolio as a withdrawal. So each year, apart from price growth:
+            # every dividend and the whole RMD, and any of that tax that spare
+            # income can't pay leaves the portfolio as a withdrawal. So each
+            # year, apart from price growth:
             #   after = before - gross_withdrawal + reinvested
+            spare_income = np.maximum(0.0, total_guaranteed - spending_need)
             surplus_dividends = np.maximum(
                 0.0, dividends - np.maximum(0.0, spending_need - total_guaranteed)
             )
@@ -420,12 +423,13 @@ class MonteCarloSimulator:
                 estimated_taxes = np.asarray(tax_results["total_tax"]).flatten()
                 estimated_taxes = np.where(alive, np.maximum(0, estimated_taxes), 0.0)
 
-                # Taxes are paid from the portfolio: take a second withdrawal
-                # pass for the tax bill (without re-applying RMDs). The tax on
+                # The portfolio pays the tax that spare income can't: take a
+                # second withdrawal pass (without re-applying RMDs). The tax on
                 # this second withdrawal is approximated as zero, a standard
                 # one-iteration simplification.
+                tax_need = np.maximum(0.0, estimated_taxes - spare_income)
                 tax_withdrawal = self.tracker.withdraw(
-                    estimated_taxes,
+                    tax_need,
                     holder_age,
                     holder_birth_year,
                     alive=alive,
@@ -438,7 +442,7 @@ class MonteCarloSimulator:
                 self.tracker.apply_growth(year, alive=alive)
                 self.tracker.reinvest_dividends(surplus_dividends, dividends_by_holding)
                 late_tax_withdrawal = self.tracker.withdraw(
-                    np.maximum(0.0, estimated_taxes - tax_withdrawal["total"]),
+                    np.maximum(0.0, tax_need - tax_withdrawal["total"]),
                     holder_age,
                     holder_birth_year,
                     alive=alive,
@@ -479,14 +483,16 @@ class MonteCarloSimulator:
                 estimated_taxes = np.asarray(tax_results["total_tax"]).flatten()
                 estimated_taxes = np.where(alive, np.maximum(0, estimated_taxes), 0.0)
 
-                gross_withdrawal = np.minimum(available, funded_need + estimated_taxes)
+                tax_need = np.maximum(0.0, estimated_taxes - spare_income)
+
+                gross_withdrawal = np.minimum(available, funded_need + tax_need)
                 new_value = available - gross_withdrawal
 
             # A path fails in the first year it ends with nothing. One that
             # started with nothing fails once it needs a portfolio, as it
             # would with a single cent. A smaller need is rounding: incomes
             # that add up to spending can miss it by a trillionth of a dollar.
-            needed = net_need + estimated_taxes >= ONE_CENT
+            needed = net_need + tax_need >= ONE_CENT
             depleted = alive & (new_value <= 0) & ((current_value > 0) | needed)
             depleted_mask = depleted & (failure_year > year)
             failure_year[depleted_mask] = year + 1
@@ -548,10 +554,12 @@ class MonteCarloSimulator:
                 ),
             )
 
-        # Lifetime totals add up the yearly figures. The portfolio pays each
-        # year's tax first; other income pays what the withdrawal can't, so
-        # that part doesn't reduce what withdrawals leave to spend. An RMD
-        # put back wasn't left to spend either.
+        # Lifetime totals add up the yearly figures. What withdrawals leave to
+        # spend is what they pay out, less an RMD put back and the tax they
+        # pay. Taking off the whole year's tax, down to zero, gives that:
+        # when spare income pays some of the tax, spending needs nothing from
+        # withdrawals, so nothing is left either way. When the withdrawal
+        # can't pay all of it, other income pays the rest.
         total_withdrawn = yearly_withdrawal.sum(axis=1)
         total_taxes = yearly_total_tax.sum(axis=1)
         total_reinvested = yearly_reinvested.sum(axis=1)

@@ -148,8 +148,8 @@ def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
             "unspent_portfolio_income": (
                 "Taxable dividends and RMDs beyond spending are taxed and put "
                 "back into the portfolio. With no cost basis tracked, they are "
-                "taxed again when withdrawn. Other income beyond spending is "
-                "not saved."
+                "taxed again when withdrawn. Other income beyond spending pays "
+                "tax before the portfolio does, and what is left is not saved."
             ),
         },
     }

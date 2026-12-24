@@ -330,7 +330,7 @@ export function TaxSummary({ result, state }: { result: SimulationResult; state:
       )}
       {result.net_withdrawn_median != null && (
         <p className="mt-3 text-xs text-[var(--color-text-light)]">
-          Each year&apos;s tax comes out of that year&apos;s withdrawals first. Wages and other income pay any tax the withdrawals can&apos;t.
+          Income left over after spending pays each year&apos;s tax first, then that year&apos;s withdrawals do. If the portfolio runs out, the rest of your income pays what&apos;s left of the tax.
         </p>
       )}
       <p className="mt-3 text-xs text-[var(--color-text-light)]">

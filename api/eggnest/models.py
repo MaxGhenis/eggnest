@@ -374,9 +374,10 @@ class SimulationResult(BaseModel):
         default=None,
         description=(
             "Median of each path's withdrawals after tax, leaving out required "
-            "withdrawals put back into the portfolio. Each year's tax comes "
-            "out of that year's withdrawals first; other income pays any tax "
-            "they can't, which isn't subtracted here. Subtracting the two "
+            "withdrawals put back into the portfolio. Income left after "
+            "spending pays each year's tax first, then that year's withdrawals "
+            "do. Other income pays any tax they can't, which isn't subtracted "
+            "here. Subtracting the two "
             "medians above can give a different figure. "
             "Null only in a result saved by a release without this field."
         ),
