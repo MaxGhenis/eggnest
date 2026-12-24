@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from fastapi.testclient import TestClient
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
@@ -15,10 +16,12 @@ from eggnest.models import (
 )
 from eggnest.returns import generate_blended_returns
 from eggnest.simulation import (
+    ONE_CENT,
     MonteCarloSimulator,
     _household_social_security,
     compare_to_annuity,
 )
+from main import app
 
 
 def _flat_market_input(**overrides) -> SimulationInput:
@@ -551,6 +554,31 @@ class TestEmptyPortfolio:
             simulator, _ = self._run(balance, pension_annual=39_999.98)
             np.testing.assert_array_equal(simulator._failure_year, 1)
 
+    # $30,000 less $29,999.99 is 0.00999999999839929 in floats, and $1,000,000
+    # less $999,999.99 is 0.010000000009313226.
+    @pytest.mark.parametrize("spending", [30_000, 1_000_000, 5_000_000])
+    def test_exactly_one_cent_short_fails(self, spending):
+        simulator, result = self._run(
+            0, annual_spending=spending, pension_annual=spending - 0.01
+        )
+        np.testing.assert_array_equal(simulator._failure_year, 1)
+        assert result.success_rate == 0
+
+    @pytest.mark.parametrize("spending", [30_000, 1_000_000, 5_000_000])
+    @pytest.mark.parametrize("short", [0, 0.005])
+    def test_less_than_one_cent_short_is_covered(self, spending, short):
+        _, result = self._run(
+            0, annual_spending=spending, pension_annual=spending - short
+        )
+        assert result.success_rate == 1
+
+    @settings(max_examples=60)
+    @given(cents=st.integers(200, 1_000_000_000))
+    def test_the_one_cent_test_holds_for_any_amount(self, cents):
+        spending = cents / 100
+        assert spending - (cents - 1) / 100 >= ONE_CENT
+        assert spending - (cents - 0.5) / 100 < ONE_CENT
+
     @settings(max_examples=15)
     @example(benefit=2_000, spouse_benefit=1_000)
     @example(benefit=1_700, spouse_benefit=800)
@@ -619,6 +647,126 @@ def test_income_continues_after_every_portfolio_runs_out():
     result = _run_with_gain_taxes(MonteCarloSimulator(params))
     assert [row.pension for row in result.year_breakdown] == [30_000] * 3
     assert [row.net_income for row in result.year_breakdown] == [35_000, 30_000, 30_000]
+
+
+class TestAnnuityAfterDeath:
+    """Annuity payments are household income only while someone is alive."""
+
+    @staticmethod
+    def _run(monkeypatch, primary_alive, spouse_alive=None, **annuity):
+        years = primary_alive.shape[1] - 1
+        overrides = {}
+        if spouse_alive is None:
+            monkeypatch.setattr(
+                "eggnest.simulation.generate_alive_mask", lambda *args: primary_alive
+            )
+        else:
+            monkeypatch.setattr(
+                "eggnest.simulation.generate_joint_alive_mask",
+                lambda *args: (
+                    primary_alive,
+                    spouse_alive,
+                    primary_alive | spouse_alive,
+                ),
+            )
+            overrides = {
+                "has_spouse": True,
+                "spouse": SpouseInput(age=65),
+                "filing_status": "married_filing_jointly",
+            }
+        params = _flat_market_input(
+            initial_capital=100_000,
+            annual_spending=12_000,
+            max_age=65 + years,
+            include_mortality=True,
+            has_annuity=True,
+            annuity=AnnuityInput(monthly_payment=1_000, **annuity),
+            **overrides,
+        )
+        simulator = MonteCarloSimulator(params)
+        return simulator, _run_with_gain_taxes(simulator)
+
+    @pytest.mark.parametrize("kind", ["fixed_period", "life_with_guarantee"])
+    @pytest.mark.parametrize("dead", [40, 60, 100])
+    def test_a_guarantee_stops_being_income_when_everyone_has_died(
+        self, monkeypatch, kind, dead
+    ):
+        alive = np.ones((100, 3), dtype=bool)
+        alive[:dead, 1:] = False
+        simulator, result = self._run(
+            monkeypatch, alive, annuity_type=kind, guarantee_years=10
+        )
+        first, second = result.year_breakdown
+        assert first.annuity == first.net_income == 12_000
+        # The median household is alive with 40 deaths and dead with 60.
+        expected = 12_000 if dead == 40 else 0
+        assert second.annuity == second.total_income == expected
+        assert second.net_income == expected
+        # The annuity covers spending, so no estate or survivor draws anything.
+        np.testing.assert_array_equal(simulator._total_withdrawn, 0)
+        np.testing.assert_array_equal(simulator._final_values, 100_000)
+
+        # The comparison still counts the whole guarantee, dead or alive.
+        comparison = compare_to_annuity(
+            result, 1_000, 10, 2, net_withdrawn=simulator._net_withdrawn
+        )
+        assert comparison["annuity_total_guaranteed"] == 120_000
+
+    @pytest.mark.parametrize(
+        ("kind", "after_primary_dies"),
+        [
+            ("fixed_period", [12_000, 0]),
+            ("life_with_guarantee", [12_000, 0]),
+            ("life_only", [0, 0]),
+        ],
+    )
+    def test_a_surviving_spouse_keeps_a_guarantee(
+        self, monkeypatch, kind, after_primary_dies
+    ):
+        # The primary dies after one year. The guarantee lasts two.
+        primary = np.ones((100, 4), dtype=bool)
+        primary[:, 1:] = False
+        spouse = np.ones((100, 4), dtype=bool)
+        _, result = self._run(
+            monkeypatch, primary, spouse, annuity_type=kind, guarantee_years=2
+        )
+        assert [row.annuity for row in result.year_breakdown] == [
+            12_000,
+            *after_primary_dies,
+        ]
+
+
+class TestAnnuityEndpoint:
+    # $10,000 invested and $12,000 of wages taxed at 10%, for $20,000 of
+    # spending. Year one draws $8,000 and $1,200 of tax. Year two draws the
+    # last $800, which that year's tax takes. Withdrawals after tax: $8,000.
+    # Withdrawals before tax are $10,000, and less all tax they are $7,600.
+    @pytest.mark.parametrize(("monthly", "beats"), [(650, 1.0), (750, 0.0)])
+    def test_uses_the_simulators_own_net_withdrawals(self, monkeypatch, monthly, beats):
+        def wage_tax(self, capital_gains_array, employment_income_array, **kwargs):
+            tax = 0.10 * employment_income_array
+            return {
+                "total_tax": tax,
+                "federal_income_tax": tax,
+                "state_income_tax": np.zeros_like(tax),
+            }
+
+        monkeypatch.setattr("eggnest.tax.TaxCalculator.calculate_batch_taxes", wage_tax)
+        params = _flat_market_input(**TestLifetimeTax.WAGES)
+        response = TestClient(app).post(
+            "/compare-annuity",
+            json={
+                "simulation_input": params.model_dump(mode="json"),
+                "annuity_monthly_payment": monthly,
+                "annuity_guarantee_years": 1,
+            },
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["annuity_total_guaranteed"] == monthly * 12
+        assert body["simulation_median_total_income"] == pytest.approx(8_000)
+        # Without the per-path figures, the share would be a guess: 25% or 75%.
+        assert body["probability_simulation_beats_annuity"] == beats
 
 
 class TestInitialWithdrawalRate:

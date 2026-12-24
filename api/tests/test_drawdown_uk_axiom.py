@@ -825,29 +825,22 @@ class TestAgainstCompiledEngine:
         axiom, compiled = self.tax_both_ways(np.arange(0.0, 200_001.0, 500.0), 0.0)
         assert np.max(np.abs(axiom - compiled)) <= 1.0
 
-    def test_income_tax_matches_with_interest_clear_of_the_thresholds(self):
-        # Total income stays clear of £50,270 and £125,140 by more than the
-        # interest, where the engines part ways (see the next test).
-        draws = np.concatenate(
-            [np.arange(0.0, 27_001.0, 500.0), np.arange(32_000.0, 100_001.0, 500.0)]
-        )
-        axiom, compiled = self.tax_both_ways(draws, 1_500.0)
+    def test_income_tax_matches_with_interest(self):
+        axiom, compiled = self.tax_both_ways(np.arange(0.0, 200_001.0, 500.0), 1_500.0)
         assert np.max(np.abs(axiom - compiled)) <= 1.0
 
     def test_savings_allowance_where_interest_straddles_the_threshold(self):
-        # Two intended differences from the compiled engine. ITA 2007 s.12B(8)
-        # counts income that would be higher-rate but for the savings nil
-        # rate, so £49,000 pension and £1,500 interest get the £500 allowance.
-        # And s.25(2) sets the Personal Allowance where it saves most: £1,000
-        # of it against interest, so the £500 left is nil and £37,430 of
+        # ITA 2007 s.12B(8) counts income that would be higher-rate but for the
+        # savings nil rate, so £49,000 pension and £1,500 interest get the £500
+        # allowance. And s.25(2) sets the Personal Allowance where it saves most:
+        # £1,000 of it against interest, so the £500 left is nil and £37,430 of
         # pension pays 20%.
-        tax = axiom_uk.calculate_uk_tax_axiom(
-            _inputs(
-                private_pension_income=np.array([49_000.0]),
-                savings_interest=np.array([1_500.0]),
-            )
-        ).income_tax[0]
-        assert tax == pytest.approx(7_486.0, abs=0.01)
+        inputs = _inputs(
+            private_pension_income=np.array([49_000.0]),
+            savings_interest=np.array([1_500.0]),
+        )
+        for calculate in (axiom_uk.calculate_uk_tax_axiom, calculate_uk_tax):
+            assert calculate(inputs).income_tax[0] == pytest.approx(7_486.0, abs=0.01)
 
 
 class TestFrontendFixture:

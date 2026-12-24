@@ -309,7 +309,9 @@ class YearBreakdown(BaseModel):
     social_security: float = Field(default=0, description="Social Security benefits")
     pension: float = Field(default=0, description="Pension income")
     dividends: float = Field(default=0, description="Dividend income from portfolio")
-    annuity: float = Field(default=0, description="Annuity payments")
+    annuity: float = Field(
+        default=0, description="Annuity payments while anyone in the household is alive"
+    )
     total_income: float = Field(
         ..., description="Total income for the year, before portfolio withdrawals"
     )
