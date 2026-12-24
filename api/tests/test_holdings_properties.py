@@ -11,7 +11,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 
 from eggnest.holdings import HoldingsTracker
 from eggnest.models import AccountType, FundType, Holding, WithdrawalStrategy
-from eggnest.rmd import RMD_START_AGE, UNIFORM_LIFETIME_TABLE
+from eggnest.rmd import UNIFORM_LIFETIME_TABLE
 
 STRATEGIES = get_args(WithdrawalStrategy)
 ORDERS = {
@@ -53,12 +53,13 @@ def withdrawal_cases(draw):
     )
     total = sum(h.balance for h in holdings)
     paths = draw(st.lists(withdrawal_path(total), min_size=1, max_size=5))
-    age = draw(st.integers(60, 100))
-    return holdings, paths, age
+    # An age and a birth year, on both sides of the change in start age.
+    who = draw(st.integers(60, 100)), draw(st.integers(1951, 1968))
+    return holdings, paths, who
 
 
 def tracker_for(case, strategy):
-    holdings, paths, age = case
+    holdings, paths, who = case
     tracker = HoldingsTracker(
         holdings,
         n_simulations=len(paths),
@@ -69,7 +70,7 @@ def tracker_for(case, strategy):
     amounts, taxes, alive, multipliers = zip(*paths, strict=True)
     for holding in tracker.holdings:
         holding.balance *= multipliers
-    return tracker, np.array(amounts), np.array(taxes), np.array(alive), age
+    return tracker, np.array(amounts), np.array(taxes), np.array(alive), who
 
 
 def by_category(tracker, values):
@@ -82,11 +83,11 @@ def by_category(tracker, values):
 @pytest.mark.parametrize("strategy", STRATEGIES)
 @given(case=withdrawal_cases())
 def test_withdrawal_accounting(strategy, case):
-    tracker, amount, taxes, alive, age = tracker_for(case, strategy)
+    tracker, amount, taxes, alive, who = tracker_for(case, strategy)
     for need, apply_rmd in ((amount, True), (taxes, False)):
         before = tracker.total_balance
         categories = by_category(tracker, (h.balance for h in tracker.holdings))
-        result = tracker.withdraw(need, age, alive=alive, apply_rmd=apply_rmd)
+        result = tracker.withdraw(need, *who, alive=alive, apply_rmd=apply_rmd)
 
         assert_allclose(
             before - result["total"] + result["reinvested"],
@@ -115,11 +116,11 @@ def test_withdrawal_accounting(strategy, case):
 @pytest.mark.parametrize("strategy", STRATEGIES)
 @given(case=withdrawal_cases())
 def test_withdrawal_meets_need_subject_to_rmd_and_available_balance(strategy, case):
-    tracker, amount, taxes, alive, age = tracker_for(case, strategy)
+    tracker, amount, taxes, alive, who = tracker_for(case, strategy)
     for need, apply_rmd in ((amount, True), (taxes, False)):
         need = np.where(alive, need, 0)
         available = tracker.total_balance
-        result = tracker.withdraw(need, age, alive=alive, apply_rmd=apply_rmd)
+        result = tracker.withdraw(need, *who, alive=alive, apply_rmd=apply_rmd)
         expected = np.maximum(result["traditional_rmd"], np.minimum(need, available))
         assert_allclose(result["total"], expected, rtol=0, atol=ATOL)
 
@@ -127,11 +128,11 @@ def test_withdrawal_meets_need_subject_to_rmd_and_available_balance(strategy, ca
 @pytest.mark.parametrize("strategy", STRATEGIES)
 @given(case=withdrawal_cases())
 def test_dead_paths_do_not_withdraw_even_with_positive_need(strategy, case):
-    tracker, amount, taxes, alive, age = tracker_for(case, strategy)
+    tracker, amount, taxes, alive, who = tracker_for(case, strategy)
     alive[0] = False
     before = tracker.total_balance[~alive]
     for need, apply_rmd in ((amount, True), (taxes, False)):
-        result = tracker.withdraw(need, age, alive=alive, apply_rmd=apply_rmd)
+        result = tracker.withdraw(need, *who, alive=alive, apply_rmd=apply_rmd)
         assert not np.any(result["total"][~alive])
         assert_array_equal(tracker.total_balance[~alive], before)
 
@@ -139,9 +140,9 @@ def test_dead_paths_do_not_withdraw_even_with_positive_need(strategy, case):
 @pytest.mark.parametrize(("strategy", "order"), ORDERS.items())
 @given(case=withdrawal_cases())
 def test_sequential_withdrawals_exhaust_earlier_categories(strategy, order, case):
-    tracker, amount, taxes, alive, age = tracker_for(case, strategy)
+    tracker, amount, taxes, alive, who = tracker_for(case, strategy)
     for need, apply_rmd in ((amount, True), (taxes, False)):
-        result = tracker.withdraw(need, age, alive=alive, apply_rmd=apply_rmd)
+        result = tracker.withdraw(need, *who, alive=alive, apply_rmd=apply_rmd)
         ending = by_category(tracker, (h.balance for h in tracker.holdings))
         for earlier, later in combinations(order, 2):
             # The mandatory RMD is independent of discretionary withdrawal order.
@@ -151,28 +152,29 @@ def test_sequential_withdrawals_exhaust_earlier_categories(strategy, order, case
 @pytest.mark.parametrize("strategy", STRATEGIES)
 @given(case=withdrawal_cases())
 def test_rmd_age_balance_and_alive_mask(strategy, case):
-    tracker, amount, taxes, alive, age = tracker_for(case, strategy)
+    tracker, amount, taxes, alive, who = tracker_for(case, strategy)
     traditional = by_category(tracker, (h.balance for h in tracker.holdings))[
         "traditional"
     ]
     expected = np.zeros_like(traditional)
-    if age >= RMD_START_AGE:
+    age, birth_year = who
+    if age >= (73 if birth_year < 1960 else 75):
         expected = traditional / UNIFORM_LIFETIME_TABLE[age]
-    assert_allclose(tracker.calculate_rmd(age), expected, rtol=0, atol=ATOL)
-    result = tracker.withdraw(amount, age, alive=alive)
+    assert_allclose(tracker.calculate_rmd(*who), expected, rtol=0, atol=ATOL)
+    result = tracker.withdraw(amount, *who, alive=alive)
     expected = np.where(alive, np.minimum(expected, traditional), 0)
     assert_allclose(result["traditional_rmd"], expected, rtol=0, atol=ATOL)
-    tax_result = tracker.withdraw(taxes, age, alive=alive, apply_rmd=False)
+    tax_result = tracker.withdraw(taxes, *who, alive=alive, apply_rmd=False)
     assert_array_equal(tax_result["traditional_rmd"], np.zeros_like(traditional))
 
 
 @pytest.mark.parametrize("strategy", STRATEGIES)
 @given(case=withdrawal_cases())
 def test_dead_paths_with_no_need_freeze_through_withdrawal_and_growth(strategy, case):
-    tracker, amount, _, alive, age = tracker_for(case, strategy)
+    tracker, amount, _, alive, who = tracker_for(case, strategy)
     alive[0] = False
     before = [h.balance[~alive].copy() for h in tracker.holdings]
-    tracker.withdraw(np.where(alive, amount, 0), age, alive=alive)
+    tracker.withdraw(np.where(alive, amount, 0), *who, alive=alive)
     tracker.apply_growth(0, alive=alive)
     for holding, starting in zip(tracker.holdings, before, strict=True):
         assert_array_equal(holding.balance[~alive], starting)
@@ -198,10 +200,10 @@ def test_growth_and_dividends_by_account(case):
 
 @given(case=withdrawal_cases())
 def test_pro_rata_handles_empty_paths_without_invalid_division(case):
-    tracker, amount, taxes, alive, age = tracker_for(case, "pro_rata")
+    tracker, amount, taxes, alive, who = tracker_for(case, "pro_rata")
     with np.errstate(divide="raise", invalid="raise"):
-        tracker.withdraw(amount, age, alive=alive)
-        tracker.withdraw(taxes, age, alive=alive, apply_rmd=False)
+        tracker.withdraw(amount, *who, alive=alive)
+        tracker.withdraw(taxes, *who, alive=alive, apply_rmd=False)
 
 
 def test_surplus_rmd_goes_to_the_taxable_holding():
@@ -209,9 +211,9 @@ def test_surplus_rmd_goes_to_the_taxable_holding():
         Holding(account_type="traditional_ira", fund="vt", balance=2650.0),
         Holding(account_type="taxable", fund="vt", balance=500.0),
     ]
-    case = holdings, [(50.0, 0.0, True, 1.0)], 73
-    tracker, amount, _, alive, age = tracker_for(case, "taxable_first")
-    result = tracker.withdraw(amount, age, alive=alive)
+    case = holdings, [(50.0, 0.0, True, 1.0)], (73, 1953)
+    tracker, amount, _, alive, who = tracker_for(case, "taxable_first")
+    result = tracker.withdraw(amount, *who, alive=alive)
     # The $100 RMD pays the $50 need, and the other $50 is reinvested.
     assert_allclose(result["traditional_rmd"], 100.0, rtol=0, atol=ATOL)
     assert_allclose(result["reinvested"], 50.0, rtol=0, atol=ATOL)
@@ -225,6 +227,10 @@ def test_each_path_uses_its_own_age(case, data):
     tracker, _, _, _, _ = tracker_for(case, "taxable_first")
     n = tracker.n_simulations
     ages = data.draw(st.lists(st.integers(60, 100), min_size=n, max_size=n))
-    actual = tracker.calculate_rmd(np.array(ages))
-    expected = [tracker.calculate_rmd(age)[i] for i, age in enumerate(ages)]
+    births = data.draw(st.lists(st.integers(1951, 1968), min_size=n, max_size=n))
+    actual = tracker.calculate_rmd(np.array(ages), np.array(births))
+    expected = [
+        tracker.calculate_rmd(age, birth_year)[i]
+        for i, (age, birth_year) in enumerate(zip(ages, births, strict=True))
+    ]
     assert_allclose(actual, expected, rtol=0, atol=ATOL)

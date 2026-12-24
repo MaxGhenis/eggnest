@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from .citations import Citation
 from .constants import STATE_FIPS
 from .money import Money, cents
-from .rmd import RMD_START_AGE, calculate_rmd
+from .rmd import calculate_rmd, rmd_start_age
 
 USDrawdownSource = Literal["traditional", "roth", "taxable", "cash"]
 USDrawdownFilingStatus = Literal["single", "married_filing_jointly"]
@@ -126,6 +126,12 @@ class USDrawdownPerson(BaseModel):
     def age(self) -> int:
         """Age at the end of the tax year."""
         return SUPPORTED_TAX_YEAR - self.birth_year
+
+    @property
+    def rmd_start_age(self) -> int:
+        """The age their required minimums start: 73 for anyone who owes one in
+        2026. From 2033 it can be 75, so nothing here assumes 73."""
+        return rmd_start_age(self.birth_year)
 
     @property
     def withdraws_from_workplace_plan(self) -> bool:
@@ -279,13 +285,14 @@ class USDrawdownYearInput(BaseModel):
 
     def _why_the_limit_can_be_lower(self, who: USDrawdownOwner) -> str:
         """A sentence for the refusal, where a minimum someone put off from the
-        year they turned 73 has to come out before they convert."""
+        year they reached their starting age has to come out before they convert."""
         last_year = self.tax_year - 1
-        if self.person(who).age != RMD_START_AGE + 1:
+        start_age = self.person(who).rmd_start_age
+        if self.person(who).age != start_age + 1:
             return ""
         they, theirs = ("they", "their") if who == "spouse" else ("you", "your")
         return (
-            f" {they.capitalize()} turned 73 in {last_year}, so if {they} put off "
+            f" {they.capitalize()} turned {start_age} in {last_year}, so if {they} put off "
             f"{theirs} {last_year} minimum, that has to come out first too (26 CFR "
             f"1.402(c)-2(f)(1)), and {theirs} real limit may be lower."
         )
@@ -354,8 +361,11 @@ class USDrawdownYearInput(BaseModel):
 
 def minimum_cents(person: USDrawdownPerson) -> int:
     """This person's required minimum on their whole traditional balance, from
-    the Uniform Lifetime Table, in whole cents. Zero before age 73."""
-    return cents(calculate_rmd(person.traditional_balance, person.age))
+    the Uniform Lifetime Table, in whole cents. Zero before their
+    starting age."""
+    return cents(
+        calculate_rmd(person.traditional_balance, person.age, person.birth_year)
+    )
 
 
 def source_balance(inputs: USDrawdownYearInput) -> float:

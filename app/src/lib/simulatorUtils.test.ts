@@ -7,7 +7,8 @@ import {
 import { DEFAULT_ANNUITY, DEFAULT_PARAMS, DEFAULT_SPOUSE, URL_PARAM_MAP } from "./constants";
 import {
   ASSUMED_INFLATION, buildFullParams, buildUrlParams, formatCurrency, formatPercent, getErrorInfo,
-  getSuccessRateInterpretation, getWithdrawalRateContext, parseUrlParams,
+  describeRequiredWithdrawals, getSuccessRateInterpretation, getWithdrawalRateContext, parseUrlParams,
+  requiredWithdrawalStartAge,
 } from "./simulatorUtils";
 
 describe("simulator URL parameters", () => {
@@ -266,5 +267,22 @@ describe("assumed inflation", () => {
 
     expect(defaults.map((match) => Number(match[1]))).toEqual([ASSUMED_INFLATION]);
     expect(DEFAULT_PARAMS).not.toHaveProperty("inflation_rate");
+  });
+});
+
+describe("required withdrawals", () => {
+  // Born in 1958 and 1959: 73. Born in 1960 and 1961: 75.
+  it.each([[68, 73], [67, 73], [66, 75], [65, 75]])("aged %i in 2026 start at %i", (age, start) => {
+    expect(requiredWithdrawalStartAge(age, 2026)).toBe(start);
+  });
+
+  it("depends on the start year as well as the age", () => {
+    expect(requiredWithdrawalStartAge(66, 2025)).toBe(73);
+    expect(requiredWithdrawalStartAge(66, 2026)).toBe(75);
+  });
+
+  it("uses the past tense for people already at their age", () => {
+    expect(describeRequiredWithdrawals(73, 72, 2026)).toContain("Yours started at age 73, for someone born in 1953");
+    expect(describeRequiredWithdrawals(73, 72, 2026)).toContain("theirs start at 73.");
   });
 });

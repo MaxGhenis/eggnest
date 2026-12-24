@@ -844,7 +844,7 @@ class TestTaxAdvantagedDividends:
         tracker = self._tracker()
         alive = np.zeros(10, dtype=bool)
         alive[:5] = True
-        result = tracker.withdraw(np.zeros(10), age=80, alive=alive)
+        result = tracker.withdraw(np.zeros(10), age=80, birth_year=1946, alive=alive)
         assert np.all(result["traditional_rmd"][~alive] == 0)
         assert np.all(result["traditional_rmd"][alive] > 0)
         trad = tracker.holdings[0]

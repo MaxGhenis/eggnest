@@ -4,7 +4,7 @@ import numpy as np
 
 from eggnest.holdings import HoldingsTracker, create_holdings_tracker
 from eggnest.models import Holding, SimulationInput
-from eggnest.rmd import RMD_START_AGE, calculate_rmd, get_rmd_factor
+from eggnest.rmd import calculate_rmd, get_rmd_factor
 
 
 class TestHoldingModel:
@@ -123,35 +123,31 @@ class TestRMD:
 
     def test_rmd_before_start_age(self):
         """Test RMD is 0 before RMD start age."""
-        assert calculate_rmd(500_000, 65) == 0
-        assert calculate_rmd(500_000, 72) == 0
+        assert calculate_rmd(500_000, 65, birth_year=1953) == 0
+        assert calculate_rmd(500_000, 72, birth_year=1953) == 0
 
     def test_rmd_at_start_age(self):
         """Test RMD at age 73."""
-        rmd = calculate_rmd(500_000, 73)
+        rmd = calculate_rmd(500_000, 73, birth_year=1953)
         # 500,000 / 26.5 = 18,867.92
         assert abs(rmd - 18_867.92) < 1
 
     def test_rmd_increases_with_age(self):
         """Test RMD factor increases with age (shorter distribution period)."""
-        factor_75 = get_rmd_factor(75)
-        factor_85 = get_rmd_factor(85)
-        factor_95 = get_rmd_factor(95)
+        factor_75 = get_rmd_factor(75, birth_year=1953)
+        factor_85 = get_rmd_factor(85, birth_year=1953)
+        factor_95 = get_rmd_factor(95, birth_year=1953)
 
         assert factor_75 < factor_85 < factor_95
 
     def test_rmd_zero_balance(self):
         """Test RMD is 0 with zero balance."""
-        assert calculate_rmd(0, 80) == 0
+        assert calculate_rmd(0, 80, birth_year=1946) == 0
 
     def test_rmd_factor_before_start(self):
         """Test RMD factor is 0 before start age."""
-        assert get_rmd_factor(60) == 0
-        assert get_rmd_factor(72) == 0
-
-    def test_rmd_start_age_constant(self):
-        """Test RMD start age is 73 per SECURE 2.0."""
-        assert RMD_START_AGE == 73
+        assert get_rmd_factor(60, birth_year=1953) == 0
+        assert get_rmd_factor(72, birth_year=1953) == 0
 
 
 class TestHoldingsTracker:
@@ -241,7 +237,7 @@ class TestHoldingsTracker:
             withdrawal_strategy="taxable_first",
         )
         # Withdraw 30k (less than taxable balance)
-        result = tracker.withdraw(np.full(10, 30_000), age=60)
+        result = tracker.withdraw(np.full(10, 30_000), age=60, birth_year=1966)
         assert np.allclose(result["taxable"], 30_000)
         assert np.allclose(result["traditional"], 0)
         assert np.allclose(tracker.taxable_balance, 20_000)
@@ -260,7 +256,7 @@ class TestHoldingsTracker:
             withdrawal_strategy="taxable_first",
         )
         # Withdraw 50k (more than taxable balance)
-        result = tracker.withdraw(np.full(10, 50_000), age=60)
+        result = tracker.withdraw(np.full(10, 50_000), age=60, birth_year=1966)
         assert np.allclose(result["taxable"], 30_000)  # All of taxable
         assert np.allclose(result["traditional"], 20_000)  # Remainder from traditional
         assert np.allclose(tracker.taxable_balance, 0)
@@ -279,7 +275,7 @@ class TestHoldingsTracker:
             withdrawal_strategy="taxable_first",
         )
         # At age 73, RMD = 500,000 / 26.5 ≈ 18,868
-        result = tracker.withdraw(np.full(10, 10_000), age=73)
+        result = tracker.withdraw(np.full(10, 10_000), age=73, birth_year=1953)
         # RMD should be taken even though we only need 10k
         assert np.all(result["traditional_rmd"] > 10_000)
         # No additional taxable withdrawal needed since RMD covers spending

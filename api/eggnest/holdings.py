@@ -235,23 +235,28 @@ class HoldingsTracker:
             )
             h.balance = h.balance + amount * share
 
-    def calculate_rmd(self, age: int | np.ndarray) -> np.ndarray:
+    def calculate_rmd(
+        self, age: int | np.ndarray, birth_year: int | np.ndarray
+    ) -> np.ndarray:
         """
         Calculate Required Minimum Distribution for traditional accounts.
 
         Args:
             age: Current age of the account holder, or one age per path
+            birth_year: The holder's birth year, or one per path. It sets the
+                age at which RMDs start.
 
         Returns:
             RMD amount (n_simulations,)
         """
-        factor = np.vectorize(get_rmd_factor, otypes=[float])(age)
+        factor = np.vectorize(get_rmd_factor, otypes=[float])(age, birth_year)
         return np.maximum(0.0, self.traditional_balance * factor)
 
     def withdraw(
         self,
         amount: np.ndarray,
         age: int | np.ndarray,
+        birth_year: int | np.ndarray,
         alive: np.ndarray | None = None,
         apply_rmd: bool = True,
     ) -> dict[str, np.ndarray]:
@@ -265,6 +270,7 @@ class HoldingsTracker:
         Args:
             amount: Total amount needed (n_simulations,)
             age: Current age for the RMD, or one age per path
+            birth_year: Birth year for the RMD's start age, or one per path
             alive: Optional mask; dead paths take no withdrawals or RMDs
             apply_rmd: Skip the RMD step (e.g. a second same-year withdrawal)
 
@@ -291,7 +297,7 @@ class HoldingsTracker:
 
         # Step 1: Handle RMDs first (must be taken from traditional)
         if apply_rmd:
-            rmd = self.calculate_rmd(age)
+            rmd = self.calculate_rmd(age, birth_year)
             rmd_withdrawal = np.minimum(rmd, self.traditional_balance)
             if alive is not None:
                 rmd_withdrawal = np.where(alive, rmd_withdrawal, 0.0)

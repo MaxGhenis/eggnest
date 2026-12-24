@@ -118,7 +118,9 @@ function simulate(params, n_simulations):
 
             # Calculate RMD if applicable
             # (age is the surviving spouse's once the primary dies)
-            if age >= 73:
+            # (75 if born in 1960 or later, otherwise 73; birth_year is
+            # START_YEAR minus that person's age at the start)
+            if age >= rmd_start_age(birth_year):
                 rmd = traditional_balance / rmd_factor(age)
                 rmd = min(rmd, traditional_balance)
 

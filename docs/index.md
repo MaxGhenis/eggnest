@@ -91,7 +91,7 @@ Eggnest addresses these limitations through three innovations:
 
 3. **Calendar-year bracket inflation**: Tax calculations use the appropriate future year, so PolicyEngine applies inflation-adjusted brackets. The same nominal income faces lower effective rates in future years.
 
-4. **RMD enforcement**: Required minimum distributions from traditional accounts at age 73+ are automatically calculated and enforced using IRS Uniform Lifetime Table factors {cite:p}`irs2022`.
+4. **RMD enforcement**: Required minimum distributions from traditional accounts are automatically calculated and enforced from age 73 or 75, depending on birth year, using IRS Uniform Lifetime Table factors {cite:p}`irs2022`.
 
 ## Methods
 
@@ -271,11 +271,21 @@ The same ${eval}`r.bracket_inflation.income:,` income that produces ${eval}`f"{r
 
 ### Required Minimum Distributions
 
-Traditional retirement accounts require minimum distributions starting at age 73 (under SECURE 2.0 Act) {cite:p}`irs2022`. RMDs are calculated as:
+Traditional retirement accounts require minimum distributions from an age that depends on when the person was born:
+
+| Born | Starting age | Source |
+|------|--------------|--------|
+| 1951 to 1958 | 73 | {cite:t}`rmdfinal2024`, 26 CFR 1.401(a)(9)-2(b)(2)(iv) |
+| 1959 | 73 | {cite:t}`rmdproposed2024`, proposed 26 CFR 1.401(a)(9)-2(b)(2)(v) |
+| 1960 or later | 75 | {cite:t}`rmdfinal2024`, 26 CFR 1.401(a)(9)-2(b)(2)(vi) |
+
+The statute is 26 USC 401(a)(9)(C)(v) {cite:p}`usc401`. Its two clauses both cover people born in 1959, so their age rests on a proposed rule that isn't final.
+
+RMDs are calculated as:
 
 $$\text{RMD} = \frac{\text{Traditional Balance}}{\text{Life Expectancy Factor}}$$
 
-Where the Life Expectancy Factor comes from the IRS Uniform Lifetime Table:
+Where the Life Expectancy Factor comes from the IRS Uniform Lifetime Table {cite:p}`irs2022`:
 
 | Age | Factor | Age | Factor | Age | Factor |
 |-----|--------|-----|--------|-----|--------|
@@ -291,10 +301,10 @@ For the reference case at age 75 with ${eval}`f"{r.rmd_example.traditional_balan
 
 RMDs are **mandatory** regardless of the withdrawal strategy. When an RMD exceeds the amount needed for spending, the excess is taxed but not spent. The simulator taxes the full distribution and puts the excess into the taxable holdings, in proportion to their balances. If they are all empty, the first one takes it. A portfolio with no taxable holding gets a new one, in the same fund as its first traditional holding.
 
-RMDs follow the primary person's age while they live, then the surviving spouse's. Two limits apply:
+RMDs follow the primary person's age and starting age while they live, then the surviving spouse's. Two limits apply:
 
 - **Owners**: Holdings don't record who owns them. While both spouses live, a spouse's own account follows the primary's age, and a survivor is treated as owning every account.
-- **Starting age**: The simulator starts everyone's RMDs at 73, whatever their birth year.
+- **Birth year**: The simulator knows whole ages, so it takes each person's birth year as the start year minus their age. Someone whose birthday is still to come that year was born a year earlier. This matters only if that moves them from 1960 to 1959, when they would start at 73, not 75. People born before 1951 are past 73 in any run that starts now, so the simulator uses 73 for them too.
 
 ### Unspent Portfolio Income
 

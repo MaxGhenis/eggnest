@@ -10,6 +10,7 @@ from typing import Any
 
 from eggnest import __version__
 from eggnest.models import SimulationInput, SimulationResult
+from eggnest.rmd import rmd_start_age
 from eggnest.simulation import START_YEAR, MonteCarloSimulator
 
 from .schemas import (
@@ -132,9 +133,8 @@ def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
         ),
         "account_rules": {
             "traditional_accounts": (
-                "Withdrawals and RMDs are modeled as ordinary income; RMDs "
-                "start at 73 and follow the primary's age, then the surviving "
-                "spouse's, because holdings have no owner; "
+                "Withdrawals and RMDs are modeled as ordinary income; "
+                f"{_rmd_age_rule(inputs)} "
                 "dividends reinvest untaxed inside the account."
             ),
             "roth_accounts": (
@@ -162,6 +162,27 @@ def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
     return assumptions
 
 
+def _rmd_age_rule(inputs: SimulationInput) -> str:
+    """When this household's required withdrawals start, and whose age counts."""
+    primary = START_YEAR - inputs.current_age
+    rule = (
+        "RMDs start at 73 for people born before 1960 and at 75 for people born "
+        "in 1960 or later. Birth year is the start year minus the current age, "
+        f"so the primary counts as born in {primary} and starts at "
+        f"{rmd_start_age(primary)}"
+    )
+    if inputs.has_spouse and inputs.spouse:
+        spouse = START_YEAR - inputs.spouse.age
+        rule += (
+            f", and the spouse counts as born in {spouse} and starts at "
+            f"{rmd_start_age(spouse)}"
+        )
+    return (
+        f"{rule}. RMDs follow the primary while alive, then the surviving "
+        "spouse, because holdings have no owner;"
+    )
+
+
 def _sources() -> list[ModelSource]:
     return [
         ModelSource(
@@ -175,6 +196,30 @@ def _sources() -> list[ModelSource]:
             url="https://github.com/PolicyEngine/policyengine-core",
             version=package_version("policyengine-core"),
             notes="Microsimulation framework used by PolicyEngine US.",
+        ),
+        ModelSource(
+            name="26 USC 401(a)(9)(C)(v)",
+            url="https://www.law.cornell.edu/uscode/text/26/401",
+            notes=(
+                "Sets the age at which required minimum distributions start: "
+                "73, or 75 for people who reach 74 after 2032."
+            ),
+        ),
+        ModelSource(
+            name="26 CFR 1.401(a)(9)-2(b)(2), final rule of July 19, 2024",
+            url="https://www.federalregister.gov/d/2024-14542",
+            notes=(
+                "Applies the statute by birth year: 73 for 1951 through 1958, "
+                "and 75 for 1960 or later."
+            ),
+        ),
+        ModelSource(
+            name="Proposed 26 CFR 1.401(a)(9)-2(b)(2)(v), July 19, 2024",
+            url="https://www.federalregister.gov/d/2024-14543",
+            notes=(
+                "Gives 73 for people born in 1959, whom both clauses of the "
+                "statute cover. Eggnest follows it, though it isn't final."
+            ),
         ),
         ModelSource(
             name="Eggnest's embedded mortality assumptions (unknown source)",

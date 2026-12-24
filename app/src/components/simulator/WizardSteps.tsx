@@ -14,6 +14,7 @@ import { isValidRetirementAge } from "../../lib/validation";
 import type { PortfolioMode, WithdrawalStrategy } from "../../hooks/usePortfolio";
 import {
   ASSUMED_INFLATION,
+  describeRequiredWithdrawals,
   formatCurrency,
   formatPercent,
   getWithdrawalRateContext,
@@ -62,7 +63,7 @@ export function useWizardSteps({
     {
       id: "money", title: "Your money", subtitle: "How much have you saved, and how much do you need?",
       content: (
-        <MoneyStep params={params} updateParam={updateParam} portfolioMode={portfolioMode}
+        <MoneyStep params={params} updateParam={updateParam} spouse={spouse} portfolioMode={portfolioMode}
           setPortfolioMode={setPortfolioMode} holdings={holdings} setHoldings={setHoldings}
           withdrawalStrategy={withdrawalStrategy} setWithdrawalStrategy={setWithdrawalStrategy} />
       ),
@@ -153,9 +154,10 @@ function AboutYouStep({ params, updateParam }: {
   );
 }
 
-function MoneyStep({ params, updateParam, portfolioMode, setPortfolioMode, holdings, setHoldings, withdrawalStrategy, setWithdrawalStrategy }: {
+export function MoneyStep({ params, updateParam, spouse, portfolioMode, setPortfolioMode, holdings, setHoldings, withdrawalStrategy, setWithdrawalStrategy }: {
   params: SimulationInput;
   updateParam: <K extends keyof SimulationInput>(key: K, value: SimulationInput[K]) => void;
+  spouse: SpouseInput;
   portfolioMode: PortfolioMode;
   setPortfolioMode: React.Dispatch<React.SetStateAction<PortfolioMode>>;
   holdings: Holding[];
@@ -216,7 +218,7 @@ function MoneyStep({ params, updateParam, portfolioMode, setPortfolioMode, holdi
             <label className={labelCls}>Your holdings</label>
             <div className="rounded-[var(--radius-md)] border border-[var(--color-primary-200)] bg-[var(--color-primary-50)] p-3 text-sm">
               <p className="font-medium text-[var(--color-primary-dark)]">Track each account for tax-optimized withdrawals</p>
-              <p className="mt-1 text-xs text-[var(--color-primary)]">RMDs automatically calculated for traditional accounts at age 73+</p>
+              <p className="mt-1 text-xs text-[var(--color-primary)]">{describeRequiredWithdrawals(params.current_age, params.has_spouse ? spouse.age : undefined)}</p>
             </div>
             <HoldingsEditor holdings={holdings} onChange={setHoldings} />
           </div>
