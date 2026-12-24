@@ -40,12 +40,7 @@ export function AnnuityComparison({ annuityResult }: { annuityResult: AnnuityCom
         </div>
         <div className="rounded-[var(--radius-md)] bg-[var(--color-primary-50)] p-4 border border-[var(--color-primary-200)]">
           <div className={labelCls}>Portfolio pays more</div>
-          <div className="mt-1 text-xl font-bold" style={{
-            color: annuityResult.probability_simulation_beats_annuity >= 0.6 ? "#10b981"
-              : annuityResult.probability_simulation_beats_annuity >= 0.4 ? "#f59e0b" : "#ef4444"
-          }}>
-            {formatPercent(annuityResult.probability_simulation_beats_annuity)}
-          </div>
+          <div className="mt-1 text-xl font-bold text-[var(--color-text)]">{formatPercent(annuityResult.probability_simulation_beats_annuity)}</div>
           <div className={noteCls}>Share of simulated paths</div>
         </div>
       </div>
@@ -55,7 +50,7 @@ export function AnnuityComparison({ annuityResult }: { annuityResult: AnnuityCom
         </p>
       )}
       <p className="mt-4 text-sm text-[var(--color-text-muted)]">
-        {describeAnnuityPayments(annuity_type, years)} Both sides face the same simulated markets and deaths, and stop at the end of your plan. We leave out what the annuity costs, the tax on its payments, and any savings left over.
+        {describeAnnuityPayments(annuity_type, years)} Both sides face the same simulated markets and deaths, and stop at the end of your plan. The portfolio pays out only what your spending needs, so it can pay less and still have savings left. We leave out what the annuity costs, the tax on its payments, and those savings.
       </p>
       <div className="mt-4 rounded-[var(--radius-md)] bg-[var(--color-bg-alt)] p-3 text-sm">
         <strong>Modeled summary:</strong> {annuityResult.comparison_summary}

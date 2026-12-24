@@ -365,7 +365,7 @@ The simulator runs the plan twice, with its annuity and without it, through the 
 
 Guaranteed payments after a death go to the estate. They count here, though they aren't the household's income in the plan's own results. The guaranteed total is a separate figure. It covers only the plan's years, and a life-only annuity has none.
 
-The comparison leaves out the annuity's price, the tax on its payments, and any savings left over.
+The portfolio pays out only what spending needs, so it can pay less than the annuity and still have savings left. The comparison leaves out those savings, the annuity's price and the tax on its payments.
 
 ### Mortality Modeling
 

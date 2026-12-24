@@ -25,6 +25,7 @@ describe("Annuity comparison", () => {
     expect(annuity).toHaveTextContent("Median payments before tax");
     const portfolio = screen.getByText("Portfolio median total").parentElement;
     expect(portfolio).toHaveTextContent("Median withdrawals after tax, without the annuity");
+    expect(screen.getByText(/so it can pay less and still have savings left/)).toBeInTheDocument();
     expect(screen.getByText("Portfolio pays more").parentElement).toHaveTextContent("Share of simulated paths");
   });
 
