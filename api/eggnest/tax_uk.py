@@ -29,9 +29,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from functools import cache
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import yaml
 from policyengine_uk_compiled import Parameters, Simulation
 from policyengine_uk_compiled.engine import (
     BENUNIT_DEFAULTS,
@@ -41,13 +43,16 @@ from policyengine_uk_compiled.engine import (
 from policyengine_uk_compiled.models import (
     IncomeTaxParams,
     LabourSupplyParams,
+    NationalInsuranceParams,
     StatePensionParams,
 )
 
-# PE-UK-rust ships parameters through 2029/30. Later years are clipped to the
-# latest available — parameters are assumed to persist (a reasonable default
-# given that future UK fiscal years haven't been legislated yet).
+# PE-UK-rust ships parameters through 2029/30, and later years use that year's.
+# From 2026/27 the limits come from _TAX_YEARS_PATH instead, because the engine's
+# are out of date.
 LATEST_PARAMETER_YEAR = 2029
+_TAX_YEARS_PATH = Path(__file__).parent / "data" / "uk_tax_years.yaml"
+
 
 # policyengine-uk-compiled ignores the ``state_pension`` input column and
 # imputes a full new State Pension for everyone over its State Pension age
@@ -62,13 +67,27 @@ LATEST_PARAMETER_YEAR = 2029
 # already had it taken off (see ``split_allowance``). To the engine that is a tax
 # rise, which by default makes people under 60 earn less, so its labour supply
 # responses are off as well.
-_ENGINE_OVERLAY = Parameters(
-    state_pension=StatePensionParams(
-        new_state_pension_weekly=0.0, old_basic_pension_weekly=0.0
-    ),
-    income_tax=IncomeTaxParams(personal_allowance=0.0),
-    labour_supply=LabourSupplyParams(enabled=False),
-)
+@cache
+def _engine_overlay(year: int) -> Parameters:
+    """What the engine is told to change for a tax year: the switches above, and
+    the cited limits of ``_tax_year_figures``."""
+    figures = _tax_year_figures(year)
+    income_tax = _income_tax_parameters(year)
+    return Parameters(
+        state_pension=StatePensionParams(
+            new_state_pension_weekly=0.0, old_basic_pension_weekly=0.0
+        ),
+        income_tax=IncomeTaxParams(
+            personal_allowance=0.0,
+            uk_brackets=income_tax["uk_brackets"],
+            scottish_brackets=income_tax["scottish_brackets"],
+        ),
+        national_insurance=NationalInsuranceParams(
+            **figures.get("national_insurance", {})
+        ),
+        labour_supply=LabourSupplyParams(enabled=False),
+    )
+
 
 # The engine must see exactly the income we pass. A larger gap means it
 # imputed or dropped income (as it does with State Pension above), which
@@ -157,9 +176,36 @@ def gross_income(inputs: UKYearInputs) -> np.ndarray:
 
 
 @cache
+def _tax_year_figures(year: int) -> dict[str, dict]:
+    """The cited figures for a tax year from data/uk_tax_years.yaml, by group and
+    name. A figure whose first year is later is left out: the engine's stands."""
+    figures: dict[str, dict] = {}
+    for group, entries_by_name in yaml.safe_load(_TAX_YEARS_PATH.read_text()).items():
+        for name, entries in entries_by_name.items():
+            started = [entry for entry in entries if entry["from"] <= year]
+            if started:
+                latest = max(started, key=lambda entry: entry["from"])
+                figures.setdefault(group, {})[name] = latest["value"]
+    return figures
+
+
+@cache
 def _income_tax_parameters(year: int) -> dict:
-    """The income tax parameters the engine uses for a tax year."""
-    return Simulation(year=year).get_baseline_params()["income_tax"]
+    """The income tax parameters for a tax year: the engine's, with the cited
+    limits in place of its own."""
+    engine = Simulation(year=min(year, LATEST_PARAMETER_YEAR)).get_baseline_params()
+    params = dict(engine["income_tax"])
+    for name, value in _tax_year_figures(year).get("income_tax", {}).items():
+        if name.endswith("_limits"):
+            # A band starts where the one below it ends, and the first at £0.
+            name = name.replace("_limits", "_brackets")
+            params[name] = [
+                {"rate": bracket["rate"], "threshold": float(start)}
+                for bracket, start in zip(params[name], [0, *value], strict=True)
+            ]
+        else:
+            params[name] = value
+    return params
 
 
 def _tax_in_bands(amount: np.ndarray, bands: list[tuple[float, float]]) -> np.ndarray:
@@ -257,7 +303,7 @@ def split_allowance(
     this charges every crossing. axiom_uk.allowance_splits needs fewer points
     because it has no Scottish bands to cover.
     """
-    params = _income_tax_parameters(min(year, LATEST_PARAMETER_YEAR))
+    params = _income_tax_parameters(year)
     total = non_savings + savings + dividends
     # s.35(2), without the rounding up to a pound of s.35(3), as the engine has it.
     allowance = np.maximum(
@@ -407,7 +453,7 @@ def _engine_direct_tax(
         benunits=pd.DataFrame(benunits),
         households=pd.DataFrame(households),
     )
-    result = sim.run_microdata(policy=_ENGINE_OVERLAY)
+    result = sim.run_microdata(policy=_engine_overlay(inputs.year))
 
     person = result.persons.sort_values("person_id").reset_index(drop=True)
     # With no allowance, the engine's total income and what it taxes are both
@@ -428,7 +474,7 @@ def _engine_direct_tax(
         taxable_non_savings,
         second,
         second + taxable_dividends,
-        _income_tax_parameters(min(inputs.year, LATEST_PARAMETER_YEAR)),
+        _income_tax_parameters(inputs.year),
     )
     return (
         # The engine rounds its tax to the penny, so this does too.
