@@ -221,7 +221,7 @@ def test_the_comparison_taxes_the_annuity_on_the_plans_side_only(monkeypatch):
         dividend_yield=0,
     )
     params = simulator.params
-    entered, without, net_withdrawn = run_with_and_without_annuity(params)
+    entered, without, net_withdrawn, paid = run_with_and_without_annuity(params)
     # Both plans' paths share one call.
     assert calls == [[0, 12_000]]
     # The plan draws the $8,000 gap and the $1,200 of tax.
@@ -229,23 +229,21 @@ def test_the_comparison_taxes_the_annuity_on_the_plans_side_only(monkeypatch):
     assert entered.total_taxes_median == pytest.approx(1_200)
     assert without.total_taxes_median == 0
     np.testing.assert_allclose(net_withdrawn, 20_000)
+    np.testing.assert_array_equal(paid, 12_000)
 
     body = (
         TestClient(app)
         .post(
             "/compare-annuity",
-            json={
-                "simulation_input": params.model_dump(mode="json"),
-                "annuity_monthly_payment": 1_000,
-                "annuity_guarantee_years": 1,
-            },
+            json={"simulation_input": params.model_dump(mode="json")},
         )
         .json()
     )
-    # The guaranteed total stays before tax, and the summary says so.
+    # The annuity's side stays before tax, and the summary says so.
     assert body["annuity_total_guaranteed"] == 12_000
+    assert body["annuity_median_total_paid"] == 12_000
     assert body["simulation_result"]["total_taxes_median"] == pytest.approx(1_200)
-    assert "guarantee total before tax" in body["comparison_summary"]
+    assert "the annuity pays before tax" in body["comparison_summary"]
 
 
 def test_the_state_comparison_taxes_the_pension():

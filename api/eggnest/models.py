@@ -73,6 +73,9 @@ class SpouseInput(BaseModel):
     )
 
 
+AnnuityType = Literal["life_with_guarantee", "fixed_period", "life_only"]
+
+
 class AnnuityInput(BaseModel):
     """Annuity parameters."""
 
@@ -84,12 +87,28 @@ class AnnuityInput(BaseModel):
             "inside a traditional IRA or 401(k)"
         ),
     )
-    annuity_type: Literal["life_with_guarantee", "fixed_period", "life_only"] = Field(
-        default="life_with_guarantee", description="Type of annuity"
+    annuity_type: AnnuityType = Field(
+        default="life_with_guarantee",
+        description=(
+            "life_with_guarantee pays while the primary person lives, and until "
+            "its guarantee ends. life_only pays while they live. fixed_period "
+            "pays for a set number of years"
+        ),
     )
     guarantee_years: int = Field(
-        default=15, ge=0, le=30, description="Guarantee period in years"
+        default=15,
+        ge=0,
+        le=30,
+        description=(
+            "How many years are guaranteed, dead or alive. A fixed period pays "
+            "for this long. life_only has no guarantee and ignores it"
+        ),
     )
+
+    @property
+    def guaranteed_years(self) -> int:
+        """The years it pays whether or not anyone is alive."""
+        return 0 if self.annuity_type == "life_only" else self.guarantee_years
 
 
 class SimulationInput(BaseModel):
@@ -540,37 +559,98 @@ class SimulationJobStatus(BaseModel):
 
 
 class AnnuityComparison(BaseModel):
-    """Input for comparing simulation to an annuity."""
+    """Input for comparing a portfolio with an annuity."""
 
     simulation_input: SimulationInput = Field(
         ...,
         description=(
-            "The plan. If it has an annuity, that is taken to be the one being "
-            "compared, and the portfolio's side leaves it out."
+            "The plan, with the annuity to compare. The annuity's side takes its "
+            "payment, type and years from here, and the portfolio's side leaves "
+            "it out."
         ),
     )
-    annuity_monthly_payment: float = Field(
-        ..., gt=0, description="Monthly annuity payment"
+    annuity_monthly_payment: float | None = Field(
+        default=None,
+        json_schema_extra={"deprecated": True},
+        description=(
+            "No longer needed: the plan's annuity says it. A different figure "
+            "from the plan's is refused"
+        ),
     )
-    annuity_guarantee_years: int = Field(
-        default=20, ge=1, le=40, description="Annuity guarantee period"
+    annuity_guarantee_years: int | None = Field(
+        default=None,
+        json_schema_extra={"deprecated": True},
+        description=(
+            "No longer needed: the plan's annuity says it. A different figure "
+            "from the plan's is refused"
+        ),
     )
+
+    @model_validator(mode="after")
+    def _use_the_plans_annuity(self) -> "AnnuityComparison":
+        """There is one annuity: the plan's. The old fields may only repeat it."""
+        plan = self.simulation_input
+        if not plan.has_annuity or plan.annuity is None:
+            raise ValueError(
+                "simulation_input needs the annuity to compare: set has_annuity "
+                "and annuity"
+            )
+        for sent, planned, name in (
+            (
+                self.annuity_monthly_payment,
+                plan.annuity.monthly_payment,
+                "annuity_monthly_payment",
+            ),
+            (
+                self.annuity_guarantee_years,
+                plan.annuity.guarantee_years,
+                "annuity_guarantee_years",
+            ),
+        ):
+            if sent is not None and sent != planned:
+                raise ValueError(
+                    f"{name} is {sent}, but the plan's annuity says {planned}. "
+                    f"Leave {name} out"
+                )
+        return self
 
 
 class AnnuityComparisonResult(BaseModel):
-    """Results comparing simulation to annuity."""
+    """A portfolio's withdrawals beside what an annuity pays, path by path."""
 
     simulation_result: SimulationResult = Field(
         ..., description="The plan as entered, with its annuity if it has one"
     )
-    annuity_total_guaranteed: float = Field(
-        ..., description="Every guaranteed payment added up, before tax"
+    annuity_type: AnnuityType = Field(..., description="The plan's annuity type")
+    annuity_guaranteed_years: int = Field(
+        ...,
+        description=(
+            "Years within the plan that the annuity pays dead or alive. 0 for "
+            "life_only"
+        ),
+    )
+    annuity_total_guaranteed: float | None = Field(
+        ...,
+        description=(
+            "The payments guaranteed within the plan's years added up, before "
+            "tax. Null if the annuity guarantees none, as life_only does. "
+            "Nothing is compared with it"
+        ),
+    )
+    annuity_median_total_paid: float = Field(
+        ...,
+        description=(
+            "Median of what the annuity pays on each path within the plan's "
+            "years, before tax: while the primary person lives, and until any "
+            "guarantee ends. Guaranteed payments after a death count"
+        ),
     )
     probability_simulation_beats_annuity: float = Field(
         ...,
         description=(
             "Share of paths where withdrawals after tax, in the same plan "
-            "without its annuity, exceed the guaranteed total before tax"
+            "without its annuity, add up to more than the annuity pays before "
+            "tax on the same path"
         ),
     )
     simulation_median_total_income: float = Field(
@@ -580,7 +660,9 @@ class AnnuityComparisonResult(BaseModel):
             "facing the same markets and deaths"
         ),
     )
-    comparison_summary: str
+    comparison_summary: str = Field(
+        ..., description="The measured figures above, in words"
+    )
 
 
 class SavedSimulation(BaseModel):

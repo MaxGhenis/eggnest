@@ -134,8 +134,10 @@ class TestComparisons:
         assert response.status_code == 200, response.text
         return response.json()
 
-    def _both(self, path, key="base_input", **others):
-        values = inputs(**INCOMES["wages, then too little"], n_simulations=100)
+    def _both(self, path, key="base_input", plan=None, **others):
+        values = inputs(
+            **INCOMES["wages, then too little"], n_simulations=100, **(plan or {})
+        )
         listed = as_accounts(values)
         listed["holdings"] = [h.model_dump() for h in listed["holdings"]]
         single, accounts = (
@@ -168,8 +170,10 @@ class TestComparisons:
         result = self._both(
             "/compare-annuity",
             key="simulation_input",
-            annuity_monthly_payment=1_000,
-            annuity_guarantee_years=10,
+            plan={
+                "has_annuity": True,
+                "annuity": {"monthly_payment": 1_000, "guarantee_years": 10},
+            },
         )
         assert result["simulation_median_total_income"] == 0
         assert result["probability_simulation_beats_annuity"] == 0

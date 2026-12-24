@@ -6,7 +6,7 @@ import numpy as np
 
 from .holdings import HALF_CENT, create_holdings_tracker
 from .household_year import HouseholdYear
-from .models import SimulationInput, SimulationResult, YearBreakdown
+from .models import AnnuityInput, SimulationInput, SimulationResult, YearBreakdown
 from .mortality import generate_alive_mask, generate_joint_alive_mask
 from .returns import generate_blended_returns
 from .tax import TaxCalculator
@@ -69,6 +69,23 @@ def _social_security_by_person(
     survivor = alive_by_person.any(axis=1) & ~alive_by_person.all(axis=1)
     benefit = np.where(survivor[:, None], max(scheduled), np.array(scheduled))
     return np.where(alive_by_person, benefit, 0.0)
+
+
+def annuity_payments(annuity: AnnuityInput, primary_alive: np.ndarray) -> np.ndarray:
+    """What an annuity pays each year on each path, before tax.
+
+    A life annuity pays while the primary person lives. A guarantee pays until
+    it ends, dead or alive, and a fixed period is all guarantee.
+
+    Args:
+        primary_alive: A row per path and a column per year
+    """
+    pays = np.arange(primary_alive.shape[1]) < annuity.guaranteed_years
+    if annuity.annuity_type != "fixed_period":
+        pays = pays | primary_alive
+    return np.where(
+        np.broadcast_to(pays, primary_alive.shape), annuity.monthly_payment * 12, 0.0
+    )
 
 
 class MonteCarloSimulator:
@@ -199,6 +216,12 @@ class MonteCarloSimulator:
             # silently drop spouse income from the household.
             spouse_alive = either_alive if (p.has_spouse and p.spouse) else None
 
+        annuity_paid = (
+            annuity_payments(p.annuity, primary_alive[:, :n_years])
+            if p.has_annuity and p.annuity
+            else np.zeros((n_sims, n_years))
+        )
+
         initial_withdrawal_rate = 0.0
 
         # Yield initial progress
@@ -322,28 +345,9 @@ class MonteCarloSimulator:
             pension_total = pension.sum(axis=1)
             ss_income = social_security_paid.sum(axis=1)
 
-            # Annuity income
-            annuity_income = 0.0
-            if p.has_annuity and p.annuity:
-                if p.annuity.annuity_type == "fixed_period":
-                    if year < p.annuity.guarantee_years:
-                        annuity_income = p.annuity.monthly_payment * 12
-                elif p.annuity.annuity_type == "life_with_guarantee":
-                    # Pay if within guarantee period OR primary is alive
-                    annuity_income = p.annuity.monthly_payment * 12
-                    if year >= p.annuity.guarantee_years:
-                        # Only pay if primary alive after guarantee
-                        annuity_income = np.where(
-                            primary_alive[:, year], annuity_income, 0
-                        )
-                else:  # life_only
-                    annuity_income = np.where(
-                        primary_alive[:, year], p.annuity.monthly_payment * 12, 0
-                    )
-
-            # A guarantee that outlives the household pays its estate, which is
-            # not household income.
-            annuity_income = np.where(alive, annuity_income, 0.0)
+            # Annuity income. A guarantee that outlives the household pays its
+            # estate, which is not household income.
+            annuity_income = np.where(alive, annuity_paid[:, year], 0.0)
 
             # Portfolio dividend income
             if self.tracker:
@@ -588,6 +592,7 @@ class MonteCarloSimulator:
         self._total_withdrawn = total_withdrawn
         self._total_taxes = total_taxes
         self._net_withdrawn = net_withdrawn
+        self._annuity_paid = annuity_paid.sum(axis=1)
 
         # Calculate results
         final_values = paths[:, -1]
@@ -791,20 +796,19 @@ def run_together(simulators: list[MonteCarloSimulator]) -> list[SimulationResult
 
 def run_with_and_without_annuity(
     params: SimulationInput,
-) -> tuple[SimulationResult, SimulationResult, np.ndarray]:
+) -> tuple[SimulationResult, SimulationResult, np.ndarray, np.ndarray]:
     """Simulate a plan, and the same plan without its annuity.
 
     Both see the same markets and deaths. An annuity uses no random draws, so
     sharing a seed is enough.
 
     Returns:
-        The plan's result, then the result and each path's withdrawals after
-        tax without the annuity.
+        The plan's result and the result without the annuity. Then, for each
+        path, the withdrawals after tax without the annuity, and what the
+        annuity pays.
     """
     if not params.has_annuity:
-        simulator = MonteCarloSimulator(params)
-        result = simulator.run()
-        return result, result, simulator._net_withdrawn
+        raise ValueError("The plan has no annuity to compare")
 
     if params.random_seed is None:
         seed = int(np.random.default_rng().integers(2**32))
@@ -812,65 +816,65 @@ def run_with_and_without_annuity(
     without = params.model_copy(update={"has_annuity": False, "annuity": None})
     simulators = [MonteCarloSimulator(params), MonteCarloSimulator(without)]
     result, portfolio_result = run_together(simulators)
-    return result, portfolio_result, simulators[1]._net_withdrawn
+    return (
+        result,
+        portfolio_result,
+        simulators[1]._net_withdrawn,
+        simulators[0]._annuity_paid,
+    )
 
 
 def compare_to_annuity(
-    simulation_result: SimulationResult,
-    annuity_monthly_payment: float,
-    annuity_guarantee_years: int,
+    portfolio_result: SimulationResult,
+    annuity: AnnuityInput,
     n_years: int,
-    net_withdrawn: np.ndarray | None = None,
+    net_withdrawn: np.ndarray,
+    annuity_paid: np.ndarray,
 ) -> dict:
-    """Compare simulation results to an annuity option.
+    """Compare a portfolio's withdrawals with an annuity's payments, path by path.
 
-    The guaranteed total is what the insurer pays, before the household's tax.
+    Withdrawals are after the household's tax and annuity payments are before
+    it. Neither side counts what the annuity costs or the savings left over.
 
     Args:
-        simulation_result: The portfolio's side: the plan without the annuity,
-            which would otherwise count on both sides.
-        net_withdrawn: Per-path withdrawals after tax from the simulator.
-            When provided, the actual fraction of paths beating the annuity
-            is computed instead of a heuristic estimate.
+        portfolio_result: The plan without the annuity, which would otherwise
+            count on both sides
+        n_years: The plan's years. Payments after them don't count.
+        net_withdrawn: Each path's withdrawals after tax, in that same plan
+        annuity_paid: What the annuity pays on each of the same paths
     """
-    annuity_total = annuity_monthly_payment * 12 * annuity_guarantee_years
-
-    # Withdrawals after tax, from the same per-path totals as the share below
-    sim_total = simulation_result.net_withdrawn_median
-    if sim_total is None:
+    median_withdrawn = portfolio_result.net_withdrawn_median
+    if median_withdrawn is None:
         raise ValueError(
             "This result was saved by an earlier release, without after-tax "
             "withdrawals. Run the simulation again to compare it to an annuity."
         )
 
-    # Compute real probability from path-level data
-    if net_withdrawn is not None:
-        prob_beats = float(np.mean(net_withdrawn > annuity_total))
-    else:
-        # Fallback: simple estimate from median
-        prob_beats = float(sim_total > annuity_total) * 0.5 + 0.25
-
-    # Summarize the modeled comparison without suggesting an action.
-    if simulation_result.success_rate > 0.9 and prob_beats > 0.6:
-        comparison_summary = (
-            "Without the annuity, portfolio withdrawals after tax exceed its "
-            f"guarantee total before tax in {prob_beats:.0%} of simulated paths, with low "
-            "modeled depletion risk."
-        )
-    elif simulation_result.success_rate < 0.7:
-        comparison_summary = (
-            "Without the annuity, the portfolio shows material depletion risk; "
-            "the annuity guarantee total before tax is shown for comparison."
-        )
-    else:
-        comparison_summary = (
-            "The modeled comparison is mixed: without the annuity, portfolio "
-            "outcomes vary materially across simulated market paths."
-        )
+    guaranteed_years = min(annuity.guaranteed_years, n_years)
+    median_paid = float(np.median(annuity_paid))
+    n_paths = len(net_withdrawn)
+    # Equal totals can differ by a rounding error, which isn't being ahead.
+    ahead = int(np.sum(net_withdrawn - annuity_paid > HALF_CENT))
+    succeeds = round(portfolio_result.success_rate * n_paths)
 
     return {
-        "annuity_total_guaranteed": annuity_total,
-        "probability_simulation_beats_annuity": prob_beats,
-        "simulation_median_total_income": sim_total,
-        "comparison_summary": comparison_summary,
+        "annuity_type": annuity.annuity_type,
+        "annuity_guaranteed_years": guaranteed_years,
+        "annuity_total_guaranteed": (
+            annuity.monthly_payment * 12 * guaranteed_years
+            if guaranteed_years
+            else None
+        ),
+        "annuity_median_total_paid": median_paid,
+        "probability_simulation_beats_annuity": ahead / n_paths,
+        "simulation_median_total_income": median_withdrawn,
+        # Only what was measured, so it holds for every plan.
+        "comparison_summary": (
+            "Without the annuity, the portfolio's withdrawals after tax add up "
+            "to more than the annuity pays before tax in "
+            f"{ahead:,} of {n_paths:,} simulated paths. The median is "
+            f"${median_withdrawn:,.0f} of withdrawals and ${median_paid:,.0f} of "
+            "annuity payments. Without the annuity, the plan succeeds in "
+            f"{succeeds:,} of {n_paths:,} paths."
+        ),
     }

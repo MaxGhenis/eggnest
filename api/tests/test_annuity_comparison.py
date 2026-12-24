@@ -1,4 +1,5 @@
-"""The annuity comparison counts the annuity on one side only (#66).
+"""The annuity comparison counts the annuity on one side only (#66), and counts
+what it really pays on each path (the review of #69).
 
 Taxes are a flat 10% of wages and 15% of gains and dividends, or nothing.
 """
@@ -89,11 +90,7 @@ def test_the_portfolio_side_leaves_the_annuity_out(monkeypatch):
     )
     response = TestClient(app).post(
         "/compare-annuity",
-        json={
-            "simulation_input": params.model_dump(mode="json"),
-            "annuity_monthly_payment": 1_000,
-            "annuity_guarantee_years": 1,
-        },
+        json={"simulation_input": params.model_dump(mode="json")},
     )
     assert response.status_code == 200
     body = response.json()
@@ -110,7 +107,7 @@ def test_the_portfolio_side_leaves_the_annuity_out(monkeypatch):
 @PLANS
 def test_both_sides_match_separate_runs(tax_calls, overrides):
     params = plan(**overrides)
-    result, portfolio_result, net_withdrawn = run_with_and_without_annuity(params)
+    result, portfolio_result, net_withdrawn, _ = run_with_and_without_annuity(params)
     together = list(tax_calls)
 
     without = MonteCarloSimulator(plan(**overrides, has_annuity=False, annuity=None))
@@ -136,22 +133,13 @@ def test_both_sides_share_markets_and_deaths_without_a_seed(tax_calls, overrides
         )
         for _ in range(2)
     ]
-    for result, portfolio_result, _ in results:
+    for result, portfolio_result, *_ in results:
         assert result.mean_final_value == pytest.approx(
             portfolio_result.mean_final_value, rel=1e-9
         )
         assert result.success_rate == portfolio_result.success_rate
     # Without a seed, each request still draws its own markets.
     assert results[0][0].mean_final_value != results[1][0].mean_final_value
-
-
-def test_a_plan_without_an_annuity_runs_once(tax_calls):
-    result, portfolio_result, _ = run_with_and_without_annuity(
-        plan(has_annuity=False, annuity=None)
-    )
-    assert result is portfolio_result
-    assert len(tax_calls) <= 15
-    assert max(tax_calls) <= 200
 
 
 @pytest.mark.parametrize(
@@ -180,7 +168,7 @@ def test_policyengine_gives_the_same_tax_together_and_apart():
         annual_spending=150_000,
         social_security_monthly=2_000,
     )
-    result, portfolio_result, _ = run_with_and_without_annuity(params)
+    result, portfolio_result, *_ = run_with_and_without_annuity(params)
     assert result.total_taxes_median > 0
     assert result == MonteCarloSimulator(params).run()
     assert (
@@ -189,3 +177,191 @@ def test_policyengine_gives_the_same_tax_together_and_apart():
             params.model_copy(update={"has_annuity": False, "annuity": None})
         ).run()
     )
+
+
+# --- What the annuity pays on each path ---
+
+YEARS = 5
+# When the primary person is alive: all five years on 40 paths, only the first
+# on 30, and the first four on 30.
+LIVES = [(40, 5), (30, 1), (30, 4)]
+
+
+def alive_mask(lives):
+    """Who reaches the start of each year, and the end of the last one."""
+    rows = [
+        np.tile(np.arange(YEARS + 1) < (YEARS + 1 if n == YEARS else n), (paths, 1))
+        for paths, n in lives
+    ]
+    return np.concatenate(rows)
+
+
+@pytest.fixture
+def no_taxes(monkeypatch):
+    monkeypatch.setattr(
+        TaxCalculator, "calculate_batch_taxes", lambda _, year: no_tax(year)
+    )
+
+
+def compare(monkeypatch, primary, spouse=None, monthly=1_500, annuity=None, **request):
+    """$1 million pays $20,000 a year, with flat prices, while anyone lives."""
+    everyone = primary if spouse is None else primary | spouse
+    monkeypatch.setattr("eggnest.simulation.generate_alive_mask", lambda *_: primary)
+    monkeypatch.setattr(
+        "eggnest.simulation.generate_joint_alive_mask",
+        lambda *_: (primary, spouse, everyone),
+    )
+    params = plan(
+        initial_capital=1_000_000,
+        annual_spending=20_000,
+        inflation_rate=0,
+        max_age=70 + YEARS,
+        n_simulations=100,
+        return_model="normal",
+        expected_return=0,
+        return_volatility=0,
+        dividend_yield=0,
+        annuity=AnnuityInput(monthly_payment=monthly, **annuity),
+        **({} if spouse is None else COUPLE | {"spouse": SpouseInput(age=66)}),
+    )
+    return TestClient(app).post(
+        "/compare-annuity",
+        json={"simulation_input": params.model_dump(mode="json"), **request},
+    )
+
+
+LIFE_ONLY = {"annuity_type": "life_only", "guarantee_years": 15}
+
+
+@pytest.mark.parametrize(
+    ("annuity", "median", "ahead", "years", "guaranteed"),
+    # $18,000 a year. The portfolio pays $100,000, $20,000 and $80,000.
+    [
+        # $90,000, $54,000 with the guarantee after death, and $72,000.
+        pytest.param(
+            {"annuity_type": "life_with_guarantee", "guarantee_years": 3},
+            72_000,
+            70,
+            3,
+            54_000,
+            id="life with guarantee",
+        ),
+        # $90,000, $18,000 and $72,000. The 15 years sent mean nothing.
+        pytest.param(LIFE_ONLY, 72_000, 100, 0, None, id="life only"),
+        # $54,000 on every path.
+        pytest.param(
+            {"annuity_type": "fixed_period", "guarantee_years": 3},
+            54_000,
+            70,
+            3,
+            54_000,
+            id="fixed period",
+        ),
+        # A guarantee longer than the plan pays all five of its years.
+        pytest.param(
+            {"annuity_type": "life_with_guarantee", "guarantee_years": 15},
+            90_000,
+            40,
+            5,
+            90_000,
+            id="guarantee past the plan",
+        ),
+        pytest.param(
+            {"annuity_type": "life_with_guarantee", "guarantee_years": 0},
+            72_000,
+            100,
+            0,
+            None,
+            id="no guarantee",
+        ),
+    ],
+)
+def test_each_type_pays_what_it_promises(
+    monkeypatch, no_taxes, annuity, median, ahead, years, guaranteed
+):
+    body = compare(monkeypatch, alive_mask(LIVES), annuity=annuity).json()
+    assert body["annuity_type"] == annuity["annuity_type"]
+    assert body["annuity_median_total_paid"] == median
+    assert body["simulation_median_total_income"] == pytest.approx(80_000)
+    assert body["probability_simulation_beats_annuity"] == ahead / 100
+    assert body["annuity_guaranteed_years"] == years
+    assert body["annuity_total_guaranteed"] == guaranteed
+    # The summary gives these figures and nothing else.
+    assert body["comparison_summary"] == (
+        "Without the annuity, the portfolio's withdrawals after tax add up to more "
+        f"than the annuity pays before tax in {ahead} of 100 simulated paths. The "
+        f"median is $80,000 of withdrawals and ${median:,} of annuity payments. "
+        "Without the annuity, the plan succeeds in 100 of 100 paths."
+    )
+
+
+def test_a_guarantee_outlives_everyone(monkeypatch, no_taxes):
+    # Nobody is alive after year one, and the annuity still pays three.
+    annuity = {"annuity_type": "life_with_guarantee", "guarantee_years": 3}
+    body = compare(monkeypatch, alive_mask([(100, 1)]), annuity=annuity).json()
+    assert body["annuity_median_total_paid"] == 54_000
+    assert body["simulation_median_total_income"] == pytest.approx(20_000)
+
+
+@pytest.mark.parametrize(
+    ("annuity", "paid"),
+    [
+        (LIFE_ONLY, 18_000),
+        ({"annuity_type": "life_with_guarantee", "guarantee_years": 3}, 54_000),
+    ],
+)
+def test_a_life_annuity_depends_on_the_primary(monkeypatch, no_taxes, annuity, paid):
+    # The primary dies after year one. The spouse lives, and keeps spending.
+    body = compare(
+        monkeypatch, alive_mask([(100, 1)]), alive_mask([(100, 5)]), annuity=annuity
+    ).json()
+    assert body["annuity_median_total_paid"] == paid
+    assert body["simulation_median_total_income"] == pytest.approx(100_000)
+
+
+def test_paying_the_same_is_not_paying_more(monkeypatch, no_taxes):
+    # Both sides pay $20,000 a year while the primary lives.
+    body = compare(
+        monkeypatch, alive_mask(LIVES), monthly=20_000 / 12, annuity=LIFE_ONLY
+    ).json()
+    assert body["probability_simulation_beats_annuity"] == 0
+
+
+def test_the_old_fields_may_repeat_the_plans_annuity(monkeypatch, no_taxes):
+    # What the page sent for a life-only annuity before this change.
+    response = compare(
+        monkeypatch,
+        alive_mask(LIVES),
+        monthly=3_000,
+        annuity=LIFE_ONLY,
+        annuity_monthly_payment=3_000,
+        annuity_guarantee_years=15,
+    )
+    assert response.status_code == 200
+    assert response.json()["annuity_total_guaranteed"] is None
+
+
+@pytest.mark.parametrize(
+    "sent", [{"annuity_monthly_payment": 1_400}, {"annuity_guarantee_years": 20}]
+)
+def test_the_old_fields_may_not_change_it(monkeypatch, no_taxes, sent):
+    response = compare(monkeypatch, alive_mask(LIVES), annuity=LIFE_ONLY, **sent)
+    assert response.status_code == 422
+    assert f"Leave {next(iter(sent))} out" in response.text
+
+
+def test_a_plan_without_an_annuity_is_refused(tax_calls):
+    params = plan(has_annuity=False, annuity=None)
+    with pytest.raises(ValueError, match="no annuity"):
+        run_with_and_without_annuity(params)
+    response = TestClient(app).post(
+        "/compare-annuity",
+        json={
+            "simulation_input": params.model_dump(mode="json"),
+            "annuity_monthly_payment": 1_000,
+            "annuity_guarantee_years": 10,
+        },
+    )
+    assert response.status_code == 422
+    assert "set has_annuity" in response.text
+    assert tax_calls == []

@@ -7,7 +7,7 @@ import {
 import { DEFAULT_ANNUITY, DEFAULT_PARAMS, DEFAULT_SPOUSE, URL_PARAM_MAP } from "./constants";
 import {
   ASSUMED_INFLATION, buildFullParams, buildUrlParams, formatCurrency, formatPercent, getErrorInfo,
-  describeRequiredWithdrawals, getSuccessRateInterpretation, getWithdrawalRateContext, parseUrlParams,
+  describeAnnuityPayments, describeRequiredWithdrawals, getSuccessRateInterpretation, getWithdrawalRateContext, parseUrlParams,
   fileJointlyWithSpouse, requiredWithdrawalStartAge, withParam,
 } from "./simulatorUtils";
 
@@ -312,6 +312,17 @@ describe("savings of $0", () => {
   });
 });
 
+describe("when an annuity pays", () => {
+  it.each([
+    ["life_only", 0, "This annuity pays while you're alive, and guarantees nothing after that."],
+    ["life_with_guarantee", 0, "This annuity pays while you're alive, and guarantees nothing after that."],
+    ["life_with_guarantee", 15, "This annuity pays while you're alive. If you die in the first 15 years of your plan, it still pays until that time is up, and we count those payments."],
+    ["fixed_period", 1, "This annuity pays for the first year of your plan, whether or not you're alive."],
+  ] as const)("%s with %i guaranteed", (type, years, text) => {
+    expect(describeAnnuityPayments(type, years)).toBe(text);
+  });
+});
+
 describe("required withdrawals", () => {
   // Born in 1958 and 1959: 73. Born in 1960 and 1961: 75.
   it.each([[68, 73], [67, 73], [66, 75], [65, 75]])("aged %i in 2026 start at %i", (age, start) => {
@@ -327,7 +338,6 @@ describe("required withdrawals", () => {
     expect(describeRequiredWithdrawals(73, 72, 2026)).toContain("Yours have already started.");
     expect(describeRequiredWithdrawals(73, 72, 2026)).toContain("theirs start at 73.");
   });
-});
 
   // Born in 1946 and 1950, whose ages earlier law set.
   it("gives no age for anyone past it", () => {
@@ -336,3 +346,4 @@ describe("required withdrawals", () => {
       "If your spouse outlives you, we switch to their age, and theirs have already started.",
     );
   });
+});

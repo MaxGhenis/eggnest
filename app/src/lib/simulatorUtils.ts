@@ -37,8 +37,16 @@ export interface SavedScenario {
 
 export interface AnnuityComparisonResult {
   simulation_result: SimulationResult;
-  annuity_total_guaranteed: number;
+  annuity_type: AnnuityInput["annuity_type"];
+  /** Years within the plan that the annuity pays dead or alive. */
+  annuity_guaranteed_years: number;
+  /** Payments guaranteed within the plan's years, before tax. Null when there are none. */
+  annuity_total_guaranteed: number | null;
+  /** Median of what the annuity pays on each path, before tax. */
+  annuity_median_total_paid: number;
+  /** Share of paths where the portfolio's withdrawals after tax add up to more. */
   probability_simulation_beats_annuity: number;
+  /** Median withdrawals after tax, without the annuity. */
   simulation_median_total_income: number;
   comparison_summary: string;
 }

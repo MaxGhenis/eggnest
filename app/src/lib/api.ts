@@ -1,3 +1,5 @@
+import type { AnnuityComparisonResult } from "./simulatorUtils";
+
 export function normalizeApiUrl(url: string): string {
   return url.trim().replace(/\/+$/, "");
 }
@@ -759,26 +761,15 @@ export async function getMortalityRates(
   );
 }
 
+/** Compare the plan's portfolio with its annuity. The plan says which annuity. */
 export async function compareAnnuity(
   simulationInput: SimulationInput,
-  annuityMonthlyPayment: number,
-  annuityGuaranteeYears: number,
   token?: string,
   signal?: AbortSignal
-): Promise<{
-  simulation_result: SimulationResult;
-  annuity_total_guaranteed: number;
-  probability_simulation_beats_annuity: number;
-  simulation_median_total_income: number;
-  comparison_summary: string;
-}> {
+): Promise<AnnuityComparisonResult> {
   return apiFetch("/compare-annuity", {
     method: "POST",
-    body: {
-      simulation_input: simulationInput,
-      annuity_monthly_payment: annuityMonthlyPayment,
-      annuity_guarantee_years: annuityGuaranteeYears,
-    },
+    body: { simulation_input: simulationInput },
     token,
     signal,
     timeoutMs: LONG_TIMEOUT_MS,

@@ -8,7 +8,7 @@ import type {
   AllocationComparisonResult,
 } from "../../lib/api";
 import type { AnnuityComparisonResult } from "../../lib/simulatorUtils";
-import { formatCurrency, formatPercent } from "../../lib/simulatorUtils";
+import { describeAnnuityPayments, firstYears, formatCurrency, formatPercent } from "../../lib/simulatorUtils";
 import { US_STATES, NO_TAX_STATES } from "../../lib/constants";
 
 /* Shared styles */
@@ -20,37 +20,43 @@ const btnSecondary = "rounded-[var(--radius-md)] border border-[var(--color-bord
 /* Annuity comparison                           */
 /* ============================================ */
 
-interface AnnuityComparisonProps {
-  annuityResult: AnnuityComparisonResult;
-  guaranteeYears: number;
-}
-
-export function AnnuityComparison({ annuityResult, guaranteeYears }: AnnuityComparisonProps) {
+export function AnnuityComparison({ annuityResult }: { annuityResult: AnnuityComparisonResult }) {
+  const { annuity_type, annuity_guaranteed_years: years, annuity_total_guaranteed: guaranteed } = annuityResult;
+  const labelCls = "text-xs font-medium text-[var(--color-text-light)] uppercase tracking-wider";
+  const noteCls = "mt-1 text-xs text-[var(--color-text-muted)]";
   return (
     <div className={sectionCls}>
       <h3 className="text-lg font-semibold mb-4">Annuity comparison</h3>
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="rounded-[var(--radius-md)] bg-[var(--color-gray-50)] p-4">
-          <div className="text-xs font-medium text-[var(--color-text-light)] uppercase tracking-wider">Annuity guaranteed total</div>
-          <div className="mt-1 text-xl font-bold text-[var(--color-text)]">{formatCurrency(annuityResult.annuity_total_guaranteed)}</div>
-          <div className="mt-1 text-xs text-[var(--color-text-muted)]">Before tax, over {guaranteeYears} year guarantee period</div>
+          <div className={labelCls}>Annuity median total</div>
+          <div className="mt-1 text-xl font-bold text-[var(--color-text)]">{formatCurrency(annuityResult.annuity_median_total_paid)}</div>
+          <div className={noteCls}>Median payments before tax</div>
         </div>
         <div className="rounded-[var(--radius-md)] bg-[var(--color-gray-50)] p-4">
-          <div className="text-xs font-medium text-[var(--color-text-light)] uppercase tracking-wider">Portfolio median total</div>
+          <div className={labelCls}>Portfolio median total</div>
           <div className="mt-1 text-xl font-bold text-[var(--color-text)]">{formatCurrency(annuityResult.simulation_median_total_income)}</div>
-          <div className="mt-1 text-xs text-[var(--color-text-muted)]">Median withdrawals after tax, without the annuity</div>
+          <div className={noteCls}>Median withdrawals after tax, without the annuity</div>
         </div>
         <div className="rounded-[var(--radius-md)] bg-[var(--color-primary-50)] p-4 border border-[var(--color-primary-200)]">
-          <div className="text-xs font-medium text-[var(--color-text-light)] uppercase tracking-wider">Portfolio beats annuity</div>
+          <div className={labelCls}>Portfolio pays more</div>
           <div className="mt-1 text-xl font-bold" style={{
             color: annuityResult.probability_simulation_beats_annuity >= 0.6 ? "#10b981"
               : annuityResult.probability_simulation_beats_annuity >= 0.4 ? "#f59e0b" : "#ef4444"
           }}>
             {formatPercent(annuityResult.probability_simulation_beats_annuity)}
           </div>
-          <div className="mt-1 text-xs text-[var(--color-text-muted)]">Probability</div>
+          <div className={noteCls}>Share of simulated paths</div>
         </div>
       </div>
+      {guaranteed !== null && (
+        <p className="mt-4 text-sm">
+          <strong>Guaranteed total:</strong> {formatCurrency(guaranteed)} before tax, over the {firstYears(years)} of your plan
+        </p>
+      )}
+      <p className="mt-4 text-sm text-[var(--color-text-muted)]">
+        {describeAnnuityPayments(annuity_type, years)} Both sides face the same simulated markets and deaths, and stop at the end of your plan. We leave out what the annuity costs, the tax on its payments, and any savings left over.
+      </p>
       <div className="mt-4 rounded-[var(--radius-md)] bg-[var(--color-bg-alt)] p-3 text-sm">
         <strong>Modeled summary:</strong> {annuityResult.comparison_summary}
       </div>

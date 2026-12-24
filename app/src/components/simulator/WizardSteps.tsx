@@ -80,7 +80,7 @@ export function useWizardSteps({
       ),
     },
     {
-      id: "annuity", title: "Annuity", subtitle: "Compare your portfolio to a guaranteed annuity", optional: true,
+      id: "annuity", title: "Annuity", subtitle: "Compare your portfolio to an annuity", optional: true,
       content: <AnnuityStep params={params} updateParam={updateParam} annuity={annuity} setAnnuity={setAnnuity} />,
     },
     {
@@ -478,7 +478,7 @@ export function AnnuityStep({ params, updateParam, annuity, setAnnuity }: {
           className="mt-0.5 h-4 w-4 rounded border-[var(--color-border-strong)] accent-[var(--color-primary)]" />
         <div>
           <div className="text-sm font-semibold text-[var(--color-text)]">Compare to annuity</div>
-          <div className="text-xs text-[var(--color-text-muted)]">See if buying an annuity might be better than investing</div>
+          <div className="text-xs text-[var(--color-text-muted)]">See what your portfolio pays out beside what an annuity would pay</div>
         </div>
       </label>
 
@@ -510,7 +510,7 @@ export function AnnuityStep({ params, updateParam, annuity, setAnnuity }: {
           </div>
           {annuity.annuity_type !== "life_only" && (
             <div className={fieldCls}>
-              <label className={labelCls}>Guarantee period (years)</label>
+              <label className={labelCls}>{annuity.annuity_type === "fixed_period" ? "Payment period (years)" : "Guarantee period (years)"}</label>
               <input type="number" value={annuity.guarantee_years}
                 onChange={(e) => setAnnuity({ ...annuity, guarantee_years: Number(e.target.value) })}
                 min={1} max={30} className={inputCls} />

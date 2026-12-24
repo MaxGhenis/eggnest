@@ -182,11 +182,13 @@ class TestPairedMedians:
         assert gap == pytest.approx(7_570)
 
         # The median and the share of paths ahead must describe the same
-        # totals: a guarantee between the two figures splits them.
+        # totals: an annuity that pays between the two figures splits them.
+        annuity = AnnuityInput(monthly_payment=632, annuity_type="life_only")
+        net_withdrawn = simulator._net_withdrawn
         comparison = compare_to_annuity(
-            result, 632.0, 1, 1, net_withdrawn=simulator._net_withdrawn
+            result, annuity, 1, net_withdrawn, np.full_like(net_withdrawn, 7_584)
         )
-        assert comparison["annuity_total_guaranteed"] == 7_584
+        assert comparison["annuity_median_total_paid"] == 7_584
         assert comparison["simulation_median_total_income"] == pytest.approx(7_600)
         assert comparison["probability_simulation_beats_annuity"] == pytest.approx(0.7)
 
@@ -210,7 +212,13 @@ class TestPairedMedians:
         result = MonteCarloSimulator(_flat_market_input(max_age=66)).run()
         saved = result.model_dump(exclude={"net_withdrawn_median"})
         with pytest.raises(ValueError, match="Run the simulation again"):
-            compare_to_annuity(SimulationResult.model_validate(saved), 100, 10, 1)
+            compare_to_annuity(
+                SimulationResult.model_validate(saved),
+                AnnuityInput(monthly_payment=100),
+                1,
+                np.zeros(100),
+                np.zeros(100),
+            )
 
     def test_return_leaves_out_frozen_estates(self, monkeypatch):
         alive = np.ones((100, 3), dtype=bool)
@@ -306,8 +314,11 @@ class TestLifetimeTax:
         assert result.net_withdrawn_median == pytest.approx(3_800)
 
         # The annuity comparison uses the same totals.
+        annuity = AnnuityInput(
+            monthly_payment=300, annuity_type="fixed_period", guarantee_years=1
+        )
         comparison = compare_to_annuity(
-            result, 300, 1, 2, net_withdrawn=simulator._net_withdrawn
+            result, annuity, 2, simulator._net_withdrawn, np.full(100, 3_600)
         )
         assert comparison["simulation_median_total_income"] == pytest.approx(3_800)
         assert comparison["probability_simulation_beats_annuity"] == 1.0
@@ -691,10 +702,16 @@ class TestAnnuityAfterDeath:
         np.testing.assert_array_equal(simulator._final_values, 100_000)
 
         # The comparison still counts the whole guarantee, dead or alive.
+        # It counts the two years in the plan, not all ten.
+        np.testing.assert_array_equal(simulator._annuity_paid, 24_000)
         comparison = compare_to_annuity(
-            result, 1_000, 10, 2, net_withdrawn=simulator._net_withdrawn
+            result,
+            simulator.params.annuity,
+            2,
+            simulator._net_withdrawn,
+            simulator._annuity_paid,
         )
-        assert comparison["annuity_total_guaranteed"] == 120_000
+        assert comparison["annuity_total_guaranteed"] == 24_000
 
     @pytest.mark.parametrize(
         ("kind", "after_primary_dies"),
@@ -731,14 +748,16 @@ class TestAnnuityEndpoint:
             return flat_tax(households, ordinary=0.10)
 
         monkeypatch.setattr("eggnest.tax.TaxCalculator.calculate_batch_taxes", wage_tax)
-        params = _flat_market_input(**TestLifetimeTax.WAGES)
+        params = _flat_market_input(
+            **TestLifetimeTax.WAGES,
+            has_annuity=True,
+            annuity=AnnuityInput(
+                monthly_payment=monthly, annuity_type="fixed_period", guarantee_years=1
+            ),
+        )
         response = TestClient(app).post(
             "/compare-annuity",
-            json={
-                "simulation_input": params.model_dump(mode="json"),
-                "annuity_monthly_payment": monthly,
-                "annuity_guarantee_years": 1,
-            },
+            json={"simulation_input": params.model_dump(mode="json")},
         )
         assert response.status_code == 200
         body = response.json()

@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SimulationInput } from "../../lib/api";
+import type { AnnuityInput, SimulationInput } from "../../lib/api";
 import { DEFAULT_ANNUITY, DEFAULT_PARAMS, DEFAULT_SPOUSE } from "../../lib/constants";
 import { AboutYouStep, AnnuityStep, MoneyStep } from "./WizardSteps";
 
@@ -50,6 +50,24 @@ describe("Annuity tax note", () => {
 
   it("stays hidden without an annuity", () => {
     expect(renderStep(false)).not.toBeInTheDocument();
+  });
+});
+
+describe("Annuity years", () => {
+  function years(annuity_type: AnnuityInput["annuity_type"]) {
+    render(
+      <AnnuityStep params={{ ...DEFAULT_PARAMS, has_annuity: true }} updateParam={vi.fn()}
+        annuity={{ ...DEFAULT_ANNUITY, annuity_type }} setAnnuity={vi.fn()} />,
+    );
+    return screen.queryByText(/period \(years\)/)?.textContent;
+  }
+
+  it.each([
+    ["life_with_guarantee", "Guarantee period (years)"],
+    ["fixed_period", "Payment period (years)"],
+    ["life_only", undefined],
+  ] as const)("calls them what they are for %s", (type, label) => {
+    expect(years(type)).toBe(label);
   });
 });
 

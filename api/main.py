@@ -299,36 +299,24 @@ def get_mortality(
 @app.post("/compare-annuity", response_model=AnnuityComparisonResult)
 def compare_annuity_endpoint(comparison: AnnuityComparison):
     """
-    Compare a simulation to an annuity option.
+    Compare a portfolio's withdrawals with what the plan's annuity pays.
 
     Returns the plan's own result, and comparison metrics for the same plan
     without its annuity.
     """
-    sim_result, portfolio_result, net_withdrawn = run_with_and_without_annuity(
-        comparison.simulation_input
+    plan = comparison.simulation_input
+    sim_result, portfolio_result, net_withdrawn, annuity_paid = (
+        run_with_and_without_annuity(plan)
     )
-
-    n_years = (
-        comparison.simulation_input.max_age - comparison.simulation_input.current_age
-    )
-    annuity_comparison = compare_to_annuity(
-        simulation_result=portfolio_result,
-        annuity_monthly_payment=comparison.annuity_monthly_payment,
-        annuity_guarantee_years=comparison.annuity_guarantee_years,
-        n_years=n_years,
-        net_withdrawn=net_withdrawn,
-    )
-
     return AnnuityComparisonResult(
         simulation_result=sim_result,
-        annuity_total_guaranteed=annuity_comparison["annuity_total_guaranteed"],
-        probability_simulation_beats_annuity=annuity_comparison[
-            "probability_simulation_beats_annuity"
-        ],
-        simulation_median_total_income=annuity_comparison[
-            "simulation_median_total_income"
-        ],
-        comparison_summary=annuity_comparison["comparison_summary"],
+        **compare_to_annuity(
+            portfolio_result=portfolio_result,
+            annuity=plan.annuity,
+            n_years=plan.max_age - plan.current_age,
+            net_withdrawn=net_withdrawn,
+            annuity_paid=annuity_paid,
+        ),
     )
 
 

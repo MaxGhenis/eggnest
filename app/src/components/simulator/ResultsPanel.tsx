@@ -32,7 +32,7 @@ interface ResultsPanelProps {
 const sectionCls = "section-card";
 
 export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
-  const { params, annuity, simulation } = useSimulationContext();
+  const { params, simulation } = useSimulationContext();
   const comparisons = useComparisonContext();
   const scenarios = useScenarioContext();
 
@@ -128,7 +128,7 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
 
       {result.year_breakdown.length > 0 && <YearBreakdownTable result={result} />}
 
-      {annuityResult && <AnnuityComparison annuityResult={annuityResult} guaranteeYears={annuity.guarantee_years} />}
+      {annuityResult && <AnnuityComparison annuityResult={annuityResult} />}
 
       <StateComparison params={params} stateComparisonResult={comparisons.stateComparisonResult}
         isComparingStates={comparisons.isComparingStates} selectedCompareStates={comparisons.selectedCompareStates}
