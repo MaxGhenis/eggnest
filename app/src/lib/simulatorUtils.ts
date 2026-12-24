@@ -328,14 +328,14 @@ export function startAgeIfNotReceiving(age: number): number {
 }
 
 /**
- * Older links and saved scenarios can hold a start age over 70, which the page
- * used to set for someone older who already received it. The API refuses those,
- * and 70 pays the same person the same benefit.
+ * Links and saved scenarios can hold a start age that the API refuses. One over
+ * 70 is what the page used to set for someone older who already received it, and
+ * 70 pays the same person the same benefit. A part of a year goes to the nearest
+ * whole one. One under 62 is left alone, for validateSimulationInput to ask about.
  */
 export function withValidStartAge<T extends { social_security_start_age: number }>(person: T): T {
-  return person.social_security_start_age > SS_MAX_CLAIMING_AGE
-    ? { ...person, social_security_start_age: SS_MAX_CLAIMING_AGE }
-    : person;
+  const startAge = Math.min(SS_MAX_CLAIMING_AGE, Math.round(person.social_security_start_age));
+  return startAge === person.social_security_start_age ? person : { ...person, social_security_start_age: startAge };
 }
 
 /** "first year" or "first 15 years" */
@@ -626,6 +626,14 @@ export function fileJointlyWithSpouse(params: SimulationInput): SimulationInput 
 }
 
 /**
+ * A life-only annuity has no guarantee, so the form hides its years. What was
+ * typed there before must not reach the API, which checks it all the same.
+ */
+function annuityToSend(annuity: AnnuityInput): AnnuityInput {
+  return annuity.annuity_type === "life_only" ? { ...annuity, guarantee_years: 0 } : annuity;
+}
+
+/**
  * Build the full simulation parameters object from the UI state,
  * merging in spouse, annuity, holdings, and withdrawal strategy as needed.
  *
@@ -643,7 +651,7 @@ export function buildFullParams(
   return {
     ...params,
     spouse: params.has_spouse ? spouse : undefined,
-    annuity: params.has_annuity ? annuity : undefined,
+    annuity: params.has_annuity ? annuityToSend(annuity) : undefined,
     holdings: hasDetailedHoldings ? holdings : undefined,
     initial_capital: hasDetailedHoldings ? undefined : params.initial_capital,
     withdrawal_strategy: hasDetailedHoldings ? withdrawalStrategy : undefined,

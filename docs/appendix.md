@@ -131,6 +131,8 @@ function simulate(plan):
 
     # A price return and a dividend yield for each fund, path and year. Then
     # who is alive at the start of each year. Everyone is in year 0.
+    # If no holding has money in it, the plan runs as a single savings figure
+    # of $0 instead, in the return model it asked for.
     price, yield = draw_returns(funds that hold money, paths, years)
     alive = draw_deaths(people, paths, years)
 
@@ -227,7 +229,7 @@ function withdraw(amount, strategy):
 
 **The portfolio pays tax only when other income can't.** Take $100 of savings in a taxable account, $100 of wages, $90 of spending, $2 of dividends and $5 of tax, with flat prices. Wages cover spending and leave $10, which pays the $5. The $2 of dividends goes back into the account, so it closes with $102. The other $5 of wages stays outside, because the simulator has no saving from income.
 
-**Exactly half a cent** can land on either side of $0.005 in floats. So the code treats anything within a millionth of a dollar of it as half a cent, which counts as money when it is a balance and as covered when it is still needed.
+**Exactly half a cent** can land on either side of $0.005 in floats. So the code draws the line a millionth of a dollar to the household's side: a balance of half a cent counts as money, and a shortfall of half a cent counts as covered. This holds for amounts up to about a billion dollars. An amount within float error of either line, $0.004999 of balance or $0.005001 of shortfall, can still fall either way.
 
 **A single savings figure** (`initial_capital`) follows the same steps with one taxable balance and three differences. It has no required withdrawals. The stock and bond parts' yields are kept apart for tax. Growth comes before withdrawals: the balance grows by its price return, surplus dividends join it, and then spending and tax come out, as far as it allows.
 

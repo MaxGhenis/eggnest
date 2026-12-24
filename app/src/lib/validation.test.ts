@@ -269,6 +269,17 @@ describe("validateSimulationInput", () => {
       expect(spouseErrors[0].message).toMatch(/18.*100/);
     });
 
+    it("returns an error for a part of a year in either SS claiming age", () => {
+      const fields = validateSimulationInput(
+        makeValidInput({
+          social_security_start_age: 68.5,
+          has_spouse: true,
+          spouse: { ...DEFAULT_SPOUSE, social_security_start_age: 66.5 },
+        })
+      ).map((error) => error.field);
+      expect(fields).toEqual(expect.arrayContaining(["social_security_start_age", "spouse.social_security_start_age"]));
+    });
+
     it("returns error for spouse SS claiming age out of range", () => {
       const errors = validateSimulationInput(
         makeValidInput({

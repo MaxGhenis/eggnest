@@ -473,6 +473,14 @@ class YearBreakdown(BaseModel):
 class SimulationResult(BaseModel):
     """Results from a retirement simulation."""
 
+    return_model: str | None = Field(
+        default=None,
+        description=(
+            "The return model this ran. A plan with money in a list of holdings "
+            "runs the bootstrap when it asks for historical or normal. Null only "
+            "in a result saved by a release without this field."
+        ),
+    )
     success_rate: float = Field(
         ..., description="Probability of not running out of money"
     )

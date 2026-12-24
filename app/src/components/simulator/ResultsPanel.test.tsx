@@ -50,7 +50,9 @@ describe("TaxSummary", () => {
   it("says which withdrawals count as gains", () => {
     render(<TaxSummary result={result} state="CA" />);
 
-    expect(screen.getByText(/from a taxable account to spend counts as a gain in full, which overstates it/)).toBeInTheDocument();
+    expect(screen.getByText(/from a taxable account, or from savings entered as one total, counts as a gain in full/)).toBeInTheDocument();
+    // In Simple mode the savings can be in a 401(k), where a gain is too little.
+    expect(screen.getByText(/overstates tax on an ordinary investment account, and can understate it on a 401\(k\) or IRA/)).toBeInTheDocument();
     expect(screen.getByText(/We don.t tax the extra withdrawal that pays the tax, which understates it/)).toBeInTheDocument();
   });
 

@@ -270,7 +270,7 @@ export function YearDetailPanel({ year, selectedYearIndex, totalYears, onClose, 
           <p className="mt-1 text-xs text-[var(--color-text-light)]">Total tax as a share of income plus withdrawals</p>
         </div>
       </div>
-      <p className="mt-4 text-xs text-[var(--color-text-light)]">Each figure is the middle one across all paths, so the lines may not add up to the totals or give the tax rate.</p>
+      <p className="mt-4 text-xs text-[var(--color-text-light)]">Each figure is the middle one across all paths, so the lines may not add up to the totals or give the tax rate. The return is the middle one across households still alive with savings at the start of the year.</p>
       <div className="mt-4 flex justify-between">
         <button className="rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-white px-4 py-1.5 text-sm font-medium text-[var(--color-text-muted)] transition-all hover:bg-[var(--color-gray-50)] disabled:opacity-40" disabled={selectedYearIndex === 0} onClick={onPrevious}>
           &larr; Previous
@@ -336,7 +336,7 @@ export function TaxSummary({ result, state }: { result: SimulationResult; state:
         </p>
       )}
       <p className="mt-3 text-xs text-[var(--color-text-light)]">
-        PolicyEngine-US works out federal and {state}{" "}income tax, and the payroll taxes taken from wages. All of a stock fund&apos;s dividends get the lower qualified rates, which understates tax a little. What you take from a taxable account to spend counts as a gain in full, which overstates it. We don&apos;t tax the extra withdrawal that pays the tax, which understates it.
+        PolicyEngine-US works out federal and {state}{" "}income tax, and the payroll taxes taken from wages. All of a stock fund&apos;s dividends get the lower qualified rates, which understates tax a little. What you take to spend from a taxable account, or from savings entered as one total, counts as a gain in full. That overstates tax on an ordinary investment account, and can understate it on a 401(k) or IRA. We don&apos;t tax the extra withdrawal that pays the tax, which understates it.
       </p>
     </div>
   );

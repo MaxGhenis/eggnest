@@ -17,8 +17,11 @@ from .rmd import get_rmd_factor
 HALF_CENT = 0.005
 # Floats can put an amount of exactly half a cent on either side of it: $5.005
 # less $5 comes to 0.00499999999999989, and $30,000 less $29,999.995 to a
-# trillionth of a dollar over 0.005. So half a cent takes in everything within a
-# millionth of a dollar of it, far more than the error for any household.
+# trillionth of a dollar over 0.005. So the line for a balance sits a millionth
+# of a dollar below half a cent, and the line for a shortfall as far above it.
+# That is far more than the error on amounts up to about a billion dollars.
+# Only an amount within float error of one of those lines, $0.004999 or
+# $0.005001, can still fall either way.
 FLOAT_ERROR = 1e-6
 
 
@@ -117,13 +120,10 @@ class HoldingsTracker:
         # Each fund's returns are shared by every holding of it. A fund that holds
         # nothing draws none: an empty holding stays empty, so listing one must
         # not change what other funds draw, or who dies when, which is drawn
-        # next. With nothing invested at all, VT draws, whatever is listed, so
-        # that the deaths are those of a single savings figure of $0. Sorted,
-        # because the order decides which random draws each fund gets, and Python
-        # orders a set of strings differently in each process.
+        # next. Sorted, because the order decides which random draws each fund
+        # gets, and Python orders a set of strings differently in each process.
         funds = {fund for _, fund in merged}
-        drawn = {fund for (_, fund), total in merged.items() if total > 0}
-        drawn = drawn or {"vt"}
+        drawn = {fund for (_, fund), total in merged.items() if is_money(total)}
         nothing = np.zeros((n_simulations, n_years))
         self._fund_returns: dict[str, tuple[np.ndarray, np.ndarray]] = dict.fromkeys(
             funds, (nothing, nothing)
@@ -170,7 +170,7 @@ class HoldingsTracker:
 
         Rounding leaves a trillionth of a cent in a holding that was spent in
         full. A holding is all of one fund in one account type, so there are at
-        most 20, and this clears under ten cents however they were entered.
+        most 20, and this clears under ten cents a year however they were entered.
         """
         for h in self.holdings:
             h.balance = np.where(is_money(h.balance), h.balance, 0.0)
@@ -499,14 +499,26 @@ class HoldingsTracker:
         )
 
 
+def holds_money(params: SimulationInput) -> bool:
+    """Whether a plan lists holdings with money in them.
+
+    A list with none in it is the same plan as a single savings figure of $0,
+    and runs as that. So the two meet the same markets and deaths, in every
+    return model.
+    """
+    return any(
+        is_money(total) for total in merge_holdings(params.holdings or []).values()
+    )
+
+
 def return_model_used(params: SimulationInput) -> str:
-    """The return model that a plan runs with, which its assumptions name.
+    """The return model that a plan runs with, which its results name.
 
     A list of holdings draws each fund's returns from that fund's own history,
     one year or one block of years at a time. The other two models don't exist
     for it, so it runs the bootstrap when asked for them.
     """
-    if params.holdings and params.return_model in ("normal", "historical"):
+    if params.return_model in ("normal", "historical") and holds_money(params):
         return "bootstrap"
     return params.return_model
 
@@ -518,7 +530,7 @@ def create_holdings_tracker(
     rng: np.random.Generator | None = None,
 ) -> HoldingsTracker | None:
     """
-    Create a HoldingsTracker from SimulationInput if holdings are provided.
+    Create a HoldingsTracker from SimulationInput if it lists money in holdings.
 
     Args:
         params: Simulation input parameters
@@ -527,9 +539,10 @@ def create_holdings_tracker(
         rng: Random number generator
 
     Returns:
-        HoldingsTracker if holdings provided, None otherwise (use legacy mode)
+        HoldingsTracker if any holding has money in it, None otherwise (use
+        legacy mode)
     """
-    if not params.holdings:
+    if not holds_money(params):
         return None
 
     return HoldingsTracker(

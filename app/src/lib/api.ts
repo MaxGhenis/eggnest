@@ -412,6 +412,8 @@ export interface PercentileBands {
 }
 
 export interface SimulationResult {
+  /** The return model this ran, which can differ from the one asked for. Absent from older APIs, null in results they saved. */
+  return_model?: string | null;
   success_rate: number;
   median_final_value: number;
   mean_final_value: number;

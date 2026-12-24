@@ -4,7 +4,12 @@ from datetime import datetime
 
 import numpy as np
 
-from .holdings import create_holdings_tracker, is_money, is_shortfall
+from .holdings import (
+    create_holdings_tracker,
+    is_money,
+    is_shortfall,
+    return_model_used,
+)
 from .household_year import HouseholdYear
 from .models import AnnuityInput, SimulationInput, SimulationResult, YearBreakdown
 from .mortality import generate_alive_mask, generate_joint_alive_mask
@@ -110,7 +115,7 @@ class MonteCarloSimulator:
         self.tax_calc = TaxCalculator(state=params.state)
         self.return_paths: tuple[np.ndarray, ...] | None = None
 
-        # Create holdings tracker if holdings are provided
+        # Create holdings tracker if any holding has money in it
         n_years = params.max_age - params.current_age
         self.tracker = create_holdings_tracker(
             params=params,
@@ -160,8 +165,9 @@ class MonteCarloSimulator:
             # Use tracker for holdings-based portfolio
             paths[:, 0] = self.tracker.total_balance
         else:
-            # Legacy mode: single total_capital
-            paths[:, 0] = p.total_capital if is_money(p.total_capital) else 0.0
+            # A single savings figure, or holdings with nothing in them
+            savings = 0.0 if p.holdings else p.total_capital
+            paths[:, 0] = savings if is_money(savings) else 0.0
 
         failure_year = np.full(n_sims, n_years + 1, dtype=float)
 
@@ -676,6 +682,7 @@ class MonteCarloSimulator:
             )
 
         result = SimulationResult(
+            return_model=return_model_used(p),
             success_rate=success_rate,
             median_final_value=float(np.median(final_values)),
             mean_final_value=float(np.mean(final_values)),

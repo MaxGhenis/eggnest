@@ -197,18 +197,30 @@ class TestNothingInvested:
     }
 
     @pytest.mark.parametrize(
-        "portfolio",
+        "model", ["bootstrap", "block_bootstrap", "historical", "normal"]
+    )
+    @pytest.mark.parametrize(
+        "listed",
         [
-            {"holdings": [holding("vt", 0), holding("bnd", 0)]},
-            {"holdings": [holding(f, 0) for f in ("sp500", "treasury", "bnd")]},
-            {"initial_capital": 0},
+            [holding("vt", 0)],
+            [holding("vt", 0), holding("bnd", 0)],
+            [holding(f, 0) for f in ("sp500", "treasury", "bnd")],
+            [holding("vt", 0, "traditional_ira")],
+            # Each is under half a cent, so each is $0, whatever they add up to.
+            [
+                holding("vt", 0.004),
+                holding("vt", 0.004, "roth_ira"),
+                holding("bnd", 0.004),
+            ],
         ],
     )
-    def test_what_is_listed_does_not_decide_who_dies_when(self, portfolio):
-        first = simulator_for(**self.PLAN, holdings=[holding("vt", 0)])
-        second = simulator_for(**self.PLAN, **portfolio)
-        assert first.run() == second.run()
-        np.testing.assert_array_equal(first._failure_year, second._failure_year)
+    def test_empty_holdings_are_a_single_zero(self, model, listed):
+        """The third review: historical and normal plans still met other deaths."""
+        plan = {**self.PLAN, "return_model": model}
+        single = simulator_for(**plan, initial_capital=0)
+        empty = simulator_for(**plan, holdings=listed)
+        assert empty.run() == single.run()
+        np.testing.assert_array_equal(empty._failure_year, single._failure_year)
 
 
 def one_year(listed, savings, spending, dividend_yield, **inputs):
@@ -353,6 +365,8 @@ class TestReturnModelNamed:
         )
         (ran,) = used
         assert result.assumptions["return_model"] == ran
+        # The plain result says so too, for callers of /simulate and its jobs.
+        assert result.outputs["us_simulation_result"]["return_model"] == ran
         assert ("normal_return_model" in result.assumptions) == (ran == "normal")
         caveats = [text for text in result.caveats if "return model" in text]
         if ran == asked:

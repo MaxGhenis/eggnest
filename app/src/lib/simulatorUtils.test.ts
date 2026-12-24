@@ -6,6 +6,7 @@ import {
 } from "./api";
 import { DEFAULT_ANNUITY, DEFAULT_PARAMS, DEFAULT_SPOUSE, URL_PARAM_MAP } from "./constants";
 import {
+  withValidStartAge,
   ASSUMED_INFLATION, buildFullParams, buildUrlParams, formatCurrency, formatPercent, getErrorInfo,
   describeAnnuityPayments, describeRequiredWithdrawals, getSuccessRateInterpretation, getWithdrawalRateContext, parseUrlParams,
   fileJointlyWithSpouse, requiredWithdrawalStartAge, withParam,
@@ -288,6 +289,16 @@ describe("buildFullParams", () => {
     );
   });
 
+  // The form hides the years of a life-only annuity, and the API checks them.
+  it.each([
+    ["life_only", 0],
+    ["life_with_guarantee", 31],
+    ["fixed_period", 31],
+  ] as const)("sends %s with %i years after 31 was typed", (annuity_type, sent) => {
+    const typed = { ...annuity, annuity_type, guarantee_years: 31 };
+    expect(buildFullParams({ ...DEFAULT_PARAMS, has_annuity: true }, undefined, typed, "simple", [], "roth_first").annuity).toEqual({ ...typed, guarantee_years: sent });
+  });
+
   it("keeps simple capital when detailed holdings are empty", () => {
     expect(buildFullParams(DEFAULT_PARAMS, undefined, annuity, "detailed", [], "roth_first")).toStrictEqual({
       ...DEFAULT_PARAMS, spouse: undefined, annuity: undefined, holdings: undefined, withdrawal_strategy: undefined,
@@ -302,6 +313,16 @@ describe("assumed inflation", () => {
 
     expect(defaults.map((match) => Number(match[1]))).toEqual([ASSUMED_INFLATION]);
     expect(DEFAULT_PARAMS).not.toHaveProperty("inflation_rate");
+  });
+});
+
+describe("a start age from a link or a saved scenario", () => {
+  it.each([[85, 70], [70, 70], [68.5, 69], [66.4, 66], [62, 62], [70.4, 70]])("%d becomes %d", (typed, startAge) => {
+    expect(withValidStartAge({ social_security_start_age: typed })).toEqual({ social_security_start_age: startAge });
+  });
+
+  it("is left alone under 62, for the form to ask about", () => {
+    expect(withValidStartAge({ social_security_start_age: 55 }).social_security_start_age).toBe(55);
   });
 });
 

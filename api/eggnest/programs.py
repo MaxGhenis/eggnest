@@ -111,7 +111,7 @@ PROGRAMS: list[ProgramSpec] = [
             "Treats all of a stock fund's dividends as qualified, which understates tax a little.",
             "Taxes what spending takes from a taxable account as a long-term gain in full, and lets states tax Treasury interest. Both overstate tax.",
             "Doesn't tax the extra withdrawal, from any account, that pays the year's tax. This understates tax.",
-            "With a list of holdings, returns come from the bootstrap or block bootstrap. Asking for the normal or historical model runs the bootstrap, and the result's assumptions and caveats say so.",
+            "With a list of holdings, returns come from the bootstrap or block bootstrap. Asking for the normal or historical model runs the bootstrap, and the result's return_model says so.",
             "Taxes pensions and annuity payments in full, as private pension income. An annuity bought with after-tax money is partly a return of that money, so its tax is overstated.",
         ],
     ),
