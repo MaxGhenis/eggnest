@@ -219,6 +219,63 @@ describe('simulation startup and polling reliability', () => {
     expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
   });
 
+  it.each([
+    ['a maintenance notice', { detail: 'maintenance' }],
+    ['another job', { ...job('succeeded'), job_id: 'other-job' }],
+    ['an unknown status', { ...job('running'), status: 'paused' }],
+    ['a success without its result', { ...job('succeeded'), result: null }],
+    ['a result without its figures', { ...job('succeeded'), result: {} }],
+    ['a status without its progress', { ...job('running'), progress: undefined }],
+  ])('counts %s as lost contact, not as an answer', async (_, answer) => {
+    let polls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
+      if (String(url).endsWith('/health')) return Promise.resolve(jsonResponse({ status: 'healthy' }));
+      if (options?.method === 'POST') return Promise.resolve(jsonResponse(job('queued'), 202));
+      polls += 1;
+      if (polls === 1) return Promise.resolve(jsonResponse(job('running')));
+      return Promise.resolve(jsonResponse(polls < 5 ? answer : job('succeeded')));
+    });
+    const outcome = collect();
+    await vi.advanceTimersByTimeAsync(20_000);
+    const { events, error } = await outcome;
+    expect(error).toBeUndefined();
+    expect(events.at(-1)).toEqual({ type: 'complete', result });
+    const lost = events.filter((event) => event.type === 'progress' && /lost contact/.test(event.message ?? ''));
+    expect(lost).toHaveLength(3);
+    // The last good progress stays.
+    lost.forEach((event) => expect(event).toMatchObject({ year: 1, total_years: 40, progress: 0.025 }));
+  });
+
+  it('reports a submit that something else answered, without sending it again', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () => Promise.resolve(jsonResponse({ detail: 'maintenance' })),
+    );
+    const outcome = collect();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect((await outcome).error).toMatchObject({
+      message: "We couldn't reach the calculation service. Please try again.",
+    });
+    expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+  });
+
+  it('counts the eighteen minutes from the start, slow warm-up and submit included', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
+      const slowly = (value: unknown) => new Promise<Response>((resolve) => {
+        setTimeout(() => resolve(jsonResponse(value)), 100_000);
+      });
+      if (String(url).endsWith('/health')) return slowly({ status: 'healthy' });
+      if (options?.method === 'POST') return slowly(job('queued'));
+      return Promise.resolve(jsonResponse(job('running')));
+    });
+    let ended = 0;
+    const outcome = collect();
+    void outcome.then(() => { ended = Date.now(); });
+    await vi.advanceTimersByTimeAsync(25 * 60_000);
+    expect((await outcome).error).toBeInstanceOf(TimeoutError);
+    expect(ended).toBeGreaterThanOrEqual(18 * 60_000);
+    expect(ended).toBeLessThanOrEqual(18 * 60_000 + 5_000);
+  });
+
   it('gives up after eighteen minutes without contact, without submitting a replacement job', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
       if (String(url).endsWith('/health')) return Promise.resolve(jsonResponse({ status: 'healthy' }));

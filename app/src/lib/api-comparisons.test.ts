@@ -75,6 +75,13 @@ const OUTAGES: Array<[string, (options?: RequestInit) => Response | Promise<Resp
   ['the server answers 500', () => json({ detail: 'Internal Server Error' }, 500)],
   ['a proxy answers 502 with a page', () => new Response('<html>', { status: 502 })],
   ['a sign-in page answers instead', () => new Response('<html>')],
+  ['a maintenance notice answers 200', () => json({ detail: 'maintenance' })],
+  ['nothing but null answers', () => json(null)],
+  ['another job answers', () => json(status('succeeded', { job_id: 'other', result: rows('CA') }))],
+  ['a status nobody knows answers', () => json({ ...status('running'), status: 'paused' })],
+  ['a success comes without its rows', () => json(status('succeeded'))],
+  ['a status comes without its options', () => json({ ...status('running'), options: undefined })],
+  ['an option comes without its status', () => json({ ...status('running'), options: [{ option: 'CA', progress: 0 }] })],
   ['requests hang', (options) => new Promise((_, reject) => {
     options?.signal?.addEventListener('abort', () => reject(aborted()), { once: true });
   })],
@@ -224,6 +231,53 @@ describe('comparisons as background jobs', () => {
     expect((await outcome).error).toMatchObject({ message: LOST_CONTACT_MESSAGE });
     expect(LOST_CONTACT_MESSAGE).toMatch(/may still be running/);
     expect(seen.at(-1)).toMatchObject({ options: failed, result: rows('CA') });
+  });
+
+  it.each([
+    ['contact is lost', () => Promise.reject(new TypeError('Failed to fetch')), LOST_CONTACT_MESSAGE],
+    ['it never ends', () => json(status('running')), 'The comparison took too long. Please try again.'],
+  ])('counts the 35 minutes from the press of the button, not from the answer, when %s', async (_, poll, message) => {
+    // The first try hangs for its whole 2 minutes, and the second is slow.
+    let submits = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((_url, options) => {
+      if (options?.method !== 'POST') return Promise.resolve(poll());
+      submits += 1;
+      return new Promise((resolve, reject) => {
+        options.signal?.addEventListener('abort', () => reject(aborted()), { once: true });
+        if (submits === 2) setTimeout(() => resolve(json(status('queued'), 202)), 100_000);
+      });
+    });
+    let ended = 0;
+    const outcome = settle(compareStates(input, ['TX']));
+    void outcome.then(() => { ended = Date.now(); });
+    await vi.advanceTimersByTimeAsync(40 * 60_000);
+
+    expect((await outcome).error).toMatchObject({ message });
+    expect(submits).toBe(2);
+    expect(ended).toBeGreaterThanOrEqual(35 * 60_000);
+    expect(ended).toBeLessThanOrEqual(35 * 60_000 + 5_000);
+  });
+
+  it('looks once more after a computer slept through the wait while submitting', async () => {
+    mockApi(
+      () => { vi.setSystemTime(60 * 60_000); return json(status('queued'), 202); },
+      () => json(status('succeeded', { result: rows('CA') })),
+    );
+    const outcome = settle(compareStates(input, ['TX']));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect((await outcome).value).toEqual(rows('CA'));
+  });
+
+  it('retries a submit that something else answered, and shows no made-up comparison', async () => {
+    const requests = mockApi(() => json({ detail: 'maintenance' }));
+    const seen: unknown[] = [];
+    const outcome = settle(compareStates(input, ['TX'], { onUpdate: (update) => seen.push(update) }));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect((await outcome).error).toMatchObject({
+      message: "We couldn't reach the calculation service. Please try again.",
+    });
+    expect(requests).toHaveLength(3);
+    expect(seen).toEqual([]);
   });
 
   it('reports a comparison that expired while the page was polling', async () => {
