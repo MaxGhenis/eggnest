@@ -22,22 +22,14 @@ import { validateSpouseEmployment } from "../../lib/validation";
 export default function SimulatorPage() {
   return (
     <PortfolioProvider>
-      <SimulatorWithPortfolio />
+      <SimulationProvider>
+        <ComparisonProvider>
+          <ScenarioProvider>
+            <SimulatorShell />
+          </ScenarioProvider>
+        </ComparisonProvider>
+      </SimulationProvider>
     </PortfolioProvider>
-  );
-}
-
-function SimulatorWithPortfolio() {
-  const { portfolioMode, holdings, withdrawalStrategy } = usePortfolioContext();
-
-  return (
-    <SimulationProvider portfolioMode={portfolioMode} holdings={holdings} withdrawalStrategy={withdrawalStrategy}>
-      <ComparisonProvider>
-        <ScenarioProvider>
-          <SimulatorShell />
-        </ScenarioProvider>
-      </ComparisonProvider>
-    </SimulationProvider>
   );
 }
 

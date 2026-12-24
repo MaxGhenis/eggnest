@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SimulationInput } from "../../lib/api";
-import { DEFAULT_ANNUITY, DEFAULT_PARAMS, SCENARIOS_STORAGE_KEY } from "../../lib/constants";
+import { DEFAULT_ANNUITY, DEFAULT_PARAMS, DEFAULT_SPOUSE, SCENARIOS_STORAGE_KEY } from "../../lib/constants";
 import type { SavedScenario } from "../../lib/simulatorUtils";
 import SimulatorPage from "./page";
 
@@ -30,6 +30,13 @@ const scenario = (name: string, inputs: Partial<SimulationInput>, more: Partial<
 
 const TEXAS = scenario("Texas plan", { ...DEFAULT_PARAMS, state: "TX", max_age: 90, annual_spending: 20_000 });
 const NEW_YORK = scenario("New York plan", { ...DEFAULT_PARAMS, state: "NY", max_age: 85, annual_spending: 30_000 });
+
+/** The kind of each comparison, and one of its options. */
+const COMPARED: Record<string, [string, string | number]> = {
+  "/compare-states/jobs": ["states", "CA"],
+  "/compare-ss-timing/jobs": ["ss_timing", 62],
+  "/compare-allocations/jobs": ["allocations", 0],
+};
 
 describe("simulator page", () => {
   let jobs: Array<{ input: SimulationInput; polls: number }>;
@@ -96,9 +103,10 @@ describe("simulator page", () => {
       }
       if (path.startsWith("/compare-")) {
         comparisons.push({ path, body });
+        const [kind, option] = COMPARED[path];
         return json({
-          job_id: "comparison", kind: "states", status: "running", progress: 0, result: null,
-          options: [{ option: "CA", status: "running", progress: 0 }], created_at: "", updated_at: "",
+          job_id: "comparison", kind, status: "running", progress: 0, result: null,
+          options: [{ option, status: "running", progress: 0 }], created_at: "", updated_at: "",
         });
       }
       const job = Number(path.split("-").at(-1));
@@ -228,6 +236,29 @@ describe("simulator page", () => {
     await wait(60_000);
     expectForm();
     expect(jobs).toHaveLength(1);
+  });
+
+  it("runs a scenario, not the example, when it is loaded right after the example's button is pressed", async () => {
+    const couple = { ...DEFAULT_SPOUSE, age: 41, social_security_monthly: 777 };
+    open([scenario("Couple plan", { ...DEFAULT_PARAMS, has_spouse: true, state: "TX" }, { spouse: couple })], "");
+    poll = succeeded;
+    // No timer fires between these two.
+    fireEvent.click(screen.getAllByRole("button", { name: "Run simulation" })[1]);
+    load("Couple plan");
+    await wait(60_000);
+    expectForm();
+    expect(jobs).toHaveLength(0);
+
+    await run();
+    await wait(5_000);
+    expect(jobs[0].input).toMatchObject({ state: "TX", spouse: couple });
+    expectResults(jobs[0].input);
+    fireEvent.click(screen.getByText("Spend 10% less"));
+    await run();
+    await wait(5_000);
+    expect(jobs[1].input).toEqual({
+      ...jobs[0].input, annual_spending: Math.round(DEFAULT_PARAMS.annual_spending * 0.9),
+    });
   });
 
   it("shows an example person's figures with their inputs", async () => {
