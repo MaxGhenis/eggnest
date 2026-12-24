@@ -34,7 +34,7 @@ function status(
     kind: 'states',
     status: state,
     progress: 0,
-    options: [],
+    options: ['CA', 'FL', 'TX'].map((option) => ({ option, status: 'running' as const, progress: 0 })),
     result: null,
     created_at: '',
     updated_at: '',
@@ -82,6 +82,15 @@ const OUTAGES: Array<[string, (options?: RequestInit) => Response | Promise<Resp
   ['a success comes without its rows', () => json(status('succeeded'))],
   ['a status comes without its options', () => json({ ...status('running'), options: undefined })],
   ['an option comes without its status', () => json({ ...status('running'), options: [{ option: 'CA', progress: 0 }] })],
+  ['a failure comes without its options', () => json(status('failed', { options: [] }))],
+  ['a failure lists fewer options', () => json(status('failed', { options: status('failed').options.slice(1) }))],
+  ['a failure lists other options', () => json(status('failed', {
+    options: ['CA', 'FL', 'NV'].map((option) => ({ option, status: 'failed' as const, progress: 1 })),
+  }))],
+  ['a comparison of another kind answers', () => json(status('running', { kind: 'ss_timing' }))],
+  ['a status comes without its progress', () => json({ ...status('running'), progress: undefined })],
+  ['a progress above 1 answers', () => json(status('running', { progress: 1.5 }))],
+  ['a progress below 0 answers', () => json(status('running', { progress: -0.5 }))],
   ['requests hang', (options) => new Promise((_, reject) => {
     options?.signal?.addEventListener('abort', () => reject(aborted()), { once: true });
   })],
@@ -213,7 +222,11 @@ describe('comparisons as background jobs', () => {
   });
 
   it.each(OUTAGES)('gives up after 35 minutes, not before, when %s to the end', async (_, outage) => {
-    const failed = [{ option: 'FL', status: 'failed' as const, progress: 1, error: 'It stopped.' }];
+    const failed = [
+      { option: 'CA', status: 'succeeded' as const, progress: 1 },
+      { option: 'FL', status: 'failed' as const, progress: 1, error: 'It stopped.' },
+      { option: 'TX', status: 'running' as const, progress: 0.5 },
+    ];
     mockApi(
       () => json(status('queued'), 202),
       (n, options) => n === 1

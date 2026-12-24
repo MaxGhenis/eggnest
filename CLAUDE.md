@@ -74,7 +74,7 @@ eggnest/
 │       │   ├── uk-simulator/# UK simulator
 │       │   ├── uk-drawdown/ # One-year UK drawdown calculator
 │       │   └── us-drawdown/ # One-year US drawdown calculator
-│       ├── lib/api.ts       # US API client with SSE streaming
+│       ├── lib/api.ts       # US API client: simulations and comparisons as polled jobs
 │       ├── lib/api-uk.ts    # UK API client
 │       ├── hooks/           # Custom React hooks
 │       └── components/      # UI components
@@ -122,7 +122,7 @@ eggnest/
 - Containers share one store with no transactions. Never read a value and write it back to decide something: use `put_if_absent`, which one caller wins. This also relies on a finished write being visible to every container, which Modal doesn't document
 - Whatever fails after a claim is written, give every option a worker or an end, or repeats find a comparison that nobody runs
 - Count a write as carried out as soon as it is tried: it can land and still raise
-- The managers raise `StoreUnavailable` for any store fault, and every job address turns it into a 503. A 404 is only for a job that is gone
+- The managers raise `StoreUnavailable` when a read or write that the answer depends on fails, and every job address turns it into a 503. Tidying up only logs. A 404 is only for a job that is gone
 - Look jobs up with `_get_job` in `main.py`, which refuses ids the server didn't make
 - A job's end goes to `<key>:end`, once. The first writer wins, and everyone else reads it
 - Only submitting creates a job's record. A worker whose record is gone, or past its deadline, stops
@@ -131,7 +131,7 @@ eggnest/
 
 ### Frontend API Client (`app/src/lib/api.ts`)
 - `runSimulation()` - Standard POST request
-- `runSimulationWithProgress()` - AsyncGenerator for SSE events
+- `runSimulationWithProgress()` - Starts a simulation job and yields its progress as it polls. There is no other way in: without `/simulate/jobs` it reports an error
 - TypeScript interfaces mirror Pydantic models
 - Read a background job with `fetchJob`, which counts any answer that isn't that job's status as lost contact. One clock covers the submit and the polling
 - A result is shown only with the inputs that produced it: on the results page read `simulation.inputs`, never the form's `params`. `stopOutdatedRun` stops a run when the form changes

@@ -536,17 +536,17 @@ export async function* runSimulationWithProgress(
     signal
   );
 
-  // Only a 404 on job *creation* means the backend predates the job API and
-  // we should fall back to SSE streaming. A 404 mid-poll is a real failure
-  // (e.g. the job was evicted) and must not silently relaunch the whole
-  // simulation.
   let firstStatus: SimulationJobStatus;
   try {
     firstStatus = await createSimulationJob(params, token, signal, timeLeft(deadline, LONG_TIMEOUT_MS));
   } catch (error) {
+    // Nothing answers at this address, so no simulation was started.
     if (error instanceof ApiError && error.statusCode === 404) {
-      yield* runSimulationStreamWithProgress(params, token, signal);
-      return;
+      throw new ApiError(
+        "Simulations aren't available while we update the calculation service. Please try again later.",
+        404,
+        error
+      );
     }
     throw error;
   }
@@ -664,14 +664,26 @@ export function isSimulationResult(value: unknown): value is SimulationResult {
     Array.isArray(value.year_breakdown);
 }
 
-/** Whether an answer is a comparison's status, with rows if any option succeeded. */
-function isComparisonJob(value: Fields): boolean {
-  if (!COMPARISON_STATES.includes(value.status as string)) return false;
+const isShare = (value: unknown): value is number =>
+  typeof value === "number" && value >= 0 && value <= 1;
+
+/**
+ * Whether an answer is the status of a comparison of this kind, with rows if
+ * any option succeeded. A comparison's options are fixed when it starts, so
+ * later answers must list those of the `first`, in the same order.
+ */
+function isComparisonJob(
+  value: Fields, kind: ComparisonKind, first?: ComparisonJobStatus<unknown>
+): boolean {
+  if (value.kind !== kind || !COMPARISON_STATES.includes(value.status as string)) return false;
   const { options, result } = value;
-  if (!Array.isArray(options) || !options.every((option) =>
+  if (!isShare(value.progress) || !Array.isArray(options) || options.length === 0) return false;
+  if (!options.every((option) =>
     isObject(option) && ["string", "number"].includes(typeof option.option) &&
-    JOB_STATES.includes(option.status as string) && Number.isFinite(option.progress)
+    JOB_STATES.includes(option.status as string) && isShare(option.progress)
   )) return false;
+  if (first && (options.length !== first.options.length ||
+    !first.options.every(({ option }, i) => options[i].option === option))) return false;
   if (result != null) return isObject(result) && Array.isArray(result.results);
   return value.status !== "succeeded" && value.status !== "partial";
 }
@@ -791,72 +803,6 @@ async function* pollSimulationJob(
   throw new SimulationError(status.error || "The simulation failed.");
 }
 
-async function* runSimulationStreamWithProgress(
-  params: SimulationInput,
-  token?: string,
-  signal?: AbortSignal
-): AsyncGenerator<SimulationEvent, void, unknown> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-
-  let response: Response;
-  try {
-    response = await fetch(`${API_URL}/simulate/stream`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(params),
-      signal,
-    });
-  } catch (error) {
-    throw createFetchError(error);
-  }
-
-  if (!response.ok) {
-    throw await createResponseError(response);
-  }
-
-  const reader = response.body?.getReader();
-  if (!reader) {
-    throw new SimulationError("Failed to get response reader");
-  }
-
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-
-      // Process complete SSE messages
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || ""; // Keep incomplete line in buffer
-
-      for (const line of lines) {
-        if (line.startsWith("data: ")) {
-          const data = line.slice(6);
-          if (data.trim()) {
-            try {
-              const event = JSON.parse(data) as SimulationEvent;
-              yield event;
-            } catch (e) {
-              console.error("Failed to parse SSE event:", data, e);
-            }
-          }
-        }
-      }
-    }
-  } catch (error) {
-    throw createFetchError(error);
-  }
-}
-
 export async function getMortalityRates(
   gender: "male" | "female",
   startAge: number = 65,
@@ -908,9 +854,11 @@ export interface ComparisonOptionStatus {
   error?: string | null;
 }
 
+type ComparisonKind = "states" | "ss_timing" | "allocations";
+
 export interface ComparisonJobStatus<TResult> {
   job_id: string;
-  kind: "states" | "ss_timing" | "allocations";
+  kind: ComparisonKind;
   /** "partial": every option has ended, and some of them failed. */
   status: "queued" | "running" | "succeeded" | "partial" | "failed";
   progress: number;
@@ -942,6 +890,7 @@ export const LOST_CONTACT_MESSAGE =
   "The comparison may still be running. Check your connection, then run it again to pick it up.";
 
 async function runComparison<TResult>(
+  kind: ComparisonKind,
   path: string,
   body: unknown,
   { signal, onUpdate, onContact }: ComparisonRequestOptions<TResult>
@@ -956,7 +905,7 @@ async function runComparison<TResult>(
         fetchJob<ComparisonJobStatus<TResult>>(
           `${path}/jobs`,
           { method: "POST", body, signal, timeoutMs: timeLeft(deadline, LONG_TIMEOUT_MS) },
-          isComparisonJob
+          (answer) => isComparisonJob(answer, kind)
         ),
       signal
     );
@@ -975,11 +924,12 @@ async function runComparison<TResult>(
   onUpdate?.(status);
 
   if (status.status === "queued" || status.status === "running") {
-    const jobId = status.job_id;
+    const first = status;
     const updates = pollJob({
       read: (timeoutMs) =>
         fetchJob<ComparisonJobStatus<TResult>>(
-          `/comparison-jobs/${jobId}`, { signal, timeoutMs }, isComparisonJob, jobId
+          `/comparison-jobs/${first.job_id}`, { signal, timeoutMs },
+          (answer) => isComparisonJob(answer, kind, first), first.job_id
         ),
       firstIntervalMs: 1_500,
       maxIntervalMs: 4_000,
@@ -1034,6 +984,7 @@ export async function compareStates(
   options: ComparisonRequestOptions<StateComparisonResult> = {}
 ): Promise<StateComparisonResult> {
   return runComparison(
+    "states",
     "/compare-states",
     {
       base_input: baseInput,
@@ -1073,6 +1024,7 @@ export async function compareSSTimings(
   options: ComparisonRequestOptions<SSTimingComparisonResult> = {}
 ): Promise<SSTimingComparisonResult> {
   return runComparison(
+    "ss_timing",
     "/compare-ss-timing",
     {
       base_input: baseInput,
@@ -1109,6 +1061,7 @@ export async function compareAllocations(
   options: ComparisonRequestOptions<AllocationComparisonResult> = {}
 ): Promise<AllocationComparisonResult> {
   return runComparison(
+    "allocations",
     "/compare-allocations",
     {
       base_input: baseInput,

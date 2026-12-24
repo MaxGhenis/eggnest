@@ -45,6 +45,7 @@ type Option = string | number;
 
 interface Tool {
   heading: string;
+  kind: string;
   start: string;
   path: string;
   options: Option[];
@@ -56,6 +57,7 @@ const TOOLS: Record<string, Tool> = {
   states: {
     heading: "Compare states",
     start: "Compare to no-income-tax states",
+    kind: "states",
     path: "/compare-states/jobs",
     options: ["CA", "FL", "TX"],
     row: (state: string) => ({
@@ -67,6 +69,7 @@ const TOOLS: Record<string, Tool> = {
   ages: {
     heading: "Compare Social Security claiming ages",
     start: "Compare claiming ages",
+    kind: "ss_timing",
     path: "/compare-ss-timing/jobs",
     options: [62, 67, 70],
     row: (age: number) => ({
@@ -82,6 +85,7 @@ const TOOLS: Record<string, Tool> = {
   mixes: {
     heading: "How does asset allocation affect your plan?",
     start: "Compare allocations",
+    kind: "allocations",
     path: "/compare-allocations/jobs",
     options: [0, 0.6, 1],
     row: (stocks: number) => ({
@@ -97,7 +101,7 @@ type OptionState = "queued" | "running" | "succeeded" | "failed";
 function job(tool: Tool, status: string, states: OptionState[]) {
   const done = tool.options.filter((_, i) => states[i] === "succeeded");
   return {
-    job_id: "job", kind: "states", status, progress: 0,
+    job_id: "job", kind: tool.kind, status, progress: 0,
     options: tool.options.map((option, i) => ({
       option, status: states[i], progress: states[i] === "succeeded" || states[i] === "failed" ? 1 : 0,
       error: states[i] === "failed" ? "It stopped." : null,
@@ -225,6 +229,13 @@ describe("comparison tools on the results page", () => {
       expect(view.getAllByRole("row")).toHaveLength(2);
       expect(view.getByRole("listitem")).toHaveTextContent("It stopped.");
 
+      // Nor does an answer without substance take anything back.
+      poll = () => json({ job_id: "job", status: "failed", options: [] });
+      await wait(20_000);
+      expect(view.getByRole("status")).toHaveTextContent(/lost contact.*keep checking/);
+      expect(view.getAllByRole("row")).toHaveLength(2);
+      expect(view.getByRole("listitem")).toHaveTextContent("It stopped.");
+
       poll = running;
       await wait(4_000);
       expect(view.getByRole("status")).not.toHaveTextContent("lost contact");
@@ -243,6 +254,8 @@ describe("comparison tools on the results page", () => {
         "Your birth year should be at least 1900."],
       ["Estimated benefit at FRA (PIA)", "pia_monthly", "Input should be less than or equal to 10000",
         "Estimated benefit at FRA (PIA) should be at most 10000."],
+      ["Estimated benefit at FRA (PIA)", "pia_monthly", "Input should be greater than or equal to 0.02",
+        "Estimated benefit at FRA (PIA) should be at least 0.02."],
     ]) {
       expect(view.getByLabelText(label)).toBeInTheDocument();
       submit = () => json({ detail: [{ type: "x", loc: ["body", field], msg }] }, 422);

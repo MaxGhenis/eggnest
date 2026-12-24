@@ -307,28 +307,24 @@ describe('simulation startup and polling reliability', () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/simulate/stream'))).toBe(false);
   });
 
-  it('uses the legacy stream only when the job creation endpoint is missing', async () => {
+  it('says that simulations are not available when the job address is missing, and tries no other', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
       if (String(url).endsWith('/health')) return Promise.resolve(jsonResponse({ status: 'healthy' }));
       if (String(url).endsWith('/simulate/jobs')) {
         return Promise.resolve(jsonResponse({ detail: 'Not Found' }, 404));
       }
-      if (String(url).endsWith('/simulate/stream')) {
-        return Promise.resolve(new Response(`data: ${JSON.stringify({ type: 'complete', result })}\n\n`, {
-          headers: { 'Content-Type': 'text/event-stream' },
-        }));
-      }
-      return Promise.reject(new Error(`Unexpected request: ${url}`));
+      // Anything else would keep the visitor waiting for good.
+      return new Promise(() => {});
     });
 
-    const completed = await collect();
-    expect(completed.error).toBeUndefined();
-    expect(completed.events.at(-1)).toEqual({ type: 'complete', result });
-    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
-      'http://localhost:8000/health',
-      'http://localhost:8000/simulate/jobs',
-      'http://localhost:8000/simulate/stream',
-    ]);
+    const outcome = collect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    const failed = await Promise.race([outcome, Promise.resolve(null)]);
+    expect(failed?.error).toMatchObject({
+      message: "Simulations aren't available while we update the calculation service. Please try again later.",
+      statusCode: 404,
+    });
+    expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/health', '/simulate/jobs']);
   });
 
   it('keeps polling a healthy job that completes after eleven minutes', async () => {
