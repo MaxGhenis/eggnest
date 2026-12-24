@@ -245,17 +245,22 @@ def _same_filers(before: HouseholdInput, after: HouseholdInput) -> bool:
     """Whether two households are the same adults in the same year.
 
     Their income two years earlier is then the same, whatever they earn now,
-    wherever they live and however many children they have.
+    wherever they live, whoever is listed as the head and however many children
+    they have. Ages may be a year apart, for a birthday in between.
     """
 
-    def filers(household: HouseholdInput) -> list[tuple[int, bool, bool]]:
+    def ages(household: HouseholdInput) -> list[int]:
         return sorted(
-            (person.age, person.is_tax_unit_head, person.is_tax_unit_spouse)
+            person.age
             for person in household.people
             if not person.is_tax_unit_dependent
         )
 
-    return before.year == after.year and filers(before) == filers(after)
+    return (
+        before.year == after.year
+        and len(ages(before)) == len(ages(after))
+        and all(abs(a - b) <= 1 for a, b in zip(ages(before), ages(after), strict=True))
+    )
 
 
 class HouseholdCalculator:
