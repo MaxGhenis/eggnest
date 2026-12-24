@@ -2049,6 +2049,32 @@ def test_a_conversion_moves_money_and_loses_none(figures, roth):
     assert held("traditional") + held("roth") + other == balance + roth
 
 
+@pytest.mark.parametrize(
+    ("pension", "sale", "gain_share", "refused"),
+    [
+        (24_999_999.6, 13.5, 0.03, False),  # 0.405 prints as 0.40499999999999997
+        (24_999_999.0, 2.01, 0.5, True),  # 1.005 rounds up to 1.01
+        (24_999_999.0, 1.99, 0.5, False),  # 0.995 rounds up to 1.00
+        (25_000_000.0, 0.02, 0.2, False),  # 0.004 rounds down to nothing
+    ],
+)
+def test_the_page_and_the_api_round_a_gain_alike(pension, sale, gain_share, refused):
+    """us-drawdown.test.ts has the same cases (HALF_CENT_GAINS)."""
+    household = {
+        "state": "TX",
+        "you": {"birth_year": 1955, "pension_income": pension},
+        "taxable_balance": 100.0,
+        "taxable_gain_share": gain_share,
+        "draw_source": "taxable",
+        "draw_amount": sale,
+    }
+    if refused:
+        with pytest.raises(ValidationError, match="cannot total more than"):
+            USDrawdownYearInput.model_validate(household)
+    else:
+        USDrawdownYearInput.model_validate(household)
+
+
 INCOME_FIELDS = (
     "social_security",
     "pension_income",
