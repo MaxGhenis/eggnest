@@ -154,7 +154,7 @@ The simulator runs {eval}`r.n_simulations` independent paths, each representing 
 5. **Check mortality** using Eggnest's embedded annual death probabilities for each person's age and sex
 6. **Record outcome**: Track whether portfolio depleted before death
 
-A path fails in the first year that it ends with no balance after using or needing the portfolio. Someone who starts with no savings succeeds only while other income leaves nothing for a portfolio to pay. Income and its tax continue after the portfolio runs out.
+A path fails in the first year that it ends with no balance after using or needing the portfolio. At the end of each year, a balance under half a cent counts as $0: it is a rounding error, not money. Small balances in several holdings that add up to more than that move to the largest holding, so no real cent is lost. Someone who starts with no savings succeeds only while other income leaves nothing for a portfolio to pay. Income and its tax continue after the portfolio runs out.
 
 Returns are modeled as log-normal with parameters calibrated to historical data {cite:p}`shiller2015,damodaran2024`:
 
@@ -239,7 +239,7 @@ PolicyEngine is an open-source microsimulation model that computes accurate fede
 The results report tax in three ways, each a median across paths:
 
 - **Total taxes**: Every living year's tax, including tax on wages after the portfolio runs out
-- **Withdrawals after tax**: Each year's withdrawals less that year's tax and any RMD put back, or zero if those are larger. The portfolio pays tax first, and other income pays any tax the withdrawals can't
+- **Withdrawals after tax**: Each year's withdrawals less that year's tax and any RMD put back, or zero if those are larger. Income left after spending pays tax first, then withdrawals. Other income pays any tax the withdrawals can't
 - **Tax rate**: The year's tax as a share of income plus withdrawals
 
 Critically, we use the **calendar year** for each simulation year. If a simulation starts in 2025 and runs 30 years, year 20 uses 2045 tax brackets. PolicyEngine automatically inflates brackets for future years, so the same nominal income faces lower effective tax rates.
@@ -308,13 +308,19 @@ RMDs follow the primary person's age and starting age while they live, then the 
 
 ### Unspent Portfolio Income
 
-Guaranteed income (wages, Social Security, pensions and annuities) pays for spending first, then taxable dividends, then withdrawals. Dividends that spending doesn't use go back to the holdings that paid them. Guaranteed income beyond spending stays outside the portfolio, because the simulator doesn't model saving from income.
+Guaranteed income (wages, Social Security, pensions and annuities) pays for spending first, then taxable dividends, then withdrawals. Dividends that spending doesn't use go back to the holdings that paid them. Guaranteed income beyond spending pays the year's tax before the portfolio does. What is left after that stays outside the portfolio, because the simulator doesn't model saving from income. The portfolio therefore pays $\max(0, \text{Spending} + \text{Tax} - \text{Guaranteed income})$, from dividends and withdrawals.
 
-Tax on dividends and RMDs comes out of the portfolio as a withdrawal, so the full excess goes back. Apart from market growth, each year balances exactly:
+The part of the tax that the portfolio pays leaves it as a withdrawal, so the full excess goes back. Apart from market growth, each year balances to within half a cent:
 
 $$\text{Closing} = \text{Opening} - \text{Withdrawn} + \text{Reinvested}$$
 
 The simulator doesn't track cost basis, and taxes every taxable withdrawal as a gain. It therefore taxes reinvested cash again when that cash is withdrawn, which overstates tax.
+
+### Pensions and annuities
+
+The simulator taxes pensions and annuity payments, for the primary person and the spouse, as PolicyEngine-US's `taxable_private_pension_income`. The one-year US drawdown calculator uses the same input. They count toward the taxable share of Social Security, and each state gives them the relief it gives private pensions. A pension stops being income and being taxed when its owner dies, and an annuity does when nobody in the household is alive.
+
+**The simulator taxes annuity payments in full.** A payment from an annuity bought inside a traditional IRA or 401(k) is fully taxable. One bought with after-tax money is partly a return of that money, which isn't taxed again. The inputs ask for the monthly payment but not the price, so the untaxed part can't be worked out. Taxing it all needs no made-up price, and it matches how the simulator treats taxable withdrawals, which it taxes with no allowance for what was paid.
 
 ### Mortality Modeling
 
@@ -420,6 +426,12 @@ This aligns with the "4% rule" literature {cite:p}`bengen1994,finke2013`, though
 4. **Inflation modeling**: Returns are modeled in nominal terms; we don't explicitly model inflation separate from bracket inflation.
 
 5. **PolicyEngine limitations**: While comprehensive, PolicyEngine may not capture every tax provision perfectly.
+
+6. **Annuities bought with after-tax money**: The simulator taxes every annuity payment in full, which overstates tax on these. The annuity comparison also shows the guaranteed total before tax beside withdrawals after tax, and leaves out the annuity's price.
+
+7. **Pensions**: Every pension is taxed as a private one, so a government pension misses the extra relief some states give. Any part that returns after-tax contributions is taxed too.
+
+8. **Couples share one tax record**: The simulator adds up a couple's income as one person's on a joint return. State relief with a limit for each person, such as New York's $20,000 pension exclusion, is therefore given once, which overstates tax when both have a pension.
 
 ### Future Work
 

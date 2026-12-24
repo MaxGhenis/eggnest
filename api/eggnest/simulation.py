@@ -4,7 +4,7 @@ from datetime import datetime
 
 import numpy as np
 
-from .holdings import create_holdings_tracker
+from .holdings import HALF_CENT, create_holdings_tracker
 from .models import SimulationInput, SimulationResult, YearBreakdown
 from .mortality import generate_alive_mask, generate_joint_alive_mask
 from .returns import generate_blended_returns
@@ -12,6 +12,11 @@ from .tax import TaxCalculator
 
 # Base year for calendar year calculations
 START_YEAR = datetime.now().year
+
+# A shortfall counts once it is over half a cent. The millionth of a dollar is
+# room for float error: $30,000 - $29,999.995 is a trillionth of a dollar over
+# 0.005. The error stays far below this for any household.
+SHORTFALL = HALF_CENT + 1e-6
 
 
 def _display_progress_year(raw_year: float, total_years: int) -> int:
@@ -134,6 +139,8 @@ class MonteCarloSimulator:
 
         Yields:
             ("progress", year, total_years) tuples during simulation.
+            ("tax", arguments) when it needs a year's tax. The caller sends
+                back what TaxCalculator.calculate_batch_taxes returns.
             ("result", SimulationResult) as the final yield.
         """
         p = self.params
@@ -152,7 +159,7 @@ class MonteCarloSimulator:
             paths[:, 0] = self.tracker.total_balance
         else:
             # Legacy mode: single total_capital
-            paths[:, 0] = p.total_capital
+            paths[:, 0] = p.total_capital if p.total_capital >= HALF_CENT else 0.0
 
         failure_year = np.full(n_sims, n_years + 1, dtype=float)
 
@@ -327,6 +334,10 @@ class MonteCarloSimulator:
                         primary_alive[:, year], p.annuity.monthly_payment * 12, 0
                     )
 
+            # A guarantee that outlives the household pays its estate, which is
+            # not household income.
+            annuity_income = np.where(alive, annuity_income, 0.0)
+
             # Portfolio dividend income
             if self.tracker:
                 # Only taxable-account dividends are distributed as cash;
@@ -340,6 +351,10 @@ class MonteCarloSimulator:
 
             employment_total = employment + spouse_employment
             pension_total = pension + spouse_pension
+            # Both are taxed in full as private pension income. The inputs don't
+            # say what an annuity cost, so no part of a payment counts as a
+            # return of after-tax money. Each is zero where nobody is alive.
+            taxable_pension = np.asarray(pension_total + annuity_income).flatten()
 
             # Total guaranteed income (not including dividends)
             total_guaranteed = (
@@ -353,13 +368,16 @@ class MonteCarloSimulator:
 
             # Guaranteed income pays for spending first, then dividends. The
             # dividends left over go back into the portfolio (dead paths have
-            # none). Wages, Social Security, pensions and annuities beyond
-            # spending don't: the model has no saving from income.
+            # none). Guaranteed income left after spending pays tax before the
+            # portfolio does. What is left after that stays outside: the model
+            # has no saving from income.
             #
             # The gross surplus goes back. The tax call below already taxes
-            # every dividend and the whole RMD, and that tax leaves the
-            # portfolio as a withdrawal. So each year, apart from price growth:
+            # every dividend and the whole RMD, and any of that tax that spare
+            # income can't pay leaves the portfolio as a withdrawal. So each
+            # year, apart from price growth:
             #   after = before - gross_withdrawal + reinvested
+            spare_income = np.maximum(0.0, total_guaranteed - spending_need)
             surplus_dividends = np.maximum(
                 0.0, dividends - np.maximum(0.0, spending_need - total_guaranteed)
             )
@@ -397,27 +415,34 @@ class MonteCarloSimulator:
                     n_years,
                     "Calculating PolicyEngine taxes",
                 )
-                tax_results = self.tax_calc.calculate_batch_taxes(
-                    capital_gains_array=np.asarray(
-                        withdrawal_result["taxable"]
-                    ).flatten(),
-                    social_security_array=np.asarray(ss_income).flatten(),
-                    ages=holder_age,
-                    filing_status=p.filing_status,
-                    dividend_income_array=np.asarray(dividends).flatten(),
-                    employment_income_array=np.asarray(ordinary_income).flatten(),
-                    year=START_YEAR + year,
+                tax_results = yield (
+                    "tax",
+                    {
+                        "capital_gains_array": np.asarray(
+                            withdrawal_result["taxable"]
+                        ).flatten(),
+                        "social_security_array": np.asarray(ss_income).flatten(),
+                        "ages": holder_age,
+                        "filing_status": p.filing_status,
+                        "dividend_income_array": np.asarray(dividends).flatten(),
+                        "employment_income_array": np.asarray(
+                            ordinary_income
+                        ).flatten(),
+                        "pension_income_array": taxable_pension,
+                        "year": START_YEAR + year,
+                    },
                 )
 
                 estimated_taxes = np.asarray(tax_results["total_tax"]).flatten()
                 estimated_taxes = np.where(alive, np.maximum(0, estimated_taxes), 0.0)
 
-                # Taxes are paid from the portfolio: take a second withdrawal
-                # pass for the tax bill (without re-applying RMDs). The tax on
+                # The portfolio pays the tax that spare income can't: take a
+                # second withdrawal pass (without re-applying RMDs). The tax on
                 # this second withdrawal is approximated as zero, a standard
                 # one-iteration simplification.
+                tax_need = np.maximum(0.0, estimated_taxes - spare_income)
                 tax_withdrawal = self.tracker.withdraw(
-                    estimated_taxes,
+                    tax_need,
                     holder_age,
                     holder_birth_year,
                     alive=alive,
@@ -430,7 +455,7 @@ class MonteCarloSimulator:
                 self.tracker.apply_growth(year, alive=alive)
                 self.tracker.reinvest_dividends(surplus_dividends, dividends_by_holding)
                 late_tax_withdrawal = self.tracker.withdraw(
-                    np.maximum(0.0, estimated_taxes - tax_withdrawal["total"]),
+                    np.maximum(0.0, tax_need - tax_withdrawal["total"]),
                     holder_age,
                     holder_birth_year,
                     alive=alive,
@@ -441,6 +466,7 @@ class MonteCarloSimulator:
                     + tax_withdrawal["total"]
                     + late_tax_withdrawal["total"]
                 )
+                self.tracker.clear_leftovers()
                 new_value = self.tracker.total_balance
 
             else:
@@ -459,43 +485,49 @@ class MonteCarloSimulator:
                     n_years,
                     "Calculating PolicyEngine taxes",
                 )
-                tax_results = self.tax_calc.calculate_batch_taxes(
-                    capital_gains_array=funded_need,
-                    social_security_array=np.asarray(ss_income).flatten(),
-                    ages=holder_age,
-                    filing_status=p.filing_status,
-                    dividend_income_array=np.asarray(dividends).flatten(),
-                    employment_income_array=np.asarray(employment_total).flatten(),
-                    year=START_YEAR + year,
+                tax_results = yield (
+                    "tax",
+                    {
+                        "capital_gains_array": funded_need,
+                        "social_security_array": np.asarray(ss_income).flatten(),
+                        "ages": holder_age,
+                        "filing_status": p.filing_status,
+                        "dividend_income_array": np.asarray(dividends).flatten(),
+                        "employment_income_array": np.asarray(
+                            employment_total
+                        ).flatten(),
+                        "pension_income_array": taxable_pension,
+                        "year": START_YEAR + year,
+                    },
                 )
                 estimated_taxes = np.asarray(tax_results["total_tax"]).flatten()
                 estimated_taxes = np.where(alive, np.maximum(0, estimated_taxes), 0.0)
 
-                gross_withdrawal = np.minimum(available, funded_need + estimated_taxes)
-                new_value = available - gross_withdrawal
+                tax_need = np.maximum(0.0, estimated_taxes - spare_income)
 
-            # A path fails in the first year it ends with nothing. One that
-            # started with nothing fails once it needs a portfolio, as it
-            # would with a single cent. A smaller need is rounding: incomes
-            # that add up to spending can miss it by a trillionth of a dollar.
-            needed = net_need + estimated_taxes >= 0.01
-            depleted = alive & (new_value <= 0) & ((current_value > 0) | needed)
+                gross_withdrawal = np.minimum(available, funded_need + tax_need)
+                new_value = available - gross_withdrawal
+                new_value = np.where(new_value < HALF_CENT, 0.0, new_value)
+
+            # A path fails in the first year that it needs the portfolio and ends
+            # with nothing. With no need, a balance that the market takes under
+            # half a cent is no failure, as starting with nothing isn't. A tiny
+            # need is rounding: incomes that add up to spending can miss it by a
+            # trillionth of a dollar.
+            needed = net_need + tax_need > SHORTFALL
+            depleted = alive & (new_value <= 0) & needed
             depleted_mask = depleted & (failure_year > year)
             failure_year[depleted_mask] = year + 1
 
             # Update paths
-            paths[:, year + 1] = np.maximum(0, new_value)
+            paths[:, year + 1] = new_value
 
             # Store yearly breakdown data
             yearly_employment[:, year] = employment_total
             yearly_ss[:, year] = ss_income
             yearly_pension[:, year] = pension_total
             yearly_dividends[:, year] = dividends
-            yearly_annuity[:, year] = (
-                np.broadcast_to(annuity_income, n_sims)
-                if isinstance(annuity_income, np.ndarray)
-                else annuity_income
-            )
+            yearly_annuity[:, year] = annuity_income
             yearly_withdrawal[:, year] = gross_withdrawal
             reinvested = surplus_dividends + surplus_rmd
             yearly_reinvested[:, year] = reinvested
@@ -544,10 +576,12 @@ class MonteCarloSimulator:
                 ),
             )
 
-        # Lifetime totals add up the yearly figures. The portfolio pays each
-        # year's tax first; other income pays what the withdrawal can't, so
-        # that part doesn't reduce what withdrawals leave to spend. An RMD
-        # put back wasn't left to spend either.
+        # Lifetime totals add up the yearly figures. What withdrawals leave to
+        # spend is what they pay out, less an RMD put back and the tax they
+        # pay. Taking off the whole year's tax, down to zero, gives that:
+        # when spare income pays some of the tax, spending needs nothing from
+        # withdrawals, so nothing is left either way. When the withdrawal
+        # can't pay all of it, other income pays the rest.
         total_withdrawn = yearly_withdrawal.sum(axis=1)
         total_taxes = yearly_total_tax.sum(axis=1)
         total_reinvested = yearly_reinvested.sum(axis=1)
@@ -675,6 +709,21 @@ class MonteCarloSimulator:
         # Yield final result
         yield ("result", result)
 
+    def _events(self):
+        """The core's events, with its tax requests answered."""
+        steps = self._simulate_core()
+        reply = None
+        while True:
+            try:
+                event = steps.send(reply)
+            except StopIteration:
+                return
+            reply = None
+            if event[0] == "tax":
+                reply = self.tax_calc.calculate_batch_taxes(**event[1])
+            else:
+                yield event
+
     def run_with_progress(self):
         """
         Run the Monte Carlo simulation with progress updates.
@@ -684,7 +733,7 @@ class MonteCarloSimulator:
         progress value.
         Final complete event: {"type": "complete", "result": SimulationResult}
         """
-        for event in self._simulate_core():
+        for event in self._events():
             if event[0] == "progress":
                 raw_year = float(event[1])
                 progress = raw_year / event[2] if event[2] else 0
@@ -701,11 +750,90 @@ class MonteCarloSimulator:
 
     def run(self) -> SimulationResult:
         """Run the Monte Carlo simulation."""
-        for event in self._simulate_core():
+        for event in self._events():
             if event[0] == "result":
                 return event[1]
         # Should never reach here, but satisfy type checker
         raise RuntimeError("Simulation did not produce a result")
+
+
+def run_together(simulators: list[MonteCarloSimulator]) -> list[SimulationResult]:
+    """Run plans that share a state, filing status, horizon and set of deaths.
+
+    Each result is the same as from ``run()``. PolicyEngine has a large fixed
+    cost per call, so one call a year for all the plans takes less time than
+    one each.
+    """
+    if len({simulator.params.state for simulator in simulators}) > 1:
+        raise ValueError("Plans run together must share one state")
+    steps = [simulator._simulate_core() for simulator in simulators]
+    replies: list[dict | None] = [None] * len(steps)
+    while True:
+        events = []
+        for step, reply in zip(steps, replies, strict=True):
+            event = step.send(reply)
+            while event[0] == "progress":
+                event = next(step)
+            events.append(event)
+        if all(kind == "result" for kind, _ in events):
+            return [result for _, result in events]
+        if any(kind == "result" for kind, _ in events):
+            raise ValueError("Plans run together must need tax in the same years")
+
+        requests = [request for _, request in events]
+        shared, columns = {}, {}
+        for name, value in requests[0].items():
+            values = [request[name] for request in requests]
+            if isinstance(value, np.ndarray):
+                columns[name] = np.concatenate(values)
+            elif all(other == value for other in values):
+                shared[name] = value
+            else:
+                raise ValueError(f"Plans run together must share one {name}")
+
+        # Many paths have the same income, such as every one where the
+        # household has died. PolicyEngine sees each combination once.
+        _, first, which = np.unique(
+            np.column_stack(list(columns.values())),
+            axis=0,
+            return_index=True,
+            return_inverse=True,
+        )
+        taxes = simulators[0].tax_calc.calculate_batch_taxes(
+            **shared, **{name: column[first] for name, column in columns.items()}
+        )
+        sizes = [len(request["capital_gains_array"]) for request in requests]
+        paths = np.split(which.reshape(-1), np.cumsum(sizes)[:-1])
+        replies = [
+            {name: np.asarray(value)[rows] for name, value in taxes.items()}
+            for rows in paths
+        ]
+
+
+def run_with_and_without_annuity(
+    params: SimulationInput,
+) -> tuple[SimulationResult, SimulationResult, np.ndarray]:
+    """Simulate a plan, and the same plan without its annuity.
+
+    Both see the same markets and deaths. An annuity uses no random draws, so
+    sharing a seed is enough.
+
+    Returns:
+        The plan's result, then the result and each path's withdrawals after
+        tax without the annuity.
+    """
+    if not params.has_annuity:
+        simulator = MonteCarloSimulator(params)
+        result = simulator.run()
+        return result, result, simulator._net_withdrawn
+
+    if params.random_seed is None:
+        seed = int(np.random.default_rng().integers(2**32))
+        params = params.model_copy(update={"random_seed": seed})
+    without = params.model_copy(update={"has_annuity": False, "annuity": None})
+    simulators = [MonteCarloSimulator(params), MonteCarloSimulator(without)]
+    result, portfolio_result = run_together(simulators)
+    return result, portfolio_result, simulators[1]._net_withdrawn
 
 
 def compare_to_annuity(
@@ -717,7 +845,11 @@ def compare_to_annuity(
 ) -> dict:
     """Compare simulation results to an annuity option.
 
+    The guaranteed total is what the insurer pays, before the household's tax.
+
     Args:
+        simulation_result: The portfolio's side: the plan without the annuity,
+            which would otherwise count on both sides.
         net_withdrawn: Per-path withdrawals after tax from the simulator.
             When provided, the actual fraction of paths beating the annuity
             is computed instead of a heuristic estimate.
@@ -742,18 +874,19 @@ def compare_to_annuity(
     # Summarize the modeled comparison without suggesting an action.
     if simulation_result.success_rate > 0.9 and prob_beats > 0.6:
         comparison_summary = (
-            "Portfolio withdrawals after tax exceed the annuity guarantee total in "
-            f"{prob_beats:.0%} of simulated paths, with low modeled depletion risk."
+            "Without the annuity, portfolio withdrawals after tax exceed its "
+            f"guarantee total before tax in {prob_beats:.0%} of simulated paths, with low "
+            "modeled depletion risk."
         )
     elif simulation_result.success_rate < 0.7:
         comparison_summary = (
-            "The portfolio simulation shows material depletion risk; the annuity "
-            "guarantee total is shown for comparison."
+            "Without the annuity, the portfolio shows material depletion risk; "
+            "the annuity guarantee total before tax is shown for comparison."
         )
     else:
         comparison_summary = (
-            "The modeled comparison is mixed: portfolio outcomes vary materially "
-            "across simulated market paths."
+            "The modeled comparison is mixed: without the annuity, portfolio "
+            "outcomes vary materially across simulated market paths."
         )
 
     return {

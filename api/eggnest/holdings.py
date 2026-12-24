@@ -12,6 +12,10 @@ from .models import Holding, SimulationInput
 from .returns import generate_fund_returns
 from .rmd import get_rmd_factor
 
+# Less than this is a rounding error, not money: a balance under half a cent is
+# $0, and so is a shortfall of half a cent or less.
+HALF_CENT = 0.005
+
 # Account type categories
 TRADITIONAL_ACCOUNTS = ("traditional_401k", "traditional_ira")
 ROTH_ACCOUNTS = ("roth_401k", "roth_ira")
@@ -72,8 +76,9 @@ class HoldingsTracker:
 
         # Generate returns for each unique fund (shared across holdings with same fund)
         self._fund_returns: dict[str, tuple[np.ndarray, np.ndarray]] = {}
-        unique_funds = {h.fund for h in holdings}
-        for fund in unique_funds:
+        # Sorted, because the order decides which random draws each fund gets,
+        # and Python orders a set of strings differently in each process.
+        for fund in sorted({h.fund for h in holdings}):
             price_growth, div_yields = generate_fund_returns(
                 fund=fund,
                 n_simulations=n_simulations,
@@ -115,11 +120,31 @@ class HoldingsTracker:
                     div_yields=first_traditional.div_yields,
                 )
             )
+        self.clear_leftovers()
 
     def reset(self) -> None:
         """Return every holding to its opening balance, keeping its returns."""
         for h in self.holdings:
             h.balance = np.full(self.n_simulations, h.opening_balance, dtype=float)
+        self.clear_leftovers()
+
+    def clear_leftovers(self) -> None:
+        """Set every balance under half a cent to $0.
+
+        Rounding leaves a trillionth of a cent in a holding that was spent in
+        full. Small balances that add up to half a cent or more are real
+        money, so on each path the largest holding takes them in. The portfolio
+        therefore changes by less than half a cent however many holdings it has.
+        """
+        balances = np.stack([h.balance for h in self.holdings])
+        small = balances < HALF_CENT
+        largest = np.argmax(balances, axis=0)
+        leftovers = np.where(small, balances, 0.0).sum(axis=0)
+        balances[small] = 0.0
+        balances[largest, np.arange(self.n_simulations)] += leftovers
+        balances[balances < HALF_CENT] = 0.0
+        for h, balance in zip(self.holdings, balances, strict=True):
+            h.balance = balance
 
     @property
     def total_balance(self) -> np.ndarray:

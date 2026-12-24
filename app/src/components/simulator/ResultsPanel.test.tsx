@@ -35,15 +35,15 @@ describe("TaxSummary", () => {
     expect(screen.getByText("Withdrawals after tax").nextSibling).toHaveTextContent("$770K");
     // Not the difference of two medians, which can come from different paths.
     expect(screen.queryByText("$780K")).not.toBeInTheDocument();
-    // Wage tax can make the two lines above differ from this one by more.
-    expect(screen.getByText(/Wages and other income pay any tax/)).toBeInTheDocument();
+    // Income can pay some of the tax, so the two lines above can differ from this one by more.
+    expect(screen.getByText(/Income left over after spending pays each year.s tax first/)).toBeInTheDocument();
   });
 
   it.each([undefined, null])("leaves the line out when the API gives %s", (value) => {
     render(<TaxSummary result={{ ...result, net_withdrawn_median: value }} state="CA" />);
 
     expect(screen.queryByText("Withdrawals after tax")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Wages and other income pay any tax/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Income left over after spending/)).not.toBeInTheDocument();
     expect(screen.getByText("$120K")).toBeInTheDocument();
   });
 

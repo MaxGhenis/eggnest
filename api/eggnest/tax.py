@@ -32,6 +32,7 @@ class MonteCarloDataset(Dataset):
         filing_status: str = "SINGLE",
         dividend_income_array: np.ndarray | None = None,
         employment_income_array: np.ndarray | None = None,
+        pension_income_array: np.ndarray | None = None,
     ):
         self.n_scenarios = n_scenarios
         self.capital_gains = capital_gains_array
@@ -48,6 +49,11 @@ class MonteCarloDataset(Dataset):
         self.employment_income = (
             employment_income_array
             if employment_income_array is not None
+            else np.zeros(n_scenarios)
+        )
+        self.pension_income = (
+            pension_income_array
+            if pension_income_array is not None
             else np.zeros(n_scenarios)
         )
 
@@ -87,6 +93,7 @@ class MonteCarloDataset(Dataset):
             "social_security": {self.year: self.social_security},
             "social_security_retirement": {self.year: self.social_security},
             "employment_income": {self.year: self.employment_income},
+            "taxable_private_pension_income": {self.year: self.pension_income},
             "interest_income": {self.year: np.zeros(self.n_scenarios)},
             "dividend_income": {self.year: self.dividend_income},
             "household_id": {self.year: household_ids},
@@ -133,12 +140,15 @@ class TaxCalculator:
         filing_status: str = "SINGLE",
         dividend_income_array: np.ndarray | None = None,
         employment_income_array: np.ndarray | None = None,
+        pension_income_array: np.ndarray | None = None,
         year: int | None = None,
     ) -> dict[str, np.ndarray]:
         """
         Calculate taxes for a batch of scenarios using PolicyEngine-US.
 
         Args:
+            pension_income_array: Pensions and annuity payments, taxed in full
+                as private pension income.
             year: Calendar year for tax calculation. If None, uses self.year.
                   PolicyEngine inflates tax brackets, so future years will
                   have lower effective tax rates on the same nominal income.
@@ -152,6 +162,9 @@ class TaxCalculator:
         if employment_income_array is None:
             employment_income_array = np.zeros(n_scenarios)
 
+        if pension_income_array is None:
+            pension_income_array = np.zeros(n_scenarios)
+
         return self._calculate_batch_taxes_with_situation(
             capital_gains_array=capital_gains_array,
             social_security_array=social_security_array,
@@ -159,6 +172,7 @@ class TaxCalculator:
             filing_status=filing_status,
             dividend_income_array=dividend_income_array,
             employment_income_array=employment_income_array,
+            pension_income_array=pension_income_array,
             calc_year=calc_year,
         )
 
@@ -170,6 +184,7 @@ class TaxCalculator:
         filing_status: str,
         dividend_income_array: np.ndarray,
         employment_income_array: np.ndarray,
+        pension_income_array: np.ndarray,
         calc_year: int,
     ) -> dict[str, np.ndarray]:
         """Calculate taxes with PolicyEngine's direct situation API.
@@ -206,6 +221,12 @@ class TaxCalculator:
                     calc_year: float(social_security_array[index])
                 },
                 "employment_income": {calc_year: float(employment_income_array[index])},
+                # The input the drawdown calculator uses for private pensions and
+                # annuities. States read it, or taxable_pension_income, its sum
+                # with public pensions.
+                "taxable_private_pension_income": {
+                    calc_year: float(pension_income_array[index])
+                },
                 "dividend_income": {calc_year: float(dividend_income_array[index])},
             }
             households[household_id] = {
@@ -246,6 +267,7 @@ class TaxCalculator:
             + social_security_array
             + dividend_income_array
             + employment_income_array
+            + pension_income_array
         )
         results["effective_tax_rate"] = np.where(
             total_income > 0, results["total_tax"] / total_income, 0
@@ -272,6 +294,7 @@ class DatasetTaxCalculator(TaxCalculator):
         filing_status: str = "SINGLE",
         dividend_income_array: np.ndarray | None = None,
         employment_income_array: np.ndarray | None = None,
+        pension_income_array: np.ndarray | None = None,
         year: int | None = None,
     ) -> dict[str, np.ndarray]:
         n_scenarios = len(capital_gains_array)
@@ -283,6 +306,9 @@ class DatasetTaxCalculator(TaxCalculator):
         if employment_income_array is None:
             employment_income_array = np.zeros(n_scenarios)
 
+        if pension_income_array is None:
+            pension_income_array = np.zeros(n_scenarios)
+
         dataset = MonteCarloDataset(
             n_scenarios=n_scenarios,
             capital_gains_array=capital_gains_array,
@@ -293,6 +319,7 @@ class DatasetTaxCalculator(TaxCalculator):
             filing_status=filing_status,
             dividend_income_array=dividend_income_array,
             employment_income_array=employment_income_array,
+            pension_income_array=pension_income_array,
         )
 
         try:
@@ -311,7 +338,11 @@ class DatasetTaxCalculator(TaxCalculator):
             )
 
             total_income = (
-                capital_gains_array + social_security_array + dividend_income_array
+                capital_gains_array
+                + social_security_array
+                + dividend_income_array
+                + employment_income_array
+                + pension_income_array
             )
             results["effective_tax_rate"] = np.where(
                 total_income > 0, results["total_tax"] / total_income, 0

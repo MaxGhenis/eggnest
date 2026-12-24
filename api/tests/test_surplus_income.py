@@ -1,5 +1,6 @@
 """Cash the portfolio pays out and the household doesn't spend goes back in (#32),
-and the surviving spouse's age sets required withdrawals (#33).
+the surviving spouse's age sets required withdrawals (#33), and income left after
+spending pays tax before the portfolio does (#67).
 
 Taxes are flat rates here, so every expected figure can be worked out by hand.
 """
@@ -126,14 +127,20 @@ class TestSurplusDividends:
         assert result.total_reinvested_median == 0
 
     @BOTH_MODES
-    def test_dividends_are_taxed_once(self, portfolio):
+    @pytest.mark.parametrize(
+        ("wages", "closing"),
+        # The whole $2,000 returns, and it is taxed $300. The portfolio pays
+        # that, less whatever wages leave after $40,000 of spending.
+        [(40_000, 101_700), (40_100, 101_800), (50_000, 102_000)],
+    )
+    def test_dividends_are_taxed_once(self, portfolio, wages, closing):
         seen = []
-        simulator = make_simulator(0.02, employment_income=50_000, **portfolio)
+        simulator = make_simulator(0.02, employment_income=wages, **portfolio)
         result = run(simulator, dividends=0.15, seen=seen)
-        # $300 of tax leaves the portfolio, and the whole $2,000 returns.
-        assert closing_balances(result)[0] == pytest.approx(101_700)
+        assert closing_balances(result)[0] == pytest.approx(closing)
+        assert result.year_breakdown[0].total_tax == pytest.approx(300)
         np.testing.assert_allclose(seen[0]["dividends"], 2_000)
-        np.testing.assert_allclose(seen[0]["ordinary"], 50_000)
+        np.testing.assert_allclose(seen[0]["ordinary"], wages)
         np.testing.assert_allclose(seen[0]["gains"], 0)
 
     def test_each_holding_gets_its_share_of_what_it_paid(self):
@@ -329,16 +336,66 @@ def test_every_year_conserves_cash(
             row.portfolio_start - row.withdrawal + row.reinvested, abs=1e-6
         )
         # Income pays for spending first, then dividends, then withdrawals.
-        # Whatever tax the portfolio pays is the only other thing to leave.
+        # The portfolio also pays any tax that spare income can't.
         portfolio_cash = row.withdrawal + row.dividends - row.reinvested
-        spent = max(0, spending - income)
+        need = max(0, spending + row.total_tax - income)
         if row.portfolio_end > 0:
-            assert portfolio_cash == pytest.approx(spent + row.total_tax, abs=1e-6)
+            assert portfolio_cash == pytest.approx(need, abs=1e-6)
         else:
-            assert portfolio_cash <= spent + row.total_tax + 1e-6
+            assert portfolio_cash <= need + 1e-6
     assert result.total_reinvested_median == pytest.approx(
         sum(row.reinvested for row in result.year_breakdown)
     )
+
+
+class TestSpareIncomePaysTax:
+    # $50,000 of wages and $40,000 of spending leave $10,000 for tax.
+    @BOTH_MODES
+    @pytest.mark.parametrize(
+        ("rate", "withdrawn"),
+        # Tax of $5,000, $10,000 and $15,000.
+        [(0.10, 0), (0.20, 0), (0.30, 5_000)],
+    )
+    def test_the_portfolio_pays_only_the_rest(self, portfolio, rate, withdrawn):
+        result = run(
+            make_simulator(employment_income=50_000, max_age=61, **portfolio),
+            wages=rate,
+        )
+        row = result.year_breakdown[0]
+        tax = 50_000 * rate
+        assert row.withdrawal == pytest.approx(withdrawn, abs=1e-9)
+        assert row.portfolio_end == pytest.approx(100_000 - withdrawn)
+        assert row.total_tax == pytest.approx(tax)
+        assert row.net_income == pytest.approx(50_000 + withdrawn - tax)
+        assert row.effective_tax_rate == pytest.approx(tax / (50_000 + withdrawn))
+        # A withdrawal that only pays tax leaves nothing to spend.
+        assert result.net_withdrawn_median == pytest.approx(0, abs=1e-9)
+
+    @pytest.mark.parametrize("portfolio", [{}, {"holdings": [taxable(0)]}])
+    @pytest.mark.parametrize(
+        ("rate", "success"),
+        # $10,000 of tax is covered, and $10,000.01 is a cent too much.
+        [(0.10, 1), (0.20, 1), (0.2000002, 0)],
+    )
+    def test_no_savings_succeeds_when_income_covers_tax(self, portfolio, rate, success):
+        inputs = {"initial_capital": 0, "employment_income": 50_000, **portfolio}
+        result = run(make_simulator(**inputs), wages=rate)
+        assert result.success_rate == success
+
+    def test_a_required_withdrawal_still_goes_back_in_full(self):
+        # $10,000 comes out, taxed $1,000, and all of it goes back. A $4,600
+        # pension leaves $600 for the tax, so the portfolio pays $400.
+        simulator = make_simulator(
+            holdings=[traditional(265_000)],
+            pension_annual=4_600,
+            **TestSurplusRequiredWithdrawals.RETIREE,
+        )
+        result = run(simulator, wages=0.10)
+        np.testing.assert_allclose(simulator.tracker.traditional_balance, 255_000)
+        np.testing.assert_allclose(simulator.tracker.taxable_balance, 9_600)
+        assert result.total_withdrawn_median == pytest.approx(10_400)
+        assert result.total_reinvested_median == pytest.approx(10_000)
+        assert result.net_withdrawn_median == pytest.approx(0, abs=1e-9)
 
 
 class TestSurvivorAge:
