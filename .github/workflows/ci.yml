@@ -125,6 +125,7 @@ jobs:
           tests/test_modal_app.py
           tests/test_modal_image.py
           tests/test_simulation_jobs.py
+          tests/test_deep_stack.py
           tests/test_drawdown_bands.py
           tests/test_drawdown_uk.py
           tests/test_drawdown_us.py
