@@ -14,7 +14,7 @@ import {
 } from "../lib/api";
 import { NO_TAX_STATES } from "../lib/constants";
 import { buildFullParams } from "../lib/simulatorUtils";
-import { useComparisonRun } from "./useComparisonRun";
+import { useComparisonRun, type ComparisonRunDetails } from "./useComparisonRun";
 import type { PortfolioMode, WithdrawalStrategy } from "./usePortfolio";
 
 const COMPARED_ALLOCATIONS = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0];
@@ -26,9 +26,9 @@ export interface UseComparisonsReturn {
   stateComparisonResult: StateComparisonResult | null;
   stateComparisonOptions: ComparisonOptionStatus[];
   stateComparisonError: string | null;
+  stateComparisonRun: ComparisonRunDetails;
   isComparingStates: boolean;
   selectedCompareStates: string[];
-  setSelectedCompareStates: React.Dispatch<React.SetStateAction<string[]>>;
   resetStateComparison: () => void;
   /** Compares the states given, or the no-income-tax states. */
   handleCompareStates: (statesToCompare?: string[]) => Promise<void>;
@@ -38,6 +38,7 @@ export interface UseComparisonsReturn {
   ssTimingResult: SSTimingComparisonResult | null;
   ssTimingOptions: ComparisonOptionStatus[];
   ssTimingError: string | null;
+  ssTimingRun: ComparisonRunDetails;
   isComparingSSTiming: boolean;
   birthYear: number;
   setBirthYear: React.Dispatch<React.SetStateAction<number>>;
@@ -50,6 +51,7 @@ export interface UseComparisonsReturn {
   allocationResult: AllocationComparisonResult | null;
   allocationOptions: ComparisonOptionStatus[];
   allocationError: string | null;
+  allocationRun: ComparisonRunDetails;
   isComparingAllocations: boolean;
   /** The portfolio is a list of accounts, each with its own fund, so a mix would change nothing. */
   hasAccountList: boolean;
@@ -155,9 +157,9 @@ export function useComparisons(deps: ComparisonDeps): UseComparisonsReturn {
     stateComparisonResult: states.result,
     stateComparisonOptions: states.options,
     stateComparisonError: states.error,
+    stateComparisonRun: states.details,
     isComparingStates: states.isRunning,
     selectedCompareStates,
-    setSelectedCompareStates,
     resetStateComparison: states.reset,
     handleCompareStates,
     toggleCompareState,
@@ -165,6 +167,7 @@ export function useComparisons(deps: ComparisonDeps): UseComparisonsReturn {
     ssTimingResult: ssTiming.result,
     ssTimingOptions: ssTiming.options,
     ssTimingError: ssTiming.error,
+    ssTimingRun: ssTiming.details,
     isComparingSSTiming: ssTiming.isRunning,
     birthYear,
     setBirthYear,
@@ -176,6 +179,7 @@ export function useComparisons(deps: ComparisonDeps): UseComparisonsReturn {
     allocationResult: allocations.result,
     allocationOptions: allocations.options,
     allocationError: allocations.error,
+    allocationRun: allocations.details,
     isComparingAllocations: allocations.isRunning,
     hasAccountList,
     resetAllocations: allocations.reset,

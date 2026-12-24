@@ -132,15 +132,15 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
         isComparingStates={comparisons.isComparingStates} selectedCompareStates={comparisons.selectedCompareStates}
         onCompareStates={comparisons.handleCompareStates} onToggleCompareState={comparisons.toggleCompareState}
         options={comparisons.stateComparisonOptions} error={comparisons.stateComparisonError}
-        onResetComparison={() => { comparisons.resetStateComparison(); comparisons.setSelectedCompareStates([]); }} />
+        run={comparisons.stateComparisonRun} onResetComparison={comparisons.resetStateComparison} />
 
       <SSTimingComparison ssTimingResult={comparisons.ssTimingResult} isComparingSSTiming={comparisons.isComparingSSTiming}
         birthYear={comparisons.birthYear} setBirthYear={comparisons.setBirthYear} piaMonthly={comparisons.piaMonthly} setPiaMonthly={comparisons.setPiaMonthly}
-        options={comparisons.ssTimingOptions} error={comparisons.ssTimingError}
+        options={comparisons.ssTimingOptions} error={comparisons.ssTimingError} run={comparisons.ssTimingRun}
         onCompare={comparisons.handleCompareSSTimings} onReset={comparisons.resetSSTiming} />
 
       <AllocationComparison allocationResult={comparisons.allocationResult} isComparingAllocations={comparisons.isComparingAllocations}
-        options={comparisons.allocationOptions} error={comparisons.allocationError} hasAccountList={comparisons.hasAccountList}
+        options={comparisons.allocationOptions} error={comparisons.allocationError} run={comparisons.allocationRun} hasAccountList={comparisons.hasAccountList}
         onCompare={comparisons.handleCompareAllocations} onReset={comparisons.resetAllocations} />
 
       {result.median_depletion_age && (

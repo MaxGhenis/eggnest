@@ -263,29 +263,27 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     }
   }
 
-  let response: Response;
   try {
-    response = await fetch(`${API_URL}${path}`, {
+    const response = await fetch(`${API_URL}${path}`, {
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal,
     });
+    if (!response.ok) {
+      throw await createResponseError(response);
+    }
+    // Inside the time limit too: a connection can stop after the headers.
+    return await (response.json() as Promise<T>);
   } catch (error) {
-    clearTimeout(timeoutId);
+    if (error instanceof ApiError) throw error;
     if (timeoutController.signal.aborted && !externalSignal?.aborted) {
       throw new TimeoutError("The request took too long. Please try again.", error);
     }
     throw createFetchError(error);
+  } finally {
+    clearTimeout(timeoutId);
   }
-
-  clearTimeout(timeoutId);
-
-  if (!response.ok) {
-    throw await createResponseError(response);
-  }
-
-  return response.json() as Promise<T>;
 }
 
 // ============================================
@@ -572,17 +570,14 @@ export async function createSimulationJob(
 export async function getSimulationJob(
   jobId: string,
   token?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS
 ): Promise<SimulationJobStatus> {
-  return readWithRetry(
-    () =>
-      apiFetch<SimulationJobStatus>(`/simulate/jobs/${jobId}`, {
-        token,
-        signal,
-        timeoutMs: DEFAULT_TIMEOUT_MS,
-      }),
-    signal
-  );
+  return apiFetch<SimulationJobStatus>(`/simulate/jobs/${jobId}`, {
+    token,
+    signal,
+    timeoutMs,
+  });
 }
 
 function jobStatusToProgressEvent(status: SimulationJobStatus): ProgressEvent {
@@ -638,32 +633,88 @@ async function readWithRetry<T>(
   }
 }
 
+/** Shown in place of the simulation's progress message until contact returns. */
+const SIMULATION_CONTACT_LOST =
+  "We've lost contact with the server. Your simulation may still be running, so we'll keep checking.";
+
+interface PollOptions<TStatus> {
+  read: (timeoutMs: number) => Promise<TStatus>;
+  /** The wait between reads grows from the first to the longest. */
+  firstIntervalMs: number;
+  maxIntervalMs: number;
+  maxWaitMs: number;
+  tooLongMessage: string;
+  lostContactMessage: string;
+  signal?: AbortSignal;
+}
+
+/**
+ * Reads a background job until it ends, and yields each status, or null when
+ * a read fails.
+ *
+ * The job runs on the server whether or not this page can reach it, so a read
+ * that fails, whatever the reason, changes nothing about the job, and the next
+ * one is made as usual. Only a 404 says that the job is gone. Throws that, or
+ * an error once the wait is over.
+ */
+async function* pollJob<TStatus extends { status: string }>({
+  read, firstIntervalMs, maxIntervalMs, maxWaitMs, tooLongMessage, lostContactMessage, signal,
+}: PollOptions<TStatus>): AsyncGenerator<TStatus | null, void, unknown> {
+  const deadline = Date.now() + maxWaitMs;
+  let intervalMs = firstIntervalMs;
+  let inContact = true;
+
+  while (Date.now() < deadline) {
+    await sleep(Math.min(intervalMs, deadline - Date.now()), signal);
+    intervalMs = Math.min(maxIntervalMs, intervalMs * 1.25);
+    let status: TStatus | null = null;
+    try {
+      // The last read gets a few seconds past the deadline. A computer that
+      // slept through the wait still finds out how the job ended.
+      status = await read(
+        Math.min(DEFAULT_TIMEOUT_MS, Math.max(5_000, deadline - Date.now()))
+      );
+    } catch (error) {
+      // A cancelled request surfaces as a TimeoutError too.
+      if (signal?.aborted) throw error;
+      if (error instanceof ApiError && error.statusCode === 404) throw error;
+    }
+    inContact = status !== null;
+    yield status;
+    if (status && status.status !== "queued" && status.status !== "running") return;
+  }
+  throw inContact ? new TimeoutError(tooLongMessage) : new NetworkError(lostContactMessage);
+}
+
 async function* pollSimulationJob(
   initialStatus: SimulationJobStatus,
   token?: string,
   signal?: AbortSignal
 ): AsyncGenerator<SimulationEvent, void, unknown> {
-  const startedAt = Date.now();
-  // Modal workers may run for 15 minutes, plus queue/container startup time.
-  const maxWaitMs = 18 * 60_000;
-  // Mild backoff keeps early progress snappy without polling a busy
-  // backend every second for the whole run.
-  const minPollMs = 1_000;
-  const maxPollMs = 3_000;
-  let pollIntervalMs = minPollMs;
-
   let status = initialStatus;
   yield jobStatusToProgressEvent(status);
 
-  while (status.status === "queued" || status.status === "running") {
-    if (Date.now() - startedAt > maxWaitMs) {
-      throw new TimeoutError("The simulation took too long. Please try again.");
+  if (status.status === "queued" || status.status === "running") {
+    const jobId = status.job_id;
+    const updates = pollJob({
+      read: (timeoutMs) => getSimulationJob(jobId, token, signal, timeoutMs),
+      // Mild backoff keeps early progress snappy without polling a busy
+      // backend every second for the whole run.
+      firstIntervalMs: 1_000,
+      maxIntervalMs: 3_000,
+      // Modal workers may run for 15 minutes, plus queue/container startup time.
+      maxWaitMs: 18 * 60_000,
+      tooLongMessage: "The simulation took too long. Please try again.",
+      lostContactMessage: "We lost contact with the server while your simulation was running.",
+      signal,
+    });
+    for await (const update of updates) {
+      status = update ?? status;
+      yield {
+        ...jobStatusToProgressEvent(status),
+        ...(!update && { message: SIMULATION_CONTACT_LOST }),
+      };
     }
-
-    await sleep(pollIntervalMs, signal);
-    pollIntervalMs = Math.min(maxPollMs, pollIntervalMs * 1.25);
-    status = await getSimulationJob(status.job_id, token, signal);
-    yield jobStatusToProgressEvent(status);
   }
 
   if (status.status === "succeeded" && status.result) {
@@ -810,6 +861,8 @@ export interface ComparisonRequestOptions<TResult> {
   signal?: AbortSignal;
   /** Called with every status, so the page can show rows as they finish. */
   onUpdate?: (status: ComparisonJobStatus<TResult>) => void;
+  /** Called after each read of a running comparison: whether the server answered. */
+  onContact?: (inContact: boolean) => void;
 }
 
 // An option may wait 15 minutes for a worker and run for 15 more, and the
@@ -817,14 +870,14 @@ export interface ComparisonRequestOptions<TResult> {
 // itself, so this limit is only a backstop.
 const COMPARISON_MAX_WAIT_MS = 35 * 60_000;
 
-/** The error message when polling stops working. The server knows nothing of it and carries on. */
+/** The error message when the wait ends without contact. The server knows nothing of it and carries on. */
 export const LOST_CONTACT_MESSAGE =
-  "The comparison may still be running. Check your connection, then run the same comparison again to pick it up.";
+  "The comparison may still be running. Check your connection, then run it again to pick it up.";
 
 async function runComparison<TResult>(
   path: string,
   body: unknown,
-  { signal, onUpdate }: ComparisonRequestOptions<TResult>
+  { signal, onUpdate, onContact }: ComparisonRequestOptions<TResult>
 ): Promise<TResult> {
   let status: ComparisonJobStatus<TResult>;
   try {
@@ -854,21 +907,26 @@ async function runComparison<TResult>(
   }
   onUpdate?.(status);
 
-  const startedAt = Date.now();
-  let pollIntervalMs = 1_500;
-  while (status.status === "queued" || status.status === "running") {
-    if (Date.now() - startedAt > COMPARISON_MAX_WAIT_MS) {
-      throw new TimeoutError("The comparison took too long. Please try again.");
-    }
-    await sleep(pollIntervalMs, signal);
-    pollIntervalMs = Math.min(4_000, pollIntervalMs * 1.25);
+  if (status.status === "queued" || status.status === "running") {
     const jobId = status.job_id;
+    const updates = pollJob({
+      read: (timeoutMs) =>
+        apiFetch<ComparisonJobStatus<TResult>>(`/comparison-jobs/${jobId}`, { signal, timeoutMs }),
+      firstIntervalMs: 1_500,
+      maxIntervalMs: 4_000,
+      maxWaitMs: COMPARISON_MAX_WAIT_MS,
+      tooLongMessage: "The comparison took too long. Please try again.",
+      lostContactMessage: LOST_CONTACT_MESSAGE,
+      signal,
+    });
     try {
-      status = await readWithRetry(
-        () =>
-          apiFetch<ComparisonJobStatus<TResult>>(`/comparison-jobs/${jobId}`, { signal }),
-        signal
-      );
+      for await (const update of updates) {
+        onContact?.(update !== null);
+        if (update) {
+          status = update;
+          onUpdate?.(status);
+        }
+      }
     } catch (error) {
       if (error instanceof ApiError && error.statusCode === 404) {
         throw new ApiError(
@@ -877,10 +935,8 @@ async function runComparison<TResult>(
           error
         );
       }
-      if (signal?.aborted) throw error;
-      throw new NetworkError(LOST_CONTACT_MESSAGE, error);
+      throw error;
     }
-    onUpdate?.(status);
   }
 
   if (status.result) return status.result;

@@ -52,13 +52,13 @@ function json(value: unknown, code = 200): Response {
 /** Answers submits and polls, and lists the requests made. */
 function mockApi(
   submit: () => Response | Promise<Response>,
-  poll: (n: number) => Response | Promise<Response> = () => json(status('running')),
+  poll: (n: number, options?: RequestInit) => Response | Promise<Response> = () => json(status('running')),
 ) {
   let polls = 0;
   const requests: string[] = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
     requests.push(`${options?.method} ${new URL(String(url)).pathname}`);
-    return options?.method === 'POST' ? submit() : poll(++polls);
+    return options?.method === 'POST' ? submit() : poll(++polls, options);
   });
   return requests;
 }
@@ -66,6 +66,24 @@ function mockApi(
 /** The promise's outcome, so a rejection under fake timers is never unhandled. */
 const settle = (promise: Promise<unknown>) =>
   promise.then((value) => ({ value, error: undefined }), (error) => ({ value: undefined, error }));
+
+const aborted = () => new DOMException('The operation was aborted.', 'AbortError');
+
+/** What a poll can meet while the server can't be reached. */
+const OUTAGES: Array<[string, (options?: RequestInit) => Response | Promise<Response>]> = [
+  ['the network is down', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ['the server answers 500', () => json({ detail: 'Internal Server Error' }, 500)],
+  ['a proxy answers 502 with a page', () => new Response('<html>', { status: 502 })],
+  ['a sign-in page answers instead', () => new Response('<html>')],
+  ['requests hang', (options) => new Promise((_, reject) => {
+    options?.signal?.addEventListener('abort', () => reject(aborted()), { once: true });
+  })],
+  ['answers hang after their headers', (options) => new Response(new ReadableStream({
+    start(stream) {
+      options?.signal?.addEventListener('abort', () => stream.error(aborted()), { once: true });
+    },
+  }))],
+];
 
 describe('comparisons as background jobs', () => {
   beforeEach(() => {
@@ -151,18 +169,57 @@ describe('comparisons as background jobs', () => {
     expect(submits).toBe(2);
   });
 
-  it.each([
-    ['the network drops', () => Promise.reject(new TypeError('Failed to fetch'))],
-    ['the server stops answering properly', () => json({ detail: 'Internal Server Error' }, 500)],
-  ])('says it lost contact when %s, after passing on what it knew', async (_, poll) => {
+  it.each(OUTAGES)('carries on by itself after ten minutes in which %s', async (_, outage) => {
+    const back = 10 * 60_000;
+    const readAt: number[] = [];
+    const requests = mockApi(
+      () => json(status('queued'), 202),
+      (n, options) => {
+        readAt.push(Date.now());
+        if (n === 1) return json(status('running', { result: rows('CA') }));
+        return Date.now() < back
+          ? outage(options)
+          : json(status('succeeded', { result: rows('CA', 'TX') }));
+      },
+    );
+    const contact: boolean[] = [];
+    const seen: number[] = [];
+    const outcome = settle(compareStates(input, ['TX'], {
+      onContact: (inContact) => contact.push(inContact),
+      onUpdate: (update) => seen.push(update.result?.results.length ?? 0),
+    }));
+
+    await vi.advanceTimersByTimeAsync(back - 1);
+    // It knows, and has taken nothing back.
+    expect(contact.at(-1)).toBe(false);
+    expect(seen).toEqual([0, 1]);
+    await vi.advanceTimersByTimeAsync(40_000);
+
+    expect((await outcome).value).toEqual(rows('CA', 'TX'));
+    expect(contact[0]).toBe(true);
+    expect(contact.at(-1)).toBe(true);
+    expect(requests.filter((request) => request.startsWith('POST'))).toHaveLength(1);
+    // At the usual interval: 4 seconds, after up to 30 for a read that hangs.
+    const waits = readAt.slice(1).map((time, i) => time - readAt[i]);
+    expect(Math.max(...waits)).toBeLessThanOrEqual(34_000);
+    if (!_.includes('hang')) expect(Math.max(...waits)).toBeLessThanOrEqual(4_000);
+  });
+
+  it.each(OUTAGES)('gives up after 35 minutes, not before, when %s to the end', async (_, outage) => {
     const failed = [{ option: 'FL', status: 'failed' as const, progress: 1, error: 'It stopped.' }];
     mockApi(
       () => json(status('queued'), 202),
-      (n) => n === 1 ? json(status('running', { options: failed, result: rows('CA') })) : poll(),
+      (n, options) => n === 1
+        ? json(status('running', { options: failed, result: rows('CA') }))
+        : outage(options),
     );
     const seen: ComparisonJobStatus<StateComparisonResult>[] = [];
+    let ended = false;
     const outcome = settle(compareStates(input, ['FL'], { onUpdate: (update) => seen.push(update) }));
-    await vi.advanceTimersByTimeAsync(30_000);
+    void outcome.then(() => { ended = true; });
+    await vi.advanceTimersByTimeAsync(35 * 60_000 - 1);
+    expect(ended).toBe(false);
+    await vi.advanceTimersByTimeAsync(6_000);
 
     expect((await outcome).error).toMatchObject({ message: LOST_CONTACT_MESSAGE });
     expect(LOST_CONTACT_MESSAGE).toMatch(/may still be running/);
