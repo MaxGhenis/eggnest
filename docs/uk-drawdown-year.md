@@ -308,11 +308,10 @@ them with stand-in rules and Hypothesis:
   of the jump's ends, so no band but a jump's is narrower than £1.
 
 `api/tests/test_drawdown_uk_axiom.py` runs the real engine against scenarios
-worked by hand from the legislation, and compares its tax with
-`policyengine-uk-compiled`. The two engines differ where interest straddles the
-higher-rate or additional-rate threshold, where the Axiom result follows
-ITA 2007 s.12B(8), and where setting the Personal Allowance against interest or
-dividends saves tax (s.25(2)). It also checks the reviewers' cases: the Personal
+worked by hand from the legislation, and compares its tax with the simulator's
+default backend (`api/eggnest/tax_uk.py`), which uses `policyengine-uk-compiled`.
+It leaves dividends out of that comparison, because that engine still has the
+2025/26 dividend rates. It also checks the reviewers' cases: the Personal
 Savings Allowance's £100 and £200 jumps and the taper's first and last 40p steps
 to the penny, each change of rate beside a jump within a cent plus half a penny
 over the change of rate, and earnings whose net falls inside the £5 disregard:

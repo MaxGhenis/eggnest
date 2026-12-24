@@ -188,7 +188,11 @@ def _sources(
                 name="PolicyEngine UK compiled",
                 url="https://github.com/PolicyEngine/policyengine-uk-compiled",
                 version=package_version("policyengine-uk-compiled"),
-                notes=tax_notes,
+                notes=(
+                    f"{tax_notes} Eggnest sets the Personal Allowance and "
+                    "charges savings and dividends by the Income Tax Act 2007, "
+                    "at this engine's rates."
+                ),
             )
         )
     if axiom_versions:
