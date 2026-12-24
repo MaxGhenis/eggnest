@@ -64,11 +64,11 @@ def _post(path: str, body: dict):
     )
 
 
-def _assert_refused(response, field: str) -> None:
+def _assert_refused(response, *fields: str) -> None:
     assert response.status_code == 422
     assert response.headers["content-type"] == "application/json"
     detail = json.loads(response.text, parse_constant=_not_json)["detail"]
-    assert any(field in error["loc"] and error["msg"] for error in detail)
+    assert any(set(fields) & set(error["loc"]) and error["msg"] for error in detail)
 
 
 @pytest.mark.parametrize("path", ["/simulate-uk", "/simulate-uk/stream"])
@@ -112,6 +112,46 @@ def test_text_in_place_of_a_number_is_echoed_as_json(path, body, text):
     response = _post(path, {**body, "annual_spending": text})
     _assert_refused(response, "annual_spending")
     assert response.json()["detail"][0]["input"] == text
+
+
+SURROGATE_ELSEWHERE = [
+    *((path, {**US, "state": "\ud800"}) for path in ("/simulate", "/simulate/stream")),
+    ("/simulate/jobs", {**US, "state": "\ud800"}),
+    ("/simulate", {**US, "\ud800": 1, "annual_spending": "\ud800"}),
+    ("/compare-states", {"base_input": US, "compare_states": ["\ud800"]}),
+    ("/calculate-household", {"state": "\ud800", "people": [{"age": 40}]}),
+    *(
+        (path, {"engine": engine, "country": country, "inputs": inputs})
+        for path in ("/core/simulate", "/core/jobs")
+        for engine, country, inputs in (
+            ("us_retirement", "US", {**US, "annual_spending": "\ud800"}),
+            ("uk_retirement", "UK", {**UK, "annual_spending": "\ud800"}),
+            (
+                "us_drawdown_year",
+                "US",
+                {
+                    "state": "TX",
+                    "you": {"birth_year": 1955},
+                    "draw_amount": "\ud800",
+                },
+            ),
+        )
+    ),
+]
+
+
+@pytest.mark.parametrize(("path", "body"), SURROGATE_ELSEWHERE)
+def test_text_that_is_not_unicode_is_refused_wherever_it_is(path, body):
+    # Pydantic fails where an error message quotes the text, as a state's does,
+    # so the answer names only the body. These used to be plain-text 500s.
+    _assert_refused(_post(path, body), "body", "annual_spending")
+
+
+def test_a_body_of_undeclared_bytes_is_refused_as_json():
+    response = client.post(
+        "/simulate", content=b"\xff", headers={"content-type": "text/plain"}
+    )
+    _assert_refused(response, "body")
 
 
 BAD_US = [
