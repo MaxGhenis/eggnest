@@ -519,8 +519,10 @@ def create_state_comparison_job(comparison: StateComparisonInput, request: Reque
 
     The comparison and its results are gone one hour after this request.
     Answers 429, with a message, if this address already has 4 comparisons
-    running or the service is busy. Answers 503 if the store failed: send the
-    same request again, which also picks up a comparison that did start.
+    running or the service is busy. Answers 503 if the store failed while the
+    comparison was written or read: send the same request again, which also
+    picks up a comparison that did start. If a worker can't start, the answer
+    is still 202, and that option has failed.
     """
     return _submit_comparison(STATE_COMPARISON, comparison, request)
 

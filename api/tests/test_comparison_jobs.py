@@ -837,6 +837,36 @@ def test_an_option_whose_end_cannot_be_written_is_deleted(no_pauses):
     assert compare_states(containers.b, ["CA"]).job_id != status.job_id
 
 
+def test_a_worker_that_cannot_start_while_the_store_fails_gives_a_failed_comparison(
+    monkeypatch, no_pauses
+):
+    """Not a 503: the store answered every read and write that the comparison
+    needs, and only recording the missing worker failed."""
+    path, _, request_model = REQUESTS[0]
+    body = request_model.model_dump(mode="json")
+    containers = failing_containers()
+
+    def cannot_spawn(job_id, params):
+        containers.store.broken_prefix = OPTION_PREFIX
+        raise RuntimeError("no capacity")
+
+    containers.a.set_external_runner(cannot_spawn)
+    monkeypatch.setattr(main, "comparison_jobs", containers.a)
+    api = TestClient(main.app, raise_server_exceptions=False)
+    response = api.post(f"{path}/jobs", json=body)
+
+    assert response.status_code == 202
+    assert response.json()["status"] == "failed"
+    assert {option["status"] for option in response.json()["options"]} == {"failed"}
+
+    # A repeat starts a new one.
+    containers.store.broken_prefix = None
+    containers.a.set_external_runner(containers.workers.spawn)
+    again = api.post(f"{path}/jobs", json=body).json()
+    assert again["job_id"] != response.json()["job_id"]
+    assert again["status"] == "queued"
+
+
 def test_when_the_store_stays_down_the_comparison_ends_after_15_minutes(
     monkeypatch, no_pauses
 ):
@@ -1171,6 +1201,40 @@ def test_results_are_not_removed_to_make_room(monkeypatch, workers):
     assert compare_states(manager, ["WA"]).status == "queued"
 
 
+def test_options_whose_comparison_was_never_written_count_toward_the_limit(
+    monkeypatch, no_pauses
+):
+    """Every start fails at the write of the comparison itself, which leaves
+    its two options, ended, and nothing that lists them."""
+    clock = Clock(monkeypatch)
+    containers = failing_containers()
+    containers.a._max_option_records = 5
+    store = containers.store
+
+    def fail_to_start(state):
+        store.stop(
+            lambda _, key, __: key.startswith("comparison:"),
+            lambda: setattr(store, "failures_left", 1),
+        )
+        with pytest.raises(Exception, match="couldn't start"):
+            compare_states(containers.a, [state])
+
+    fail_to_start("TX")
+    fail_to_start("FL")
+    assert containers.entries() == []
+    assert len(containers.option_jobs()) == 4
+
+    # Two more would make six. One more, the base state alone, makes five.
+    with pytest.raises(ComparisonLimitReached, match="in the past hour"):
+        compare_states(containers.a, ["WA"])
+    assert len(containers.option_jobs()) == 4
+    assert compare_states(containers.a, ["CA"]).status == "queued"
+
+    # They stop counting at their deadline, swept or not.
+    clock.move(3601)
+    assert compare_states(containers.a, ["WA"]).status == "queued"
+
+
 @pytest.mark.parametrize(
     ("method", "path", "body", "code"),
     [
@@ -1361,6 +1425,46 @@ def client(monkeypatch):
     """The API as it runs locally: no Modal, no shared store."""
     monkeypatch.setattr(main, "comparison_jobs", make_manager())
     return TestClient(main.app)
+
+
+@pytest.mark.parametrize(("path", "comparison", "request_model"), REQUESTS)
+def test_every_status_names_the_same_kind_and_options(
+    monkeypatch, workers, path, comparison, request_model
+):
+    """The page takes a status only with the kind it asked for, an overall
+    progress from 0 to 1, and the options of the first answer in their order.
+    """
+    manager = make_manager(workers.store)
+    manager.set_external_runner(workers.spawn)
+    monkeypatch.setattr(main, "comparison_jobs", manager)
+    api = TestClient(main.app)
+    answer = api.post(f"{path}/jobs", json=request_model.model_dump(mode="json"))
+    first = answer.json()
+    options = [option["option"] for option in first["options"]]
+
+    done, dead, gone, *others = workers.spawned
+    states = [first]
+    for change in (
+        lambda: workers.age(done, 0, status="running", progress=0.1),
+        lambda: [workers.run(job_id) for job_id in (done, *others)],
+        lambda: workers.age(dead, WORKER_SILENCE_LIMIT_SECONDS + 1, status="running"),
+        lambda: workers.store.delete(f"{OPTION_PREFIX}{gone}"),
+    ):
+        change()
+        states.append(api.get(f"/comparison-jobs/{first['job_id']}").json())
+
+    assert [state["status"] for state in states] == [
+        "queued",
+        "running",
+        "running",
+        "running",
+        "partial",
+    ]
+    for state in states:
+        assert state["kind"] == comparison.kind
+        assert [option["option"] for option in state["options"]] == options
+        assert 0 <= state["progress"] <= 1
+        assert all(0 <= option["progress"] <= 1 for option in state["options"])
 
 
 def poll(client, job_id: str) -> dict:

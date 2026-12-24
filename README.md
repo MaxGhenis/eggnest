@@ -133,16 +133,17 @@ options failed.
 - **Deadline.** A comparison and its results are gone one hour after it was
   submitted. The address then answers 404.
 - **Limits.** 5,000 paths an option, 4 unfinished comparisons per address, 60
-  options in unfinished comparisons, and 1,000 options an hour. Over a limit,
-  the answer is 429 with a message. Requests that reach two servers at the same
-  instant can pass a limit by one comparison. The cap of 20 workers is what
-  bounds the cost.
-- **Faults.** If the store fails at any point of a submission, the answer is 503
-  with `Retry-After: 5`. Send the same request again. If the comparison had
-  already started, that picks it up, because it keeps running. If not, a new one
-  starts. If the store stays down for more than about a second, a comparison
+  options in unfinished comparisons, and 1,000 options stored within the hour,
+  those of comparisons that never started included. Over a limit, the answer is
+  429 with a message. Requests that reach two servers at the same instant can
+  pass a limit by one comparison. The cap of 20 workers is what bounds the cost.
+- **Faults.** If the store fails while a comparison is written or read, the
+  answer is 503 with `Retry-After: 5`. Send the same request again. If the
+  comparison had already started, that picks it up, because it keeps running.
+  If not, a new one starts. If the store stays down for more than about a second, a comparison
   that never started can count as waiting for 15 minutes, and a repeat finds it
-  until then.
+  until then. If a worker can't start, the answer is still 202 and that option
+  has `failed`, also when the store fails while that is recorded.
 - **Ids.** Every address that takes a job id answers 404 unless the id has
   exactly the form the server makes.
 - **Lists of accounts.** `/compare-allocations` and `/compare-allocations/jobs`

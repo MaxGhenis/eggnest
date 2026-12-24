@@ -212,8 +212,11 @@ class ComparisonJobManager:
 
         Raises ValueError for an option that cannot be simulated,
         ComparisonLimitReached when too much is already running, and
-        StoreUnavailable or ComparisonNotStarted when the store fails, before
-        or after anything was written for this comparison.
+        StoreUnavailable or ComparisonNotStarted when a read or write that the
+        answer depends on fails, before or after anything was written for this
+        comparison. A failure while tidying up isn't raised: when a worker
+        doesn't start and that can't be recorded either, the status returned
+        says that its option failed.
         """
         # Validating here reports a bad option to the caller instead of
         # failing in a worker.
@@ -493,10 +496,14 @@ class ComparisonJobManager:
                 "Too many comparisons are running right now. "
                 "Please try again in a few minutes."
             )
-        if (
-            sum(entry["n_options"] for entry in entries) + adding
-            > self._max_option_records
-        ):
+        # The options themselves, because one whose comparison was never
+        # written takes as much room as any other.
+        stored = {
+            key.removesuffix(END_SUFFIX)
+            for key, value in listing.items()
+            if key.startswith(OPTION_PREFIX) and not _is_over(value, now)
+        }
+        if len(stored) + adding > self._max_option_records:
             raise ComparisonLimitReached(
                 "Too many comparisons have run in the past hour. "
                 "Please try again later."
