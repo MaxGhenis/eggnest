@@ -196,6 +196,8 @@ describe("simulator page", () => {
       answer = () => resolve(json({
         simulation_result: simulated(input), annuity_total_guaranteed: 1, probability_simulation_beats_annuity: 0.5,
         simulation_median_total_income: 1, comparison_summary: "Summary.",
+        annuity_type: "life_with_guarantee", annuity_guaranteed_years: input.annuity!.guarantee_years,
+        annuity_median_total_paid: 1,
       }));
     });
     load("Ten years");
@@ -212,8 +214,8 @@ describe("simulator page", () => {
     answer();
     await wait(1_000);
     expect(jobs.at(-1)!.input.annuity).toMatchObject({ guarantee_years: 20 });
-    expect(screen.getByText(/Annuity guaranteed total/)).toBeInTheDocument();
-    expect(screen.getByText("Over 20 year guarantee period")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Annuity comparison" })).toBeInTheDocument();
+    expect(screen.getByText(/over (the first )?20 year/i)).toBeInTheDocument();
   });
 
   it("stops an example person's run for another plan", async () => {

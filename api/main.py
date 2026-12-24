@@ -12,13 +12,13 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
+    routing,
 )
 from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from fastapi.routing import APIRoute
 from pydantic import ValidationError
 
 from eggnest.comparison_jobs import (
@@ -175,7 +175,7 @@ def _try_again(message: str) -> HTTPException:
     return HTTPException(status_code=503, detail=message, headers={"Retry-After": "5"})
 
 
-class JobRoute(APIRoute):
+class JobRoute(routing.APIRoute):
     """A job address: any request to it also deletes expired jobs.
 
     This runs before the request is read, so requests that are then refused

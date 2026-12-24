@@ -9,11 +9,11 @@ import type {
   AllocationComparisonResult,
 } from "../../lib/api";
 import type { AnnuityComparisonResult } from "../../lib/simulatorUtils";
+import { formatCurrency, formatPercent } from "../../lib/simulatorUtils";
+import { US_STATES, NO_TAX_STATES } from "../../lib/constants";
 import type { ComparisonRunDetails } from "../../hooks/useComparisonRun";
 import { LOST_CONTACT_MESSAGE } from "../../lib/api";
 import { SS_TIMING_LABELS } from "../../lib/comparisonErrors";
-import { formatCurrency, formatPercent } from "../../lib/simulatorUtils";
-import { US_STATES, NO_TAX_STATES } from "../../lib/constants";
 
 /* Shared styles */
 const sectionCls = "section-card";
