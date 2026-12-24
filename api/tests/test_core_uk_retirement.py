@@ -8,6 +8,9 @@ from eggnest.core.uk_retirement import (
     build_uk_retirement_scenario,
     extract_uk_simulation_result,
 )
+from eggnest.core.uk_retirement import (
+    _caveats as caveats_for,
+)
 from eggnest.models_uk import UKSimulationInput
 from main import app
 
@@ -75,3 +78,32 @@ def test_core_uk_retirement_states_both_minimum_pension_ages():
     assert "57 from 6 April 2028 (Finance Act 2004 s.279(1))" in caveats
     assert "protected pension ages" in caveats
     assert "draws enough at 55 to cover what the year at 56 will lack" in caveats
+
+
+def _caveats(**changes) -> str:
+    return " ".join(caveats_for(small_uk_input().model_copy(update=changes)))
+
+
+def test_caveats_say_that_gilt_interest_goes_untaxed():
+    """Interest is taxable (ITTOIA 2005 s.369), and the return data has only
+    gilts' total return, so the simulator can't tax it. It matters only for
+    gilts outside an ISA or a pension."""
+    gilts = "Interest on gilts in the general investment account goes untaxed"
+    assert gilts in _caveats(gia_balance=50_000, equity_weight=0.6)
+    assert gilts not in _caveats(gia_balance=0, equity_weight=0.6)
+    assert gilts not in _caveats(gia_balance=50_000, equity_weight=1.0)
+    # A Gaussian return has no gilts: its income is all dividends.
+    assert gilts not in _caveats(gia_balance=50_000, return_source="gaussian")
+
+
+def test_caveats_say_the_scottish_bands_are_a_proposal():
+    proposal = "the ones the Scottish Government proposed on 3 December 2026"
+    assert proposal in _caveats(region="Scotland")
+    assert proposal not in _caveats(region="Wales")
+
+
+def test_caveats_say_that_the_pensioners_allowance_is_left_out():
+    """Announced for 2027/28 to 2029/30 and not yet law: 20% of the £467 between
+    £12,570 and the £13,037 full new State Pension is £93.40."""
+    assert "Pension Tax Allowance, is not yet law and is left out" in _caveats()
+    assert "£93" in _caveats()

@@ -148,18 +148,30 @@ For £9,360 of pension, £3,000 of interest and £3,210 of dividends in 2025/26,
 tax falls from £218.75 to nothing. For £50,000 of pension and £5,000 of
 dividends, it rises from £8,937.25 to £8,967.62.
 
+6. From 2026/27 its limits and dividend rates are out of date. It has the 2025/26
+   Scottish bands for 2026/27 and projects them with prices for 2027/28. It raises
+   the income tax and National Insurance limits from 2028/29, though Finance Act
+   2026 s.10 holds the Personal Allowance at £12,570 and the basic rate limit at
+   £37,700 through 2030/31, which holds the higher rate limit at £125,140 (ITA 2007
+   s.10(5A)), and announced policy holds the National Insurance limits until April
+   2031. It has the 2025/26 dividend rates too. `tax_uk.py` puts the figures in
+   `api/eggnest/data/uk_tax_years.yaml` in place of all of these. That file cites
+   each one and says whether it is law, announced, proposed or assumed.
+
 Differences that remain:
 
 - The Axiom backend ignores region, so it has no Scottish or Welsh rates.
 - policyengine-uk-compiled leaves out s.35(3)'s rounding of a tapered allowance
   up to a pound, worth up to 65p, or 67p at Scottish rates.
-- Its parameters for 2026/27 and later still have the 2025/26 dividend rates.
-- Its savings rates stay at 20%, 40% and 45%. Finance Act 2026 s.5 sets 22%, 42%
-  and 47% for 2027/28. The simulator passes no interest, so this affects only
-  code that calls `calculate_uk_tax` with some.
-- It raises the Personal Allowance and basic rate limit from 2028/29, to £13,076
-  and £39,218 by 2029/30. Finance Act 2026 s.10 keeps them at £12,570 and £37,700
-  through 2030/31.
+- Its savings rates stay at 20%, 40% and 45%. Finance Act 2026 s.5 set 22%, 42%
+  and 47% for 2027/28, and Budget 2026 then announced 24%, 44% and 49% from 6 April
+  2027, to be enacted in Finance Bill 2026-27. The simulator passes no interest, so
+  this affects only code that calls `calculate_uk_tax` with some.
+- The simulator doesn't tax interest on gilts held outside an ISA or a pension,
+  though the law does (ITTOIA 2005 s.369). Its gilt returns are total returns, with
+  no split between interest and price changes.
+- Neither backend has the Pension Tax Allowance that Budget 2026 announced for
+  people over State Pension age in 2027/28 to 2029/30, which isn't law yet.
 
 Upstream issue to track: rulespec-uk's ITA s.8 encoding dates the Finance
 Act 2026 dividend rates (10.75%/35.75%) from 2024-04-06, while Finance Act

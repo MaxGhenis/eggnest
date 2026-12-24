@@ -159,8 +159,11 @@ def _assumptions(inputs: UKSimulationInput, *, axiom_tax: bool) -> dict[str, Any
             "at its start (the latest encoded version for later years), with "
             "the cited runtime values in eggnest/data/axiom_uk_parameters.yaml."
             if axiom_tax
-            else f"Years after {LATEST_PARAMETER_YEAR} use the latest available "
-            "PolicyEngine UK compiled parameters."
+            else "Each tax year from 2026/27 uses the cited income tax and "
+            "National Insurance limits and dividend rates in "
+            "eggnest/data/uk_tax_years.yaml, whose last entry holds for later "
+            "years. Other rates are PolicyEngine UK compiled's, and years after "
+            f"{LATEST_PARAMETER_YEAR} use its {LATEST_PARAMETER_YEAR} ones."
         ),
         "account_rules": {
             "sipp_minimum_pension_age": MINIMUM_PENSION_AGE,
@@ -195,9 +198,9 @@ def _sources(
                 url="https://github.com/PolicyEngine/policyengine-uk-compiled",
                 version=package_version("policyengine-uk-compiled"),
                 notes=(
-                    f"{tax_notes} Eggnest sets the Personal Allowance and "
-                    "charges savings and dividends by the Income Tax Act 2007, "
-                    "at this engine's rates."
+                    f"{tax_notes} Eggnest supplies the limits and dividend rates "
+                    "from 2026/27, sets the Personal Allowance, and charges "
+                    "savings and dividends by the Income Tax Act 2007."
                 ),
             )
         )
@@ -245,11 +248,12 @@ def _caveats(inputs: UKSimulationInput, *, axiom_tax: bool = False) -> list[str]
         (
             "Future tax years beyond the encoded rulespec-uk parameter versions use the latest encoded version."
             if axiom_tax
-            else "Future tax years beyond available PolicyEngine UK parameters use the latest available parameter year."
+            else "Income tax limits follow the law to 2030/31. National Insurance limits follow the law for 2026/27 and the announced freeze to April 2031. Later years keep the 2030/31 limits."
         ),
         "Net income is income less income tax and employee National Insurance; benefits such as Pension Credit and Universal Credit are not added.",
         "Neither the State Pension nor earnings is uprated with inflation: the State Pension stays at its input amount and earnings follow the chosen earnings model.",
         "GIA sales are modeled without Capital Gains Tax, and pension contributions without tax relief.",
+        "The income tax cut announced for people over State Pension age in 2027/28 to 2029/30, the Pension Tax Allowance, is not yet law and is left out. In 2027/28 it would save up to about £93 for someone with an income between £12,570 and £13,319.",
         "State Pension age follows Pensions Act 1995 Sch 4 for a birth date one current_age before the run date; employee National Insurance stops on earnings after it.",
         "SIPP money cannot be drawn before the minimum pension age: 55, and 57 from 6 April 2028 (Finance Act 2004 s.279(1)). Each year's draw leaves on the birthday that starts it, taking the birthday to be the run date, so anyone who turns 55 from 6 April 2028 waits until 57, and anyone who turns 55 before that day and 56 from it draws at 55, not at 56, and again from 57, because each draw is modeled as a new lump sum (Sch 29 para 4A(1)(c)); drawdown started before the rise is not modeled. That person draws enough at 55 to cover what the year at 56 will lack, knowing that year's prices, pay and returns, and holds it as cash without interest. Spending the locked SIPP could have covered counts as unmet (sipp_locked_shortfall_rate).",
         "The minimum pension age here leaves out protected pension ages (Finance Act 2004 Sch 36 paras 21-23ZC), ill health (s.165 pension rule 1), and armed forces, police and fire service schemes, where it stays 55 (s.279(1), (4)).",
@@ -257,6 +261,20 @@ def _caveats(inputs: UKSimulationInput, *, axiom_tax: bool = False) -> list[str]
     caveats.append(
         "pension_credit, when present, is a guarantee credit screen (State Pension Credit Act 2002 s.2; SI 2002/1792 regs 6 and 15(6)) of up to 500 simulated paths, not a benefits decision. It counts the State Pension from the qualifying age even when its claim is deferred (reg 18(1)) and compares every simulated year with today's minimum guarantee, using that year's nominal income and capital. It omits notional income from undrawn pension pots (reg 18), savings credit and housing costs, and is never added to spendable income."
     )
+    if inputs.region == "Scotland":
+        caveats.append(
+            "This tax engine has no Scottish bands, so income tax here is what someone in England would pay."
+            if axiom_tax
+            else "Scottish income tax bands for 2027/28 are the ones the Scottish Government proposed on 3 December 2026, which the Scottish Parliament has not voted on. Nobody has set later years' bands, so those years keep the same ones."
+        )
+    if (
+        inputs.return_source.startswith("historical")
+        and inputs.gia_balance > 0
+        and inputs.equity_weight < 1
+    ):
+        caveats.append(
+            "Interest on gilts in the general investment account goes untaxed. The gilt returns here do not split interest from price changes, so all of the return counts as price growth. By law the interest is taxable savings income (Income Tax (Trading and Other Income) Act 2005 s.369), so someone whose gilts pay more than their savings allowance would owe more tax than shown."
+        )
     if inputs.include_mortality:
         caveats.append(
             "success_rate is mortality-adjusted: a path succeeds if spending is met in every simulated year the person is alive."
