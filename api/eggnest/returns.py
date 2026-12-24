@@ -9,10 +9,13 @@ Data sources:
 
 Returns are stored as:
 - Price returns: Capital gains component (taxed as capital gains)
-- Dividend returns: Income component (taxed as qualified dividends)
+- Dividend returns: Income component. What stock funds pay is taxed as
+  qualified dividends, and what bond funds and Treasuries pay at ordinary rates,
+  so blended returns keep the two apart.
 
-As a simplification, the model taxes Treasury coupons like qualified dividends.
-In practice, Treasury coupons are ordinary interest exempt from state income tax.
+Two simplifications: all of a stock fund's dividends count as qualified, though
+part of a world fund's aren't, and states tax Treasury interest here, though in
+practice they exempt it.
 """
 
 from typing import Literal
@@ -579,6 +582,9 @@ FUND_ARRAYS = {
     "treasury": (TREASURY_PRICE_ARRAY, TREASURY_YIELD_ARRAY),
 }
 
+# Funds that pass on interest, so none of what they pay is a qualified dividend.
+BOND_FUNDS = frozenset({"bnd", "treasury"})
+
 FUND_SERIES = {
     "sp500": (SP500_PRICE_RETURNS, SP500_DIVIDEND_RETURNS),
     "treasury": (TREASURY_PRICE_RETURNS, TREASURY_YIELDS),
@@ -732,8 +738,9 @@ def get_blended_historical_series(
     stock_allocation: float = 1.0,
     stock_index: Literal["sp500", "vt"] = "sp500",
     bond_index: Literal["treasury", "bnd"] = "treasury",
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return aligned calendar-year blended price/dividend series."""
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Aligned calendar-year blended series: years, price, and the yields of the
+    stock part and the bond part, each as a share of the whole portfolio."""
     if not 0 <= stock_allocation <= 1:
         raise ValueError(
             f"stock_allocation must be between 0 and 1, got {stock_allocation}"
@@ -760,14 +767,13 @@ def get_blended_historical_series(
         ],
         dtype=float,
     )
-    dividends = np.array(
-        [
-            stock_weight * stock_div_dict[year] + bond_weight * bond_div_dict[year]
-            for year in common_years
-        ],
-        dtype=float,
+    stock_yield = np.array(
+        [stock_weight * stock_div_dict[year] for year in common_years], dtype=float
     )
-    return years, price, dividends
+    bond_yield = np.array(
+        [bond_weight * bond_div_dict[year] for year in common_years], dtype=float
+    )
+    return years, price, stock_yield, bond_yield
 
 
 def generate_blended_historical_cohort_returns(
@@ -776,13 +782,16 @@ def generate_blended_historical_cohort_returns(
     stock_index: Literal["sp500", "vt"] = "sp500",
     bond_index: Literal["treasury", "bnd"] = "treasury",
     start_years: list[int] | None = None,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, tuple[np.ndarray, np.ndarray, np.ndarray]]:
     """Build one return path per historical cohort start year.
+
+    Returns the start years, then the price growth, stock yields and bond yields
+    that ``generate_blended_returns`` describes.
 
     The paths are contiguous calendar-year observations and never wrap. This is
     intended for backtests, not Monte Carlo sampling.
     """
-    years, price, dividends = get_blended_historical_series(
+    years, *series = get_blended_historical_series(
         stock_allocation=stock_allocation,
         stock_index=stock_index,
         bond_index=bond_index,
@@ -810,15 +819,11 @@ def generate_blended_historical_cohort_returns(
         selected_starts = np.array(start_years, dtype=int)
 
     index_by_year = {int(year): idx for idx, year in enumerate(years)}
-    price_paths = np.zeros((len(selected_starts), n_years), dtype=float)
-    dividend_paths = np.zeros((len(selected_starts), n_years), dtype=float)
-    for path_idx, start_year in enumerate(selected_starts):
-        start_idx = index_by_year[int(start_year)]
-        end_idx = start_idx + n_years
-        price_paths[path_idx, :] = price[start_idx:end_idx]
-        dividend_paths[path_idx, :] = dividends[start_idx:end_idx]
+    first = np.array([index_by_year[int(year)] for year in selected_starts])
+    which = first[:, None] + np.arange(n_years)
+    price_paths, stock_yields, bond_yields = (values[which] for values in series)
 
-    return selected_starts, price_paths, dividend_paths
+    return selected_starts, (price_paths, stock_yields, bond_yields)
 
 
 def generate_returns(
@@ -899,9 +904,9 @@ def generate_blended_returns(
     bond_index: Literal["treasury", "bnd"] = "bnd",
     dividend_yield: float | None = None,
     rng: np.random.Generator | None = None,
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    Generate blended stock/bond returns with separate price and dividend components.
+    Generate blended stock/bond returns with separate price and income components.
 
     "block_bootstrap" samples stocks and bonds together in circular blocks of
     ``block_size`` years, wrapping from the last historical year to the first.
@@ -910,7 +915,9 @@ def generate_blended_returns(
     historical average yields; expected returns stay total returns either way.
 
     Returns:
-        (price_growth, dividend_yields) - blended based on allocation
+        (price_growth, stock_yields, bond_yields). The yields are what the stock
+        part and the bond part pay, each as a share of the whole portfolio, so
+        together they are its dividend yield. They are taxed differently.
     """
     if not 0 <= stock_allocation <= 1:
         raise ValueError(
@@ -937,38 +944,32 @@ def generate_blended_returns(
             + bond_allocation * bond_price[indices]
         )
 
-        # Blend dividend yields
-        blended_div = (
-            stock_allocation * stock_div[indices] + bond_allocation * bond_div[indices]
+        return (
+            blended_price,
+            stock_allocation * stock_div[indices],
+            bond_allocation * bond_div[indices],
         )
-
-        return blended_price, blended_div
 
     elif method == "block_bootstrap":
         indices = circular_block_indices(
             n_simulations, n_years, n_historical, block_size, rng
         )
         blended_price = stock_allocation * stock_price + bond_allocation * bond_price
-        blended_div = stock_allocation * stock_div + bond_allocation * bond_div
-        return blended_price[indices], blended_div[indices]
+        return (
+            blended_price[indices],
+            stock_allocation * stock_div[indices],
+            bond_allocation * bond_div[indices],
+        )
 
     elif method == "historical":
-        blended_price = np.zeros((n_simulations, n_years))
-        blended_div = np.zeros((n_simulations, n_years))
         start_indices = rng.integers(0, n_historical, size=n_simulations)
-
-        for sim in range(n_simulations):
-            for year in range(n_years):
-                idx = (start_indices[sim] + year) % n_historical
-                blended_price[sim, year] = (
-                    stock_allocation * stock_price[idx]
-                    + bond_allocation * bond_price[idx]
-                )
-                blended_div[sim, year] = (
-                    stock_allocation * stock_div[idx] + bond_allocation * bond_div[idx]
-                )
-
-        return blended_price, blended_div
+        indices = (start_indices[:, None] + np.arange(n_years)) % n_historical
+        return (
+            stock_allocation * stock_price[indices]
+            + bond_allocation * bond_price[indices],
+            stock_allocation * stock_div[indices],
+            bond_allocation * bond_div[indices],
+        )
 
     elif method == "normal":
         if dividend_yield is not None:
@@ -992,12 +993,12 @@ def generate_blended_returns(
         blended_price = (
             stock_allocation * stock_price_ret + bond_allocation * bond_price_ret
         )
-        blended_div = np.full(
-            (n_simulations, n_years),
-            stock_allocation * avg_stock_div + bond_allocation * avg_bond_div,
+        shape = (n_simulations, n_years)
+        return (
+            blended_price,
+            np.full(shape, stock_allocation * avg_stock_div),
+            np.full(shape, bond_allocation * avg_bond_div),
         )
-
-        return blended_price, blended_div
 
     else:
         raise ValueError(f"Unknown method: {method}")

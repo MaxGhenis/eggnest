@@ -32,7 +32,7 @@ interface ResultsPanelProps {
 const sectionCls = "section-card";
 
 export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
-  const { params, annuity, simulation } = useSimulationContext();
+  const { params, simulation } = useSimulationContext();
   const comparisons = useComparisonContext();
   const scenarios = useScenarioContext();
 
@@ -107,7 +107,7 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
       </div>
 
       <p className="text-xs text-[var(--color-text-muted)]">
-        Spending and Social Security rise {formatPercent(ASSUMED_INFLATION)} a year with inflation. Pensions and annuity payments don&apos;t. Balances are in future dollars, so they buy less than the same amount today.
+        Spending and Social Security rise {formatPercent(ASSUMED_INFLATION)}{" "}a year with inflation. Pensions and annuity payments don&apos;t. Balances are in future dollars, so they buy less than the same amount today.
       </p>
 
       {/* Portfolio chart */}
@@ -128,7 +128,7 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
 
       {result.year_breakdown.length > 0 && <YearBreakdownTable result={result} />}
 
-      {annuityResult && <AnnuityComparison annuityResult={annuityResult} guaranteeYears={annuity.guarantee_years} />}
+      {annuityResult && <AnnuityComparison annuityResult={annuityResult} />}
 
       <StateComparison params={params} stateComparisonResult={comparisons.stateComparisonResult}
         isComparingStates={comparisons.isComparingStates} selectedCompareStates={comparisons.selectedCompareStates}
@@ -264,11 +264,13 @@ export function YearDetailPanel({ year, selectedYearIndex, totalYears, onClose, 
           {!!year.reinvested && <DetailRow label="Reinvested" value={formatCurrency(year.reinvested)} />}
           <DetailRow label="Federal tax" value={formatCurrency(year.federal_tax)} />
           <DetailRow label="State tax" value={formatCurrency(year.state_tax)} />
+          {!!year.payroll_tax && <DetailRow label="Payroll tax" value={formatCurrency(year.payroll_tax)} />}
           <DetailRow label="Total tax" value={formatCurrency(year.total_tax)} highlight />
           <DetailRow label="Tax rate" value={`${(year.effective_tax_rate * 100).toFixed(1)}%`} />
-          <p className="mt-1 text-xs text-[var(--color-text-light)]">Tax as a share of income plus withdrawals</p>
+          <p className="mt-1 text-xs text-[var(--color-text-light)]">Total tax as a share of income plus withdrawals</p>
         </div>
       </div>
+      <p className="mt-4 text-xs text-[var(--color-text-light)]">Each figure is the middle one across all paths, so the lines may not add up to the totals or give the tax rate. The return is the middle one across households still alive with savings at the start of the year.</p>
       <div className="mt-4 flex justify-between">
         <button className="rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-white px-4 py-1.5 text-sm font-medium text-[var(--color-text-muted)] transition-all hover:bg-[var(--color-gray-50)] disabled:opacity-40" disabled={selectedYearIndex === 0} onClick={onPrevious}>
           &larr; Previous
@@ -334,7 +336,7 @@ export function TaxSummary({ result, state }: { result: SimulationResult; state:
         </p>
       )}
       <p className="mt-3 text-xs text-[var(--color-text-light)]">
-        Tax calculations powered by PolicyEngine-US for accurate federal and {state} state taxes.
+        PolicyEngine-US works out federal and {state}{" "}income tax, and the payroll taxes taken from wages. All of a stock fund&apos;s dividends get the lower qualified rates, which understates tax a little. What you take to spend from a taxable account, or from savings entered as one total, counts as a gain in full. That overstates tax on an ordinary investment account, and can understate it on a 401(k) or IRA. We don&apos;t tax the extra withdrawal that pays the tax, which understates it.
       </p>
     </div>
   );
@@ -367,7 +369,7 @@ export function YearBreakdownTable({ result }: { result: SimulationResult }) {
           </table>
         </div>
         <p className="mt-3 text-xs text-[var(--color-text-light)]">
-          Tax rate is tax as a share of income plus withdrawals.
+          Taxes are federal and state income tax, plus payroll tax on wages. Tax rate is that total as a share of income plus withdrawals. Each figure is the middle one across all paths, so you can&apos;t work out the rate from the others in its row.
         </p>
       </details>
     </div>

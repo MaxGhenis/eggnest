@@ -70,6 +70,9 @@ PROGRAMS: list[ProgramSpec] = [
             "Policy logic is delegated to PolicyEngine-US.",
             "Current household surface captures annual income and the benefits PolicyEngine-US models; detailed monthly expenses are not yet modeled.",
             "Health coverage is excluded from net income.",
+            "Taxes every pension as a private one. A government pension can get more relief from its state than this shows.",
+            "Medicare premiums depend on income two years earlier, which the household input doesn't ask for. PolicyEngine-US estimates it from this year's income, and the marginal tax rate, the earnings grid and a before-and-after comparison of the same adults hold it at that estimate.",
+            "PolicyEngine-US holds amounts as 32-bit floats, which put $400,000 up to 2 cents off and $25 million up to $1 off, so an income that close to a threshold can land on the wrong side of it.",
             "The household input has no county, so PolicyEngine-US places the household in the alphabetically first county in its state (for example Albany County, NY, or Alameda County, CA); county- and city-specific rules are that county's, so New York City income tax and city wage taxes such as Philadelphia's do not apply.",
         ],
     ),
@@ -103,6 +106,12 @@ PROGRAMS: list[ProgramSpec] = [
         ],
         caveats=[
             "Educational calculator output only; not financial advice.",
+            "Counts federal and state income tax and employee payroll taxes, but not Medicare premiums, benefits, self-employment tax or local taxes.",
+            "A couple files jointly through the year of the first death, and the survivor then files as single. Withdrawals, dividends, gains and annuity payments count as the primary person's while alive, then the survivor's.",
+            "Treats all of a stock fund's dividends as qualified, which understates tax a little.",
+            "Taxes what spending takes from a taxable account as a long-term gain in full, and lets states tax Treasury interest. Both overstate tax.",
+            "Doesn't tax the extra withdrawal, from any account, that pays the year's tax. This understates tax.",
+            "With a list of holdings, returns come from the bootstrap or block bootstrap. Asking for the normal or historical model runs the bootstrap, and the result's return_model says so.",
             "Taxes pensions and annuity payments in full, as private pension income. An annuity bought with after-tax money is partly a return of that money, so its tax is overstated.",
         ],
     ),
@@ -140,8 +149,8 @@ PROGRAMS: list[ProgramSpec] = [
                 kind="scalar",
                 unit="GBP",
                 description=(
-                    "median_final_value deflated by each simulated year's median "
-                    "inflation, compounded; the UK simulator page shows this figure."
+                    "Median of each path's final portfolio at that path's own "
+                    "prices; the UK simulator page shows this figure."
                 ),
             ),
         ],
@@ -271,7 +280,7 @@ PROGRAMS: list[ProgramSpec] = [
         caveats=[
             "Covers one person filing single or a married couple filing jointly, everyone 65 or older by the end of 2026.",
             "Counts savings at their balances on January 1, 2026, and doesn't count the value of Medicaid or the Medicare Savings Programs.",
-            "Makes two changes to PolicyEngine-US's rules. For SSI: because we count retirement, brokerage and cash balances as SSI resources, we leave retirement withdrawals, interest and dividends out of SSI income. Leaving out withdrawals is Eggnest's reading of 20 CFR 416.1103(c); SSA's rules don't say it in words for your own IRA or 401(k). SSI leaves out the interest and dividends under 42 USC 1382a(b)(23). SNAP still counts all three. For New York: we leave workplace plan withdrawals out of the $20,000 pension exclusion, which covers payments from an employer's plan only when they are regular (N.Y. Tax Law 612(c)(3-a)). It can also cover one-off payments from a self-employed person's own plan, unless special lump-sum averaging taxes them or the money went in after retirement (20 NYCRR 112.3(c)(2)(ii); Form IT-201-I). The inputs don't tell those apart, so we tax them too.",
+            "Makes two changes to PolicyEngine-US's rules. For SSI: because we count retirement, brokerage and cash balances as SSI resources, we leave retirement withdrawals out of SSI income. That is Eggnest's reading of 20 CFR 416.1103(c); SSA's rules don't say it in words for your own IRA or 401(k). SNAP still counts them. SSI also leaves out interest and dividends (42 USC 1382a(b)(23)), as PolicyEngine-US does without a change. For New York: we leave workplace plan withdrawals out of the $20,000 pension exclusion, which covers payments from an employer's plan only when they are regular (N.Y. Tax Law 612(c)(3-a)). It can also cover one-off payments from a self-employed person's own plan, unless special lump-sum averaging taxes them or the money went in after retirement (20 NYCRR 112.3(c)(2)(ii); Form IT-201-I). The inputs don't tell those apart, so we tax them too.",
             "Applies PolicyEngine-US’s projections of Medicare’s 2028 income lines and amounts until it holds Medicare’s own. The projected lines count only the inflation figures PolicyEngine-US holds, while the law counts inflation through August 2027.",
         ],
     ),

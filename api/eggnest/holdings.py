@@ -5,20 +5,44 @@ handles per-fund returns, RMDs, and withdrawal ordering.
 """
 
 from dataclasses import dataclass
+from decimal import Decimal
 
 import numpy as np
 
 from .models import Holding, SimulationInput
-from .returns import generate_fund_returns
+from .returns import BOND_FUNDS, generate_fund_returns
 from .rmd import get_rmd_factor
 
-# Less than this is a rounding error, not money: a balance under half a cent is
-# $0, and so is a shortfall of half a cent or less.
+# Less than this is a rounding error, not money.
 HALF_CENT = 0.005
+# Floats can put an amount of exactly half a cent on either side of it: $5.005
+# less $5 comes to 0.00499999999999989, and $30,000 less $29,999.995 to a
+# trillionth of a dollar over 0.005. So the line for a balance sits a millionth
+# of a dollar below half a cent, and the line for a shortfall as far above it.
+# That is far more than the error on amounts up to about a billion dollars.
+# Only an amount within float error of one of those lines, $0.004999 or
+# $0.005001, can still fall either way.
+FLOAT_ERROR = 1e-6
+
+
+def is_money(balance: float | np.ndarray) -> bool | np.ndarray:
+    """Whether a balance counts: half a cent or more. Any less is $0.
+
+    With ``is_shortfall`` this is the one rule for the edge. An amount of
+    exactly half a cent always goes the household's way.
+    """
+    return balance > HALF_CENT - FLOAT_ERROR
+
+
+def is_shortfall(amount: float | np.ndarray) -> bool | np.ndarray:
+    """Whether an amount still to be found counts: more than half a cent."""
+    return amount > HALF_CENT + FLOAT_ERROR
+
 
 # Account type categories
 TRADITIONAL_ACCOUNTS = ("traditional_401k", "traditional_ira")
 ROTH_ACCOUNTS = ("roth_401k", "roth_ira")
+IRA_ACCOUNT = "traditional_ira"
 TAXABLE_ACCOUNTS = ("taxable",)
 
 # Withdrawal order for each strategy
@@ -27,6 +51,21 @@ WITHDRAWAL_ORDER = {
     "traditional_first": [TRADITIONAL_ACCOUNTS, TAXABLE_ACCOUNTS, ROTH_ACCOUNTS],
     "roth_first": [ROTH_ACCOUNTS, TAXABLE_ACCOUNTS, TRADITIONAL_ACCOUNTS],
 }
+
+
+def merge_holdings(holdings: list[Holding]) -> dict[tuple[str, str], float]:
+    """The total held of each fund in each account type, in a fixed order.
+
+    How a household lists its holdings is not a fact about its money. So the
+    totals come out the same, to the last bit, in whatever order and however
+    many parts the holdings arrive. Adding the decimals does that: adding
+    floats can move a total across the half-cent line.
+    """
+    totals: dict[tuple[str, str], Decimal] = {}
+    for h in holdings:
+        key = (h.account_type, h.fund)
+        totals[key] = totals.get(key, Decimal(0)) + Decimal(str(h.balance))
+    return {key: float(totals[key]) for key in sorted(totals)}
 
 
 @dataclass
@@ -45,7 +84,9 @@ class HoldingsTracker:
     """
     Tracks portfolio holdings through a Monte Carlo simulation.
 
-    Each holding has its own balance array and fund-specific returns.
+    Holdings of one fund in one account type count as one, so neither the order
+    in which they are given nor how they are split changes a result. Each has
+    its own balance array and fund-specific returns.
     Handles RMDs for traditional accounts and withdrawal ordering.
     """
 
@@ -74,50 +115,46 @@ class HoldingsTracker:
         self.withdrawal_strategy = withdrawal_strategy
         self._rng = rng or np.random.default_rng()
 
-        # Generate returns for each unique fund (shared across holdings with same fund)
-        self._fund_returns: dict[str, tuple[np.ndarray, np.ndarray]] = {}
-        # Sorted, because the order decides which random draws each fund gets,
-        # and Python orders a set of strings differently in each process.
-        for fund in sorted({h.fund for h in holdings}):
-            price_growth, div_yields = generate_fund_returns(
+        merged = merge_holdings(holdings)
+
+        # Each fund's returns are shared by every holding of it. A fund that holds
+        # nothing draws none: an empty holding stays empty, so listing one must
+        # not change what other funds draw, or who dies when, which is drawn
+        # next. Sorted, because the order decides which random draws each fund
+        # gets, and Python orders a set of strings differently in each process.
+        funds = {fund for _, fund in merged}
+        drawn = {fund for (_, fund), total in merged.items() if is_money(total)}
+        nothing = np.zeros((n_simulations, n_years))
+        self._fund_returns: dict[str, tuple[np.ndarray, np.ndarray]] = dict.fromkeys(
+            funds, (nothing, nothing)
+        )
+        for fund in sorted(drawn):
+            self._fund_returns[fund] = generate_fund_returns(
                 fund=fund,
                 n_simulations=n_simulations,
                 n_years=n_years,
                 method=return_method,
                 rng=self._rng,
             )
-            self._fund_returns[fund] = (price_growth, div_yields)
 
-        # Create holding states
+        # A surplus RMD goes back into the fund it came out of, so each fund in
+        # a traditional account needs a taxable holding. Open the missing ones
+        # empty. They share the returns drawn above.
+        for account_type, fund in list(merged):
+            if account_type in TRADITIONAL_ACCOUNTS:
+                merged.setdefault(("taxable", fund), 0.0)
+
         self.holdings: list[HoldingState] = []
-        for h in holdings:
-            price_growth, div_yields = self._fund_returns[h.fund]
+        for (account_type, fund), balance in sorted(merged.items()):
+            price_growth, div_yields = self._fund_returns[fund]
             self.holdings.append(
                 HoldingState(
-                    account_type=h.account_type,
-                    fund=h.fund,
-                    opening_balance=h.balance,
-                    balance=np.full(n_simulations, h.balance, dtype=float),
+                    account_type=account_type,
+                    fund=fund,
+                    opening_balance=balance,
+                    balance=np.full(n_simulations, balance, dtype=float),
                     price_growth=price_growth,
                     div_yields=div_yields,
-                )
-            )
-
-        # A surplus RMD needs a taxable holding to go to. Open an empty one in
-        # the first traditional holding's fund, sharing the returns drawn above.
-        first_traditional = next(
-            (h for h in self.holdings if h.account_type in TRADITIONAL_ACCOUNTS), None
-        )
-        has_taxable = any(h.account_type in TAXABLE_ACCOUNTS for h in self.holdings)
-        if first_traditional and not has_taxable:
-            self.holdings.append(
-                HoldingState(
-                    account_type="taxable",
-                    fund=first_traditional.fund,
-                    opening_balance=0.0,
-                    balance=np.zeros(n_simulations),
-                    price_growth=first_traditional.price_growth,
-                    div_yields=first_traditional.div_yields,
                 )
             )
         self.clear_leftovers()
@@ -132,19 +169,11 @@ class HoldingsTracker:
         """Set every balance under half a cent to $0.
 
         Rounding leaves a trillionth of a cent in a holding that was spent in
-        full. Small balances that add up to half a cent or more are real
-        money, so on each path the largest holding takes them in. The portfolio
-        therefore changes by less than half a cent however many holdings it has.
+        full. A holding is all of one fund in one account type, so there are at
+        most 20, and this clears under ten cents a year however they were entered.
         """
-        balances = np.stack([h.balance for h in self.holdings])
-        small = balances < HALF_CENT
-        largest = np.argmax(balances, axis=0)
-        leftovers = np.where(small, balances, 0.0).sum(axis=0)
-        balances[small] = 0.0
-        balances[largest, np.arange(self.n_simulations)] += leftovers
-        balances[balances < HALF_CENT] = 0.0
-        for h, balance in zip(self.holdings, balances, strict=True):
-            h.balance = balance
+        for h in self.holdings:
+            h.balance = np.where(is_money(h.balance), h.balance, 0.0)
 
     @property
     def total_balance(self) -> np.ndarray:
@@ -233,6 +262,18 @@ class HoldingsTracker:
             for h in self.holdings
         ]
 
+    def split_dividends(
+        self, paid_by_holding: list[np.ndarray]
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """These dividends as (qualified, ordinary), by what each fund holds."""
+        qualified, ordinary = np.zeros((2, self.n_simulations))
+        for h, paid in zip(self.holdings, paid_by_holding, strict=True):
+            if h.fund in BOND_FUNDS:
+                ordinary += paid
+            else:
+                qualified += paid
+        return qualified, ordinary
+
     def reinvest_dividends(
         self, surplus: np.ndarray, paid_by_holding: list[np.ndarray]
     ) -> None:
@@ -242,23 +283,24 @@ class HoldingsTracker:
             share = np.divide(paid, total, out=np.zeros_like(total), where=total > 0)
             h.balance = h.balance + surplus * share
 
-    def _deposit_taxable(self, amount: np.ndarray) -> None:
-        """Add cash to taxable holdings in proportion to their balances.
+    def _reinvest_rmd(
+        self, surplus: np.ndarray, taken: list[tuple[str, np.ndarray]]
+    ) -> None:
+        """Put a surplus RMD into taxable holdings of the funds it came out of.
 
-        Where they are all empty, the first one takes it.
+        Args:
+            surplus: The part of the RMD that spending doesn't need
+            taken: Each traditional holding's fund and its part of the RMD
         """
-        taxable = [h for h in self.holdings if h.account_type in TAXABLE_ACCOUNTS]
-        if not taxable:
-            return
-        total = sum(h.balance for h in taxable)
-        for i, h in enumerate(taxable):
-            share = np.divide(
-                h.balance,
-                total,
-                out=np.full(self.n_simulations, float(i == 0)),
-                where=total > 0,
-            )
-            h.balance = h.balance + amount * share
+        total = sum(amount for _, amount in taken)
+        for fund, amount in taken:
+            share = np.divide(amount, total, out=np.zeros_like(amount), where=total > 0)
+            (home,) = [
+                h
+                for h in self.holdings
+                if h.account_type in TAXABLE_ACCOUNTS and h.fund == fund
+            ]
+            home.balance = home.balance + surplus * share
 
     def calculate_rmd(
         self, age: int | np.ndarray, birth_year: int | np.ndarray
@@ -288,9 +330,9 @@ class HoldingsTracker:
         """
         Withdraw from portfolio following withdrawal strategy.
 
-        Handles RMDs first, then additional withdrawals as needed. An RMD
-        larger than the amount needed goes into taxable holdings, so
-        ``after = before - total + reinvested`` on every path.
+        Handles RMDs first, then additional withdrawals as needed. The part of
+        an RMD beyond the amount needed goes into taxable holdings of the same
+        funds, so ``after = before - total + reinvested`` on every path.
 
         Args:
             amount: Total amount needed (n_simulations,)
@@ -301,8 +343,10 @@ class HoldingsTracker:
 
         Returns:
             Dict with withdrawal amounts by tax category:
-            - 'traditional_rmd': RMD amount (taxed as ordinary income)
-            - 'traditional': Additional traditional withdrawal (ordinary income)
+            - 'traditional_rmd': RMD amount (a retirement distribution)
+            - 'traditional': Additional traditional withdrawal (the same)
+            - 'traditional_ira': the part of those two from IRAs. The rest is
+              from workplace plans, which some states tax differently.
             - 'roth': Roth withdrawal (tax-free)
             - 'taxable': Taxable withdrawal (capital gains)
             - 'total': Total withdrawn, including any RMD then reinvested
@@ -313,6 +357,7 @@ class HoldingsTracker:
         result = {
             "traditional_rmd": np.zeros(self.n_simulations),
             "traditional": np.zeros(self.n_simulations),
+            "traditional_ira": np.zeros(self.n_simulations),
             "roth": np.zeros(self.n_simulations),
             "taxable": np.zeros(self.n_simulations),
             "total": np.zeros(self.n_simulations),
@@ -328,11 +373,16 @@ class HoldingsTracker:
                 rmd_withdrawal = np.where(alive, rmd_withdrawal, 0.0)
         else:
             rmd_withdrawal = np.zeros(self.n_simulations)
-        self._withdraw_from_category(TRADITIONAL_ACCOUNTS, rmd_withdrawal)
+        rmd_by_holding = self._withdraw_from_category(
+            TRADITIONAL_ACCOUNTS, rmd_withdrawal
+        )
+        result["traditional_ira"] += self._from_iras(rmd_by_holding)
         result["traditional_rmd"] = rmd_withdrawal
         surplus_rmd = np.maximum(0, rmd_withdrawal - remaining)
         remaining = np.maximum(0, remaining - rmd_withdrawal)
-        self._deposit_taxable(surplus_rmd)
+        self._reinvest_rmd(
+            surplus_rmd, [(h.fund, amount) for h, amount in rmd_by_holding]
+        )
         result["reinvested"] = surplus_rmd
 
         # Step 2: Withdraw any remaining need.
@@ -358,7 +408,9 @@ class HoldingsTracker:
                 )
                 # Use original amount_to_distribute for all categories (not decremented remaining)
                 withdrawal = np.minimum(amount_to_distribute * proportion, cat_balance)
-                self._withdraw_from_category(category, withdrawal)
+                result["traditional_ira"] += self._from_iras(
+                    self._withdraw_from_category(category, withdrawal)
+                )
                 result[key] += withdrawal
 
             # Update remaining after all pro-rata withdrawals
@@ -382,7 +434,9 @@ class HoldingsTracker:
 
                 cat_balance = self.get_balance_by_account_category(category)
                 withdrawal = np.minimum(remaining, cat_balance)
-                self._withdraw_from_category(category, withdrawal)
+                result["traditional_ira"] += self._from_iras(
+                    self._withdraw_from_category(category, withdrawal)
+                )
                 result[key] += withdrawal
                 remaining = np.maximum(0, remaining - withdrawal)
 
@@ -398,34 +452,75 @@ class HoldingsTracker:
         self,
         category: tuple[str, ...],
         amount: np.ndarray,
-    ) -> None:
+    ) -> list[tuple[HoldingState, np.ndarray]]:
         """
         Withdraw amount from holdings in a category (pro-rata within category).
+
+        The household says how much it holds in each account, not which one it
+        draws on first. Taking from each by balance also gives each account
+        its own RMD, because they all share one factor.
 
         Args:
             category: Account types to withdraw from
             amount: Amount to withdraw (n_simulations,)
+
+        Returns:
+            Each holding in the category, with what came out of it
         """
         # Get holdings in this category
         cat_holdings = [h for h in self.holdings if h.account_type in category]
         if not cat_holdings:
-            return
+            return []
 
         # Calculate total balance in category
         cat_total = sum(h.balance for h in cat_holdings)
 
         # Withdraw pro-rata from each holding
+        taken = []
         for h in cat_holdings:
             # Avoid division by zero - use np.divide with where parameter
             proportion = np.divide(
                 h.balance, cat_total, out=np.zeros_like(h.balance), where=cat_total > 0
             )
             withdrawal = amount * proportion
+            taken.append((h, withdrawal))
             # Taking everything leaves exactly zero, not a rounding remainder
             # that would hide a path running out.
             h.balance = np.where(
                 amount >= cat_total, 0.0, np.maximum(0, h.balance - withdrawal)
             )
+        return taken
+
+    def _from_iras(self, taken: list[tuple[HoldingState, np.ndarray]]) -> np.ndarray:
+        """The part of a withdrawal that came from traditional IRAs."""
+        return sum(
+            (amount for h, amount in taken if h.account_type == IRA_ACCOUNT),
+            np.zeros(self.n_simulations),
+        )
+
+
+def holds_money(params: SimulationInput) -> bool:
+    """Whether a plan lists holdings with money in them.
+
+    A list with none in it is the same plan as a single savings figure of $0,
+    and runs as that. So the two meet the same markets and deaths, in every
+    return model.
+    """
+    return any(
+        is_money(total) for total in merge_holdings(params.holdings or []).values()
+    )
+
+
+def return_model_used(params: SimulationInput) -> str:
+    """The return model that a plan runs with, which its results name.
+
+    A list of holdings draws each fund's returns from that fund's own history,
+    one year or one block of years at a time. The other two models don't exist
+    for it, so it runs the bootstrap when asked for them.
+    """
+    if params.return_model in ("normal", "historical") and holds_money(params):
+        return "bootstrap"
+    return params.return_model
 
 
 def create_holdings_tracker(
@@ -435,7 +530,7 @@ def create_holdings_tracker(
     rng: np.random.Generator | None = None,
 ) -> HoldingsTracker | None:
     """
-    Create a HoldingsTracker from SimulationInput if holdings are provided.
+    Create a HoldingsTracker from SimulationInput if it lists money in holdings.
 
     Args:
         params: Simulation input parameters
@@ -444,9 +539,10 @@ def create_holdings_tracker(
         rng: Random number generator
 
     Returns:
-        HoldingsTracker if holdings provided, None otherwise (use legacy mode)
+        HoldingsTracker if any holding has money in it, None otherwise (use
+        legacy mode)
     """
-    if not params.holdings:
+    if not holds_money(params):
         return None
 
     return HoldingsTracker(
@@ -454,10 +550,6 @@ def create_holdings_tracker(
         n_simulations=n_simulations,
         n_years=n_years,
         withdrawal_strategy=params.withdrawal_strategy,
-        return_method=(
-            params.return_model
-            if params.return_model in ("bootstrap", "block_bootstrap")
-            else "bootstrap"
-        ),
+        return_method=return_model_used(params),
         rng=rng,
     )

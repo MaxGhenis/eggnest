@@ -3,6 +3,7 @@ import {
   validateSimulationInput,
   validateHolding,
   validateHoldings,
+  validateFilingStatus,
   validateLifeEventInput,
   validateSpouseEmployment,
 } from "./validation";
@@ -268,6 +269,17 @@ describe("validateSimulationInput", () => {
       expect(spouseErrors[0].message).toMatch(/18.*100/);
     });
 
+    it("returns an error for a part of a year in either SS claiming age", () => {
+      const fields = validateSimulationInput(
+        makeValidInput({
+          social_security_start_age: 68.5,
+          has_spouse: true,
+          spouse: { ...DEFAULT_SPOUSE, social_security_start_age: 66.5 },
+        })
+      ).map((error) => error.field);
+      expect(fields).toEqual(expect.arrayContaining(["social_security_start_age", "spouse.social_security_start_age"]));
+    });
+
     it("returns error for spouse SS claiming age out of range", () => {
       const errors = validateSimulationInput(
         makeValidInput({
@@ -355,6 +367,21 @@ describe("validateHoldings", () => {
     const errors = validateHoldings([]);
     expect(errors).toHaveLength(0);
   });
+});
+
+describe("validateFilingStatus", () => {
+  it("asks for the spouse behind a joint return", () => {
+    const [error, ...rest] = validateFilingStatus({ filing_status: "married_filing_jointly", has_spouse: false });
+    expect(rest).toHaveLength(0);
+    expect(error.field).toBe("filing_status");
+    expect(error.message).toContain("include your spouse");
+  });
+
+  it.each([["married_filing_jointly", true], ["single", false], ["head_of_household", false]] as const)(
+    "accepts %s with a spouse: %s", (filing_status, has_spouse) => {
+      expect(validateFilingStatus({ filing_status, has_spouse })).toHaveLength(0);
+    },
+  );
 });
 
 describe("validateLifeEventInput", () => {

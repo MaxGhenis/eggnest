@@ -21,6 +21,8 @@ from eggnest.returns import (
 from eggnest.simulation import MonteCarloSimulator
 from main import app
 
+from .stand_in_taxes import no_tax
+
 client = TestClient(app)
 
 
@@ -67,44 +69,27 @@ def simple_input() -> SimulationInput:
     )
 
 
-def zero_taxes(self, capital_gains_array, *args, **kwargs):
-    """Tax stub for deterministic simulator path tests."""
-    n_scenarios = len(capital_gains_array)
-    zeros = np.zeros(n_scenarios)
-    return {
-        "federal_income_tax": zeros,
-        "state_income_tax": zeros,
-        "taxable_income": zeros,
-        "total_tax": zeros,
-        "effective_tax_rate": zeros,
-    }
-
-
 def test_generate_blended_historical_cohort_returns_uses_contiguous_years():
-    years, price, dividends = get_blended_historical_series(
+    years, *series = get_blended_historical_series(
         stock_allocation=0.6,
         stock_index="sp500",
         bond_index="treasury",
     )
 
-    start_years, price_paths, dividend_paths = (
-        generate_blended_historical_cohort_returns(
-            n_years=3,
-            stock_allocation=0.6,
-            stock_index="sp500",
-            bond_index="treasury",
-            start_years=[1928, 1929],
-        )
+    start_years, paths = generate_blended_historical_cohort_returns(
+        n_years=3,
+        stock_allocation=0.6,
+        stock_index="sp500",
+        bond_index="treasury",
+        start_years=[1928, 1929],
     )
 
     start_idx = int(np.where(years == 1928)[0][0])
     assert start_years.tolist() == [1928, 1929]
-    assert price_paths.shape == (2, 3)
-    assert dividend_paths.shape == (2, 3)
-    assert price_paths[0].tolist() == pytest.approx(price[start_idx : start_idx + 3])
-    assert dividend_paths[0].tolist() == pytest.approx(
-        dividends[start_idx : start_idx + 3]
-    )
+    # Price growth, then what the stock part and the bond part pay.
+    for path, values in zip(paths, series, strict=True):
+        assert path.shape == (2, 3)
+        assert path[0].tolist() == pytest.approx(values[start_idx : start_idx + 3])
 
 
 def test_generate_blended_historical_cohort_returns_rejects_invalid_start_year():
@@ -119,7 +104,8 @@ def test_generate_blended_historical_cohort_returns_rejects_invalid_start_year()
 
 def test_simulator_uses_explicit_return_paths(monkeypatch):
     monkeypatch.setattr(
-        "eggnest.simulation.TaxCalculator.calculate_batch_taxes", zero_taxes
+        "eggnest.simulation.TaxCalculator.calculate_batch_taxes",
+        lambda _, households: no_tax(households),
     )
     params = SimulationInput(
         initial_capital=1_000,
@@ -132,11 +118,10 @@ def test_simulator_uses_explicit_return_paths(monkeypatch):
         inflation_rate=0.0,  # pin flat spending for the exact-arithmetic check
     )
     price_paths = np.full((100, 2), 0.10)
-    dividend_paths = np.zeros((100, 2))
 
     simulator = MonteCarloSimulator(
         params,
-        return_paths=(price_paths, dividend_paths),
+        return_paths=(price_paths, *np.zeros((2, 100, 2))),
     )
     result = simulator.run()
 

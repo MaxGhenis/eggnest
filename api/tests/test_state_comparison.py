@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -31,6 +32,7 @@ class FakeSimulator:
 
     def run(self):
         taxes = STATE_TAXES.get(self.params.state, 70_000)
+        self._total_taxes = np.full(self.params.n_simulations, float(taxes))
         return SimpleNamespace(
             success_rate=0.9,
             median_final_value=1_200_000 - taxes,

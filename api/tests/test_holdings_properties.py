@@ -86,6 +86,14 @@ def test_withdrawal_accounting(strategy, case):
     tracker, amount, taxes, alive, who = tracker_for(case, strategy)
     for need, apply_rmd in ((amount, True), (taxes, False)):
         before = tracker.total_balance
+        starting_iras = sum(
+            (
+                h.balance
+                for h in tracker.holdings
+                if h.account_type == "traditional_ira"
+            ),
+            np.zeros_like(before),
+        )
         categories = by_category(tracker, (h.balance for h in tracker.holdings))
         result = tracker.withdraw(need, *who, alive=alive, apply_rmd=apply_rmd)
 
@@ -106,8 +114,22 @@ def test_withdrawal_accounting(strategy, case):
             assert np.all((drawn >= 0) & (drawn <= starting + ATOL))
             returned = result["reinvested"] if key == "taxable" else 0
             assert_allclose(starting - drawn + returned, ending[key], rtol=0, atol=ATOL)
+        # Each dollar from a traditional account is known to be from an IRA or not.
+        ending_iras = sum(
+            (
+                h.balance
+                for h in tracker.holdings
+                if h.account_type == "traditional_ira"
+            ),
+            np.zeros_like(before),
+        )
+        assert_allclose(
+            starting_iras - result["traditional_ira"], ending_iras, rtol=0, atol=ATOL
+        )
         flows = sum(
-            value for key, value in result.items() if key not in ("total", "reinvested")
+            value
+            for key, value in result.items()
+            if key not in ("total", "reinvested", "traditional_ira")
         )
         assert_allclose(result["total"], flows, rtol=0, atol=ATOL)
         assert np.all(result["total"] <= before + ATOL)

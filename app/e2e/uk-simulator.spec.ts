@@ -6,6 +6,7 @@ const mockResult = {
   strict_horizon_success_rate: 0.88,
   median_final_value: 250000,
   median_final_value_real: 190000,
+  lifetime_tax_median: 4100,
   percentiles: { p5: 0, p25: 100000, p50: 250000, p75: 400000, p95: 700000 },
   percentiles_real: { p5: 0, p25: 76000, p50: 190000, p75: 304000, p95: 532000 },
   percentile_paths: {
@@ -90,6 +91,6 @@ test("UK simulator renders mocked calculator results", async ({ page }) => {
   // A two-year run has no ten-year figure.
   await expect(page.getByText("Needs a horizon over 10 years")).toBeVisible();
   await expect(
-    page.getByText(/12% of paths fall short before age 55 while money is still in the SIPP/),
+    page.getByText(/12% of paths fall short before age 57 while money is still in the SIPP/),
   ).toBeVisible();
 });

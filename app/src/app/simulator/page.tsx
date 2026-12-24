@@ -17,7 +17,7 @@ import { SimulationProvider, useSimulationContext } from "../../contexts/Simulat
 import { ComparisonProvider } from "../../contexts/ComparisonContext";
 import { ScenarioProvider } from "../../contexts/ScenarioContext";
 import { EXAMPLE_PERSONAS } from "../../lib/simulatorUtils";
-import { validateSpouseEmployment } from "../../lib/validation";
+import { validateAnnuity, validateFilingStatus, validateSpouseEmployment } from "../../lib/validation";
 
 export default function SimulatorPage() {
   return (
@@ -52,8 +52,6 @@ function SimulatorShell() {
     portfolioMode: portfolio.portfolioMode, setPortfolioMode: portfolio.setPortfolioMode,
     holdings: portfolio.holdings, setHoldings: portfolio.setHoldings,
     withdrawalStrategy: portfolio.withdrawalStrategy, setWithdrawalStrategy: portfolio.setWithdrawalStrategy,
-    isReceivingSS: sim.isReceivingSS, setIsReceivingSS: sim.setIsReceivingSS,
-    isSpouseReceivingSS: sim.isSpouseReceivingSS, setIsSpouseReceivingSS: sim.setIsSpouseReceivingSS,
     error: sim.simulation.error,
   });
 
@@ -80,7 +78,11 @@ function SimulatorShell() {
             isLoading={sim.simulation.isLoading}
             completeButtonText="Run simulation"
             loadingButtonText="Running simulation..."
-            validationErrors={sim.params.has_spouse ? validateSpouseEmployment(sim.spouse) : []}
+            validationErrors={[
+              ...validateFilingStatus(sim.params),
+              ...(sim.params.has_spouse ? validateSpouseEmployment(sim.spouse) : []),
+              ...(sim.params.has_annuity ? validateAnnuity(sim.annuity) : []),
+            ]}
             loadingContent={
               <SimulationProgress
                 currentYear={sim.simulation.progress.currentYear}

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  compareAnnuity,
   normalizeApiUrl,
   runSimulation,
   runSimulationWithProgress,
@@ -263,6 +264,23 @@ describe('runSimulation', () => {
         }),
       })
     );
+  });
+});
+
+describe('compareAnnuity', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('lets the plan say which annuity it compares', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({}), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const plan: SimulationInput = {
+      ...baseSimulationInput, has_annuity: true,
+      annuity: { monthly_payment: 3000, annuity_type: 'life_only', guarantee_years: 15 },
+    };
+    await compareAnnuity(plan);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ simulation_input: plan });
   });
 });
 

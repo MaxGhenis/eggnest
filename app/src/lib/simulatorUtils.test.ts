@@ -6,10 +6,46 @@ import {
 } from "./api";
 import { DEFAULT_ANNUITY, DEFAULT_PARAMS, DEFAULT_SPOUSE, URL_PARAM_MAP } from "./constants";
 import {
+  withValidStartAge,
   ASSUMED_INFLATION, buildFullParams, buildUrlParams, formatCurrency, formatPercent, getErrorInfo,
-  describeRequiredWithdrawals, getSuccessRateInterpretation, getWithdrawalRateContext, parseUrlParams,
-  requiredWithdrawalStartAge,
+  describeAnnuityPayments, describeRequiredWithdrawals, getSuccessRateInterpretation, getWithdrawalRateContext, parseUrlParams,
+  fileJointlyWithSpouse, requiredWithdrawalStartAge, withParam,
 } from "./simulatorUtils";
+
+describe("filing status and spouse", () => {
+  const joint = "married_filing_jointly";
+  const couple: SimulationInput = { ...DEFAULT_PARAMS, has_spouse: true, filing_status: joint };
+
+  it("adds the spouse with a joint return, and takes them away with any other", () => {
+    expect(withParam(DEFAULT_PARAMS, "filing_status", joint)).toStrictEqual(couple);
+    expect(withParam(couple, "filing_status", "single")).toStrictEqual(DEFAULT_PARAMS);
+    expect(withParam(couple, "filing_status", "head_of_household")).toStrictEqual({
+      ...DEFAULT_PARAMS, filing_status: "head_of_household",
+    });
+  });
+
+  it("changes the filing status with the spouse", () => {
+    expect(withParam(DEFAULT_PARAMS, "has_spouse", true)).toStrictEqual(couple);
+    expect(withParam(couple, "has_spouse", false)).toStrictEqual(DEFAULT_PARAMS);
+    const head: SimulationInput = { ...DEFAULT_PARAMS, filing_status: "head_of_household" };
+    expect(withParam(head, "has_spouse", true)).toStrictEqual(couple);
+    expect(withParam(head, "has_spouse", false)).toStrictEqual(head);
+  });
+
+  it("leaves both alone when another input changes", () => {
+    expect(withParam(couple, "state", "TX")).toStrictEqual({ ...couple, state: "TX" });
+    expect(withParam(DEFAULT_PARAMS, "state", "TX")).toStrictEqual({ ...DEFAULT_PARAMS, state: "TX" });
+  });
+
+  it.each(["single", "head_of_household"] as const)("files an older link with a spouse and %s jointly", (filing_status) => {
+    expect(fileJointlyWithSpouse({ ...couple, filing_status })).toStrictEqual(couple);
+  });
+
+  it("leaves a joint return without a spouse for validation to ask about", () => {
+    const params: SimulationInput = { ...DEFAULT_PARAMS, filing_status: joint };
+    expect(fileJointlyWithSpouse(params)).toBe(params);
+  });
+});
 
 describe("simulator URL parameters", () => {
   const originalUrl = window.location.href;
@@ -253,6 +289,16 @@ describe("buildFullParams", () => {
     );
   });
 
+  // The form hides the years of a life-only annuity, and the API checks them.
+  it.each([
+    ["life_only", 0],
+    ["life_with_guarantee", 31],
+    ["fixed_period", 31],
+  ] as const)("sends %s with %i years after 31 was typed", (annuity_type, sent) => {
+    const typed = { ...annuity, annuity_type, guarantee_years: 31 };
+    expect(buildFullParams({ ...DEFAULT_PARAMS, has_annuity: true }, undefined, typed, "simple", [], "roth_first").annuity).toEqual({ ...typed, guarantee_years: sent });
+  });
+
   it("keeps simple capital when detailed holdings are empty", () => {
     expect(buildFullParams(DEFAULT_PARAMS, undefined, annuity, "detailed", [], "roth_first")).toStrictEqual({
       ...DEFAULT_PARAMS, spouse: undefined, annuity: undefined, holdings: undefined, withdrawal_strategy: undefined,
@@ -270,10 +316,31 @@ describe("assumed inflation", () => {
   });
 });
 
+describe("a start age from a link or a saved scenario", () => {
+  it.each([[85, 70], [70, 70], [68.5, 69], [66.4, 66], [62, 62], [70.4, 70]])("%d becomes %d", (typed, startAge) => {
+    expect(withValidStartAge({ social_security_start_age: typed })).toEqual({ social_security_start_age: startAge });
+  });
+
+  it("is left alone under 62, for the form to ask about", () => {
+    expect(withValidStartAge({ social_security_start_age: 55 }).social_security_start_age).toBe(55);
+  });
+});
+
 describe("savings of $0", () => {
   it("reach the API as 0, not as missing", () => {
     const sent = buildFullParams({ ...DEFAULT_PARAMS, initial_capital: 0 }, undefined, DEFAULT_ANNUITY, "simple", [], "taxable_first");
     expect(sent.initial_capital).toBe(0);
+  });
+});
+
+describe("when an annuity pays", () => {
+  it.each([
+    ["life_only", 0, "This annuity pays while you're alive, and guarantees nothing after that."],
+    ["life_with_guarantee", 0, "This annuity pays while you're alive, and guarantees nothing after that."],
+    ["life_with_guarantee", 15, "This annuity pays while you're alive. If you die in the first 15 years of your plan, it still pays until that time is up, and we count those payments."],
+    ["fixed_period", 1, "This annuity pays for the first year of your plan, whether or not you're alive."],
+  ] as const)("%s with %i guaranteed", (type, years, text) => {
+    expect(describeAnnuityPayments(type, years)).toBe(text);
   });
 });
 
@@ -289,7 +356,15 @@ describe("required withdrawals", () => {
   });
 
   it("uses the past tense for people already at their age", () => {
-    expect(describeRequiredWithdrawals(73, 72, 2026)).toContain("Yours started at age 73, for someone born in 1953");
+    expect(describeRequiredWithdrawals(73, 72, 2026)).toContain("Yours have already started.");
     expect(describeRequiredWithdrawals(73, 72, 2026)).toContain("theirs start at 73.");
+  });
+
+  // Born in 1946 and 1950, whose ages earlier law set.
+  it("gives no age for anyone past it", () => {
+    expect(describeRequiredWithdrawals(80, 76, 2026)).toBe(
+      "We work out required withdrawals (RMDs) from traditional accounts. Yours have already started. " +
+      "If your spouse outlives you, we switch to their age, and theirs have already started.",
+    );
   });
 });

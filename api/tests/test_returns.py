@@ -24,22 +24,22 @@ from eggnest.returns import (
 )
 
 
-def test_generate_blended_returns_returns_tuple():
-    """generate_blended_returns should return (price_growth, dividend_yields)."""
-    price_ret, div_ret = generate_blended_returns(
+def test_generate_blended_returns_returns_three_arrays():
+    """Price growth, then what the stock part and the bond part pay."""
+    returns = generate_blended_returns(
         n_simulations=100,
         n_years=10,
         stock_allocation=0.8,
     )
-    assert isinstance(price_ret, np.ndarray)
-    assert isinstance(div_ret, np.ndarray)
-    assert price_ret.shape == (100, 10)
-    assert div_ret.shape == (100, 10)
+    assert len(returns) == 3
+    for part in returns:
+        assert isinstance(part, np.ndarray)
+        assert part.shape == (100, 10)
 
 
 def test_price_and_dividend_separate():
     """Price returns and dividends should be separate, not double-counted."""
-    price_ret, div_ret = generate_blended_returns(
+    price_ret, div_ret, bond_ret = generate_blended_returns(
         n_simulations=1000,
         n_years=30,
         stock_allocation=1.0,
@@ -51,6 +51,8 @@ def test_price_and_dividend_separate():
 
     # Dividend returns should always be positive (or at least non-negative)
     assert np.all(div_ret >= 0)
+    # An all-stock portfolio has no bonds to pay interest.
+    assert np.all(bond_ret == 0)
 
     # Mean dividend yield should be around 2-5% historically
     mean_div = np.mean(div_ret)
@@ -59,7 +61,7 @@ def test_price_and_dividend_separate():
 
 def test_vt_bnd_indexes():
     """VT and BND indexes should work."""
-    price_ret, div_ret = generate_blended_returns(
+    price_ret, div_ret, bond_ret = generate_blended_returns(
         n_simulations=100,
         n_years=10,
         stock_allocation=0.6,
@@ -67,7 +69,7 @@ def test_vt_bnd_indexes():
         bond_index="bnd",
     )
     assert price_ret.shape == (100, 10)
-    assert div_ret.shape == (100, 10)
+    assert div_ret.shape == bond_ret.shape == (100, 10)
 
 
 def test_get_return_arrays_alignment():
@@ -119,16 +121,20 @@ def test_treasury_stats_count_income_once():
 
 
 def test_sp500_treasury_historical_blend_counts_income_once():
-    years, price, dividend = get_blended_historical_series(0.6, "sp500", "treasury")
+    years, price, stock_income, bond_income = get_blended_historical_series(
+        0.6, "sp500", "treasury"
+    )
     np.testing.assert_array_equal(years, SP500_YEARS)
     treasury_total = np.array([TREASURY_RETURNS[year] for year in years])
     treasury_yield = np.array([TREASURY_YIELDS[year] for year in years])
     np.testing.assert_allclose(
-        price + dividend, 0.6 * RETURNS_ARRAY + 0.4 * treasury_total, rtol=0, atol=1e-16
+        price + stock_income + bond_income,
+        0.6 * RETURNS_ARRAY + 0.4 * treasury_total,
+        rtol=0,
+        atol=1e-16,
     )
-    np.testing.assert_array_equal(
-        dividend, 0.6 * SP500_DIVIDEND_ARRAY + 0.4 * treasury_yield
-    )
+    np.testing.assert_allclose(stock_income, 0.6 * SP500_DIVIDEND_ARRAY)
+    np.testing.assert_allclose(bond_income, 0.4 * treasury_yield)
 
 
 @pytest.mark.parametrize(("stock", "bond"), [("sp500", "bnd"), ("vt", "treasury")])
@@ -180,32 +186,30 @@ def test_block_bootstrap_rejects_invalid_block_size(
 @_RETURN_GENERATORS
 def test_bootstrap_keeps_seeded_draws(generate, kwargs, history):
     indices = np.random.default_rng(42).integers(0, len(history[0]), size=(2, 7))
-    price, dividend = generate(
+    parts = generate(
         n_simulations=2,
         n_years=7,
         method="bootstrap",
         rng=np.random.default_rng(42),
         **kwargs,
     )
-    np.testing.assert_array_equal(price, history[0][indices])
-    np.testing.assert_array_equal(dividend, history[1][indices])
+    for part, values in zip(parts, history, strict=True):
+        np.testing.assert_array_equal(part, values[indices])
 
 
 @_RETURN_GENERATORS
 def test_block_bootstrap_weights_each_year_equally(generate, kwargs, history):
     n = len(history[0])
-    price, dividend = generate(
+    parts = generate(
         n_simulations=2_000 * n,
         n_years=5,
         method="block_bootstrap",
         rng=np.random.default_rng(42),
         **kwargs,
     )
-    # Each path is one block. Both components together tell apart years with
+    # Each path is one block. All components together tell apart years with
     # identical price returns.
-    blocks, draws = np.unique(
-        np.stack((price, dividend), axis=-1), axis=0, return_counts=True
-    )
+    blocks, draws = np.unique(np.stack(parts, axis=-1), axis=0, return_counts=True)
     assert len(blocks) == n
     for year in zip(*history, strict=True):
         assert np.count_nonzero((blocks == year).all(axis=-1)) == 5
@@ -268,11 +272,9 @@ def test_generate_fund_returns_block_bootstrap(fund, block_size):
 
 @pytest.mark.parametrize("block_size", _SHORT_HISTORY_BLOCKS)
 def test_generate_blended_returns_block_bootstrap(block_size):
-    _, expected_price, expected_dividend = get_blended_historical_series(
-        0.6, "vt", "bnd"
-    )
-    indices = _block_indices(len(expected_price), block_size)
-    price, dividend = generate_blended_returns(
+    _, *expected = get_blended_historical_series(0.6, "vt", "bnd")
+    indices = _block_indices(len(expected[0]), block_size)
+    parts = generate_blended_returns(
         n_simulations=1,
         n_years=len(indices),
         stock_allocation=0.6,
@@ -280,8 +282,8 @@ def test_generate_blended_returns_block_bootstrap(block_size):
         block_size=block_size,
         rng=np.random.default_rng(_BLOCK_SEED),
     )
-    np.testing.assert_array_equal(price, [expected_price[indices]])
-    np.testing.assert_array_equal(dividend, [expected_dividend[indices]])
+    for part, values in zip(parts, expected, strict=True):
+        np.testing.assert_array_equal(part, [values[indices]])
 
 
 def test_generate_returns_block_bootstrap_full_history():
@@ -318,17 +320,15 @@ def test_generate_returns_historical_wraps():
 
 
 def test_generate_blended_returns_historical_wraps():
-    _, expected_price, expected_dividend = get_blended_historical_series(
-        0.6, "vt", "bnd"
-    )
+    _, *expected = get_blended_historical_series(0.6, "vt", "bnd")
     seed = 7
-    indices = _wrapped_indices(len(expected_price), seed)
-    price, dividend = generate_blended_returns(
+    indices = _wrapped_indices(len(expected[0]), seed)
+    parts = generate_blended_returns(
         n_simulations=1,
         n_years=len(indices),
         stock_allocation=0.6,
         method="historical",
         rng=np.random.default_rng(seed),
     )
-    np.testing.assert_array_equal(price, [expected_price[indices]])
-    np.testing.assert_array_equal(dividend, [expected_dividend[indices]])
+    for part, values in zip(parts, expected, strict=True):
+        np.testing.assert_array_equal(part, [values[indices]])

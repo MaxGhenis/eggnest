@@ -14,26 +14,15 @@ from eggnest.simulation import MonteCarloSimulator
 from eggnest.tax import TaxCalculator
 from main import app
 
+from .stand_in_taxes import flat_tax
+
 client = TestClient(app)
 
 
 @pytest.fixture(autouse=True)
 def flat_taxes(monkeypatch):
-    def calculate(
-        self,
-        capital_gains_array,
-        dividend_income_array,
-        employment_income_array,
-        **others,
-    ):
-        tax = 0.10 * employment_income_array + 0.15 * (
-            capital_gains_array + dividend_income_array
-        )
-        return {
-            "total_tax": tax,
-            "federal_income_tax": tax,
-            "state_income_tax": np.zeros_like(tax),
-        }
+    def calculate(self, households):
+        return flat_tax(households, ordinary=0.10, gains=0.15, dividends=0.15)
 
     monkeypatch.setattr(TaxCalculator, "calculate_batch_taxes", calculate)
 
@@ -145,8 +134,10 @@ class TestComparisons:
         assert response.status_code == 200, response.text
         return response.json()
 
-    def _both(self, path, key="base_input", **others):
-        values = inputs(**INCOMES["wages, then too little"], n_simulations=100)
+    def _both(self, path, key="base_input", plan=None, **others):
+        values = inputs(
+            **INCOMES["wages, then too little"], n_simulations=100, **(plan or {})
+        )
         listed = as_accounts(values)
         listed["holdings"] = [h.model_dump() for h in listed["holdings"]]
         single, accounts = (
@@ -179,8 +170,10 @@ class TestComparisons:
         result = self._both(
             "/compare-annuity",
             key="simulation_input",
-            annuity_monthly_payment=1_000,
-            annuity_guarantee_years=10,
+            plan={
+                "has_annuity": True,
+                "annuity": {"monthly_payment": 1_000, "guarantee_years": 10},
+            },
         )
         assert result["simulation_median_total_income"] == 0
         assert result["probability_simulation_beats_annuity"] == 0

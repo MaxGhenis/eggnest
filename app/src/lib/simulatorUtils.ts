@@ -9,7 +9,7 @@ import {
   SimulationError,
   ApiError,
 } from "./api";
-import { DEFAULT_PARAMS, DEFAULT_SPOUSE, URL_PARAM_MAP, US_STATES } from "./constants";
+import { DEFAULT_PARAMS, DEFAULT_SPOUSE, SS_MAX_CLAIMING_AGE, SS_MIN_CLAIMING_AGE, URL_PARAM_MAP, US_STATES } from "./constants";
 import type { PortfolioMode, WithdrawalStrategy } from "../hooks/usePortfolio";
 
 // ============================================
@@ -37,8 +37,16 @@ export interface SavedScenario {
 
 export interface AnnuityComparisonResult {
   simulation_result: SimulationResult;
-  annuity_total_guaranteed: number;
+  annuity_type: AnnuityInput["annuity_type"];
+  /** Years within the plan that the annuity pays dead or alive. */
+  annuity_guaranteed_years: number;
+  /** Payments guaranteed within the plan's years, before tax. Null when there are none. */
+  annuity_total_guaranteed: number | null;
+  /** Median of what the annuity pays on each path, before tax. */
+  annuity_median_total_paid: number;
+  /** Share of paths where the portfolio's withdrawals after tax add up to more. */
   probability_simulation_beats_annuity: number;
+  /** Median withdrawals after tax, without the annuity. */
   simulation_median_total_income: number;
   comparison_summary: string;
 }
@@ -284,15 +292,64 @@ export function requiredWithdrawalStartAge(age: number, startYear = new Date().g
   return startYear - age >= 1960 ? 75 : 73;
 }
 
-/** When required withdrawals start, for the people being simulated. */
+/**
+ * When required withdrawals start, for the people being simulated. Earlier law
+ * set other ages for people born before 1951, so anyone already past the age
+ * reads only that theirs have started.
+ */
 export function describeRequiredWithdrawals(age: number, spouseAge?: number, startYear = new Date().getFullYear()): string {
   const start = requiredWithdrawalStartAge(age, startYear);
-  const own =
-    `We work out required withdrawals (RMDs) from traditional accounts. Yours ${age < start ? "start" : "started"} at age ${start}, ` +
-    `for someone born in ${startYear - age} (this year minus your age).`;
+  const own = "We work out required withdrawals (RMDs) from traditional accounts. " + (
+    age < start
+      ? `Yours start at age ${start}, for someone born in ${startYear - age} (this year minus your age).`
+      : "Yours have already started."
+  );
   if (spouseAge === undefined) return own;
   const spouseStart = requiredWithdrawalStartAge(spouseAge, startYear);
-  return `${own} If your spouse outlives you, we switch to their age, and theirs ${spouseAge < spouseStart ? "start" : "started"} at ${spouseStart}.`;
+  return `${own} If your spouse outlives you, we switch to their age, and theirs ${spouseAge < spouseStart ? `start at ${spouseStart}` : "have already started"}.`;
+}
+
+/**
+ * Whether the simulator pays someone's Social Security from the first year: it
+ * does once they have reached their start age, however long ago that was.
+ */
+export function receivesSocialSecurity(age: number, startAge: number): boolean {
+  return startAge <= age;
+}
+
+/** A start age the API takes (62 to 70) that pays someone of 62 or older from the first year. */
+export function startAgeIfReceiving(age: number): number {
+  return Math.min(SS_MAX_CLAIMING_AGE, Math.max(SS_MIN_CLAIMING_AGE, age));
+}
+
+/** Where to begin for someone who isn't receiving yet: 67, or next year if that has passed. */
+export function startAgeIfNotReceiving(age: number): number {
+  return Math.min(SS_MAX_CLAIMING_AGE, Math.max(DEFAULT_PARAMS.social_security_start_age, age + 1));
+}
+
+/**
+ * Links and saved scenarios can hold a start age that the API refuses. One over
+ * 70 is what the page used to set for someone older who already received it, and
+ * 70 pays the same person the same benefit. A part of a year goes to the nearest
+ * whole one. One under 62 is left alone, for validateSimulationInput to ask about.
+ */
+export function withValidStartAge<T extends { social_security_start_age: number }>(person: T): T {
+  const startAge = Math.min(SS_MAX_CLAIMING_AGE, Math.round(person.social_security_start_age));
+  return startAge === person.social_security_start_age ? person : { ...person, social_security_start_age: startAge };
+}
+
+/** "first year" or "first 15 years" */
+export function firstYears(years: number): string {
+  return years === 1 ? "first year" : `first ${years} years`;
+}
+
+/** When an annuity pays, within the plan's years. "You" are the primary person. */
+export function describeAnnuityPayments(type: AnnuityInput["annuity_type"], guaranteedYears: number): string {
+  if (type === "fixed_period") {
+    return `This annuity pays for the ${firstYears(guaranteedYears)} of your plan, whether or not you're alive.`;
+  }
+  if (guaranteedYears === 0) return "This annuity pays while you're alive, and guarantees nothing after that.";
+  return `This annuity pays while you're alive. If you die in the ${firstYears(guaranteedYears)} of your plan, it still pays until that time is up, and we count those payments.`;
 }
 
 export function getWithdrawalRateContext(rate: number): { warning: boolean; message: string } {
@@ -542,6 +599,41 @@ export function buildUrlParams(params: SimulationInput, spouse?: SpouseInput): s
 // ============================================
 
 /**
+ * Change one input. A spouse and a joint return go together, so changing
+ * either changes the other.
+ */
+export function withParam<K extends keyof SimulationInput>(
+  params: SimulationInput,
+  key: K,
+  value: SimulationInput[K],
+): SimulationInput {
+  const next = { ...params, [key]: value };
+  if (key === "filing_status") {
+    next.has_spouse = next.filing_status === "married_filing_jointly";
+  } else if (key === "has_spouse" && !next.has_spouse) {
+    if (next.filing_status === "married_filing_jointly") next.filing_status = "single";
+  }
+  return fileJointlyWithSpouse(next);
+}
+
+/**
+ * Someone with a spouse files jointly, as the API assumes. Older links and saved
+ * scenarios can say otherwise. One that files jointly without a spouse is left
+ * alone, for validateFilingStatus to ask about.
+ */
+export function fileJointlyWithSpouse(params: SimulationInput): SimulationInput {
+  return params.has_spouse ? { ...params, filing_status: "married_filing_jointly" } : params;
+}
+
+/**
+ * A life-only annuity has no guarantee, so the form hides its years. What was
+ * typed there before must not reach the API, which checks it all the same.
+ */
+function annuityToSend(annuity: AnnuityInput): AnnuityInput {
+  return annuity.annuity_type === "life_only" ? { ...annuity, guarantee_years: 0 } : annuity;
+}
+
+/**
  * Build the full simulation parameters object from the UI state,
  * merging in spouse, annuity, holdings, and withdrawal strategy as needed.
  *
@@ -559,7 +651,7 @@ export function buildFullParams(
   return {
     ...params,
     spouse: params.has_spouse ? spouse : undefined,
-    annuity: params.has_annuity ? annuity : undefined,
+    annuity: params.has_annuity ? annuityToSend(annuity) : undefined,
     holdings: hasDetailedHoldings ? holdings : undefined,
     initial_capital: hasDetailedHoldings ? undefined : params.initial_capital,
     withdrawal_strategy: hasDetailedHoldings ? withdrawalStrategy : undefined,

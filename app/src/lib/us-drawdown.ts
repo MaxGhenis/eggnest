@@ -903,6 +903,46 @@ export const OLDEST_BIRTH_YEAR = 1906;
 /** 65 at the end of 2026, the youngest the calculator covers. */
 export const YOUNGEST_BIRTH_YEAR = 1961;
 const LARGEST_AMOUNT = 100_000_000;
+/** The API's limit on a year's income with the draw (models.py MAX_ANNUAL_AMOUNT). */
+const LARGEST_INCOME = 25_000_000;
+
+/**
+ * Whole cents as the API rounds them (money.py): half a cent up, on the decimal
+ * the number prints as. `pennies` multiplies first, so it can round the product
+ * of a sale and its gain the other way.
+ */
+function centsAsApi(value: number): number {
+  if (value < 0.001) return 0; // Such a number can print as 1e-7.
+  const [dollars, decimals = ""] = String(value).split(".");
+  const cents = Number(dollars) * 100 + Number(`${decimals}00`.slice(0, 2));
+  return cents + (Number(decimals[2] ?? 0) >= 5 ? 1 : 0);
+}
+
+/**
+ * The year's income as the API's limit counts it, in whole cents: all of a
+ * retirement account's draw, the gain on a sale, none of a cash draw
+ * (models_us_drawdown.py _income_cents).
+ */
+function incomePennies(inputs: USDrawdownYearInput): number {
+  const { draw_source: source, draw_amount: draw } = inputs;
+  const counted =
+    source === "cash" ? 0 : source === "taxable" ? draw * inputs.taxable_gain_share : draw;
+  const people = inputs.spouse ? [inputs.you, inputs.spouse] : [inputs.you];
+  return [
+    inputs.taxable_interest,
+    inputs.tax_exempt_interest,
+    inputs.dividends,
+    counted,
+    ...people.flatMap((person) => [
+      person.social_security,
+      person.pension_income,
+      person.government_pension_income,
+      person.earnings,
+      person.other_traditional_withdrawals,
+      person.roth_conversion,
+    ]),
+  ].reduce((sum, amount) => sum + centsAsApi(amount), 0);
+}
 
 /** What stops the calculation running, in words someone can act on. */
 export function inputProblem(inputs: USDrawdownYearInput): string | null {
@@ -939,6 +979,9 @@ export function inputProblem(inputs: USDrawdownYearInput): string | null {
     if (taken > pennies(person.traditional_balance)) {
       return `${whose === "your" ? "Your" : "Your spouse’s"} other traditional withdrawals and Roth conversion add up to more than ${whose === "your" ? "your" : "their"} traditional balance. Enter a balance that covers them.`;
     }
+  }
+  if (incomePennies(inputs) > pennies(LARGEST_INCOME)) {
+    return "We can’t work out a year with more than $25 million of income, counting withdrawals, Roth conversions and the draw. Enter less.";
   }
   return null;
 }
@@ -997,10 +1040,11 @@ export const PENSION_LABEL = "Pensions and annuities";
 /**
  * What the government pension field takes in states whose exemption isn't for
  * federal pensions and the state's own. PolicyEngine-US exempts what this field
- * holds, up to any limit, and taxes the ordinary field, so each hint asks for
- * the pensions the state's law exempts:
+ * holds, up to any limit, and taxes the ordinary field (except in Alabama), so
+ * each hint asks for the pensions the state's law exempts:
  * - Alabama: defined benefit plans, private ones too (Ala. Admin. Code
- *   810-3-19-.04(1)).
+ *   810-3-19-.04(1)). PolicyEngine-US exempts the ordinary field as well, which
+ *   the API's caveat says.
  * - Idaho: Idaho Code 63-3022A(1). FERS doesn't qualify, nor a
  *   PERSI pension except a police officer's (subsection (1)(a)(iii)(2), (3)).
  * - Massachusetts: M.G.L. c. 62 s. 2(a)(2)(E), and DOR's page on out-of-state

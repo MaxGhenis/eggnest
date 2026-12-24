@@ -21,6 +21,8 @@ from eggnest.models_us_drawdown import USDrawdownPerson
 from eggnest.rmd import calculate_rmd, get_rmd_factor, rmd_start_age
 from eggnest.simulation import MonteCarloSimulator
 
+from .stand_in_taxes import no_tax
+
 START_AGES = [(1951, 73), (1958, 73), (1959, 73), (1960, 75), (1961, 75)]
 
 
@@ -100,10 +102,7 @@ def simulate(monkeypatch, *, start_year, primary_dies_after=None, **inputs):
     for holding in simulator.tracker.holdings:
         holding.price_growth = np.zeros((100, years))
         holding.div_yields = np.zeros((100, years))
-    simulator.tax_calc.calculate_batch_taxes = lambda capital_gains_array, **_: {
-        key: np.zeros_like(capital_gains_array)
-        for key in ("total_tax", "federal_income_tax", "state_income_tax")
-    }
+    simulator.tax_calc.calculate_batch_taxes = no_tax
     withdraw = simulator.tracker.withdraw
     shares = []
 
@@ -217,6 +216,16 @@ class TestStatedRule:
         rule = self._rule(monkeypatch, current_age=68, spouse=SpouseInput(age=60))
         assert "born in 1958 and starts at 73" in rule
         assert "the spouse counts" not in rule
+
+    def test_gives_no_age_to_someone_past_it(self, monkeypatch):
+        # Born in 1946 and 1950. Earlier law set their ages, not 73.
+        rule = self._rule(
+            monkeypatch, current_age=80, has_spouse=True, spouse=SpouseInput(age=76)
+        )
+        assert "the primary counts as born in 1946 and has already started" in rule
+        assert "the spouse counts as born in 1950 and has already started" in rule
+        assert "73 for people born from 1951 through 1959" in rule
+        assert "born before 1960" not in rule
 
     def test_sources_say_1959_rests_on_a_proposed_rule(self):
         notes = {source.name: source.notes for source in _sources()}

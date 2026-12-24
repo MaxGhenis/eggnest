@@ -165,7 +165,13 @@ class TestHoldingsTracker:
             n_simulations=100,
             n_years=30,
         )
-        assert len(tracker.holdings) == 3
+        # The three, and an empty taxable VT holding for surplus RMDs.
+        assert [(h.account_type, h.fund) for h in tracker.holdings] == [
+            ("roth_ira", "sp500"),
+            ("taxable", "bnd"),
+            ("taxable", "vt"),
+            ("traditional_401k", "vt"),
+        ]
         # All simulations start with same balances
         assert np.all(tracker.total_balance == 450_000)
 

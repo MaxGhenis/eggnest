@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .money import SimulatedAmount
 
 UKAccountType = Literal["isa", "sipp", "gia"]
 UKReturnSource = Literal[
@@ -33,6 +35,8 @@ UKRegion = Literal[
 class UKSimulationInput(BaseModel):
     """Input parameters for a UK retirement simulation."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     # Demographics
     current_age: int = Field(ge=18, le=100)
     max_age: int = Field(ge=25, le=120)
@@ -40,17 +44,16 @@ class UKSimulationInput(BaseModel):
     region: UKRegion = "London"
 
     # Accounts (GBP)
-    isa_balance: float = Field(ge=0.0, default=0.0)
-    sipp_balance: float = Field(ge=0.0, default=0.0)
-    gia_balance: float = Field(ge=0.0, default=0.0)
+    isa_balance: SimulatedAmount = Field(default=0.0)
+    sipp_balance: SimulatedAmount = Field(default=0.0)
+    gia_balance: SimulatedAmount = Field(default=0.0)
 
     # Spending
-    annual_spending: float = Field(ge=0.0)
+    annual_spending: SimulatedAmount
     spending_mode: Literal["real", "nominal"] = "real"
 
     # Income sources (annual, GBP)
-    state_pension_annual: float = Field(
-        ge=0.0,
+    state_pension_annual: SimulatedAmount = Field(
         default=12547.60,
         description=(
             "Annual State Pension. Default: the full new State Pension for "
@@ -58,8 +61,7 @@ class UKSimulationInput(BaseModel):
         ),
     )
     state_pension_start_age: int = Field(ge=55, le=75, default=67)
-    employment_income: float = Field(
-        ge=0.0,
+    employment_income: SimulatedAmount = Field(
         default=0.0,
         description=(
             "Gross employment earnings. If earnings_model='stochastic', this "
@@ -156,7 +158,7 @@ class UKSimulationInput(BaseModel):
 
     # Monte Carlo controls
     n_simulations: int = Field(ge=100, le=50000, default=5000)
-    random_seed: int = Field(default=42)
+    random_seed: int = Field(ge=0, default=42)
     include_mortality: bool = True
 
     @model_validator(mode="after")
@@ -179,8 +181,8 @@ class UKYearBreakdown(BaseModel):
     portfolio_start: float
     portfolio_end: float
     spending_target: float
-    # Net income plus gross account withdrawals: the cash available before
-    # contributions.
+    # Net income plus gross account withdrawals, less cash_set_aside and plus
+    # cash_used: the cash available before contributions.
     total_income: float
     # Employment income, State Pension and GIA dividends less income tax and
     # employee NI (including tax on SIPP draws). Benefits are not modeled.
@@ -194,11 +196,16 @@ class UKYearBreakdown(BaseModel):
     # £1 of unmet spending (the denominator includes paths that have died).
     shortfall_share: float = 0.0
     # Share of all simulated paths that are alive this year with unmet
-    # spending while their SIPP held money they could not draw before
-    # Minimum Pension Age.
+    # spending while their SIPP held money they were under the Minimum Pension
+    # Age to draw (55, or 57 from 6 April 2028).
     sipp_locked_shortfall_share: float = 0.0
     # GIA dividends not needed for spending, reinvested in the GIA.
     reinvested_dividends: float = 0.0
+    # Part of the SIPP draw at 55, after tax, held as cash for the year at 56,
+    # when the rise in the Minimum Pension Age shuts the SIPP again.
+    cash_set_aside: float = 0.0
+    # That cash, spent this year.
+    cash_used: float = 0.0
     total_tax: float
     inflation_rate: float
     portfolio_return: float
@@ -301,14 +308,34 @@ class UKSimulationResult(BaseModel):
         default=0.0,
         description=(
             "Share of paths with a year, while alive, of unmet spending while "
-            "their SIPP held money they could not draw before Minimum Pension "
-            "Age. These paths also count as failures in success_rate."
+            "their SIPP held money they were under the Minimum Pension Age to "
+            "draw (55, or 57 from 6 April 2028). These paths also count as "
+            "failures in success_rate."
         ),
     )
     median_final_value: float
-    median_final_value_real: float
+    median_final_value_real: float = Field(
+        description=(
+            "Median of each path's final portfolio in today's money, at that "
+            "path's own inflation."
+        )
+    )
+    lifetime_tax_median: float | None = Field(
+        default=None,
+        description=(
+            "Median of each path's income tax and National Insurance, added up "
+            "over the years that the person is alive, in cash terms. With "
+            "include_mortality off, that is every year to max_age. Null only in "
+            "a result saved by a release without this field."
+        ),
+    )
     percentiles: dict[str, float]
-    percentiles_real: dict[str, float]
+    percentiles_real: dict[str, float] = Field(
+        description=(
+            "Percentiles of each path's final portfolio in today's money, at "
+            "that path's own inflation."
+        )
+    )
     percentile_paths: dict[str, list[float]]
     tax_percentile_paths: dict[str, list[float]] = {}
     earnings_percentile_paths: dict[str, list[float]] = {}

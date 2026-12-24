@@ -224,7 +224,7 @@ export default function HomePage() {
                 </svg>
               ),
               title: "Annuity comparison",
-              desc: "Compare guaranteed income cash flows and portfolio withdrawals under the same assumptions.",
+              desc: "Compare what an annuity pays with what a portfolio pays out, under the same assumptions.",
             },
           ].map(({ icon, title, desc }) => (
             <div

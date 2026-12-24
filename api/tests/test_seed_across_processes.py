@@ -22,9 +22,9 @@ import numpy as np
 class NoTax:
     def __init__(self, state):
         pass
-    def calculate_batch_taxes(self, capital_gains_array, **others):
-        zeros = np.zeros_like(capital_gains_array)
-        names = ("total_tax", "federal_income_tax", "state_income_tax")
+    def calculate_batch_taxes(self, households):
+        zeros = np.zeros(len(households.alive))
+        names = ("total_tax", "federal_income_tax", "state_income_tax", "payroll_tax")
         return {name: zeros for name in names}
 
 sys.modules["eggnest.tax"] = types.SimpleNamespace(TaxCalculator=NoTax)

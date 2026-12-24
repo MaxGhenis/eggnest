@@ -1,13 +1,16 @@
 """Pydantic models for API requests and responses."""
 
 import math
+from decimal import Decimal
 from itertools import pairwise
 from typing import Annotated, Any, Literal
 
 from pydantic import (
     AfterValidator,
     BaseModel,
+    ConfigDict,
     Field,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -15,6 +18,7 @@ from pydantic import (
 from eggnest.citations import Citation
 from eggnest.constants import STATE_FIPS
 from eggnest.earnings_grid import earnings_grid_values
+from eggnest.money import SimulatedAmount
 
 # Account types for tax treatment
 AccountType = Literal[
@@ -36,32 +40,38 @@ WithdrawalStrategy = Literal[
 class Holding(BaseModel):
     """A single holding in the portfolio."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     account_type: AccountType = Field(
         ..., description="Type of account (determines tax treatment)"
     )
     fund: FundType = Field(..., description="Fund/index this holding is invested in")
-    balance: float = Field(..., ge=0, description="Current balance in this holding")
+    balance: SimulatedAmount = Field(
+        ..., ge=0, description="Current balance in this holding"
+    )
 
 
 class SpouseInput(BaseModel):
     """Spouse details for joint simulation."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     age: int = Field(..., ge=18, le=100, description="Spouse's current age")
     gender: Literal["male", "female"] = Field(
         default="female", description="Spouse's gender for mortality"
     )
-    social_security_monthly: float = Field(
+    social_security_monthly: SimulatedAmount = Field(
         default=0, ge=0, description="Spouse's monthly Social Security"
     )
     social_security_start_age: int = Field(
         default=67, ge=62, le=70, description="Age when spouse starts Social Security"
     )
-    pension_annual: float = Field(
+    pension_annual: SimulatedAmount = Field(
         default=0,
         ge=0,
         description="Spouse's annual pension, taxed in full as a private pension",
     )
-    employment_income: float = Field(
+    employment_income: SimulatedAmount = Field(
         default=0, ge=0, description="Spouse's annual employment income"
     )
     employment_growth_rate: float = Field(
@@ -72,10 +82,15 @@ class SpouseInput(BaseModel):
     )
 
 
+AnnuityType = Literal["life_with_guarantee", "fixed_period", "life_only"]
+
+
 class AnnuityInput(BaseModel):
     """Annuity parameters."""
 
-    monthly_payment: float = Field(
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    monthly_payment: SimulatedAmount = Field(
         ...,
         gt=0,
         description=(
@@ -83,16 +98,43 @@ class AnnuityInput(BaseModel):
             "inside a traditional IRA or 401(k)"
         ),
     )
-    annuity_type: Literal["life_with_guarantee", "fixed_period", "life_only"] = Field(
-        default="life_with_guarantee", description="Type of annuity"
+    annuity_type: AnnuityType = Field(
+        default="life_with_guarantee",
+        description=(
+            "life_with_guarantee pays while the primary person lives, and until "
+            "its guarantee ends. life_only pays while they live. fixed_period "
+            "pays for a set number of years"
+        ),
     )
     guarantee_years: int = Field(
-        default=15, ge=0, le=30, description="Guarantee period in years"
+        default=15,
+        ge=0,
+        le=30,
+        description=(
+            "How many years are guaranteed, dead or alive. A fixed period pays "
+            "for this long, so it needs at least 1. life_only has no guarantee "
+            "and ignores it"
+        ),
     )
+
+    @field_validator("guarantee_years")
+    @classmethod
+    def _a_fixed_period_has_a_length(cls, years: int, info: ValidationInfo) -> int:
+        """A check on this field, so that the error names it."""
+        if years < 1 and info.data.get("annuity_type") == "fixed_period":
+            raise ValueError("A fixed period needs at least 1 year")
+        return years
+
+    @property
+    def guaranteed_years(self) -> int:
+        """The years it pays whether or not anyone is alive."""
+        return 0 if self.annuity_type == "life_only" else self.guarantee_years
 
 
 class SimulationInput(BaseModel):
     """Input parameters for a retirement simulation."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     # Holdings-based portfolio (preferred)
     holdings: list[Holding] | None = Field(
@@ -105,7 +147,7 @@ class SimulationInput(BaseModel):
     )
 
     # Legacy: simple portfolio (for backward compatibility)
-    initial_capital: float | None = Field(
+    initial_capital: SimulatedAmount | None = Field(
         default=None,
         ge=0,
         description=(
@@ -113,10 +155,10 @@ class SimulationInput(BaseModel):
             "instead)"
         ),
     )
-    annual_spending: float = Field(
+    annual_spending: SimulatedAmount = Field(
         ..., gt=0, description="Desired annual spending need (in today's dollars)"
     )
-    home_value: float = Field(
+    home_value: SimulatedAmount = Field(
         default=0,
         ge=0,
         description="Home equity value (not included in portfolio, for net worth display)",
@@ -130,13 +172,13 @@ class SimulationInput(BaseModel):
     )
 
     # Income sources
-    social_security_monthly: float = Field(
+    social_security_monthly: SimulatedAmount = Field(
         default=0, ge=0, description="Monthly Social Security benefits"
     )
     social_security_start_age: int = Field(
         default=67, ge=62, le=70, description="Age when Social Security starts"
     )
-    pension_annual: float = Field(
+    pension_annual: SimulatedAmount = Field(
         default=0,
         ge=0,
         description=(
@@ -144,7 +186,7 @@ class SimulationInput(BaseModel):
             "pension"
         ),
     )
-    employment_income: float = Field(
+    employment_income: SimulatedAmount = Field(
         default=0, ge=0, description="Annual employment income (pre-retirement)"
     )
     employment_growth_rate: float = Field(
@@ -157,7 +199,16 @@ class SimulationInput(BaseModel):
     # Tax settings
     state: str = Field(default="CA", description="Two-letter state code")
     filing_status: Literal["single", "married_filing_jointly", "head_of_household"] = (
-        Field(default="single", description="Tax filing status")
+        Field(
+            default="single",
+            description=(
+                "Tax filing status. Someone with a spouse files jointly through "
+                "the year of the first death, then the survivor files as single, "
+                "so 'single' with a spouse becomes 'married_filing_jointly'. "
+                "Filing jointly needs the spouse's details, and "
+                "'head_of_household' is only for someone without a spouse."
+            ),
+        )
     )
 
     # Spouse (optional)
@@ -198,7 +249,11 @@ class SimulationInput(BaseModel):
     return_model: Literal["bootstrap", "block_bootstrap", "historical", "normal"] = (
         Field(
             default="bootstrap",
-            description="Return generation method: bootstrap (default), block_bootstrap, historical, or normal",
+            description=(
+                "Return generation method: bootstrap (default), block_bootstrap, "
+                "historical, or normal. With a list of holdings, only the two "
+                "bootstraps are available, and the other two run bootstrap"
+            ),
         )
     )
 
@@ -207,10 +262,15 @@ class SimulationInput(BaseModel):
     # when return_model="normal"; historical models use historical series.
     expected_return: float = Field(
         default=0.07,
+        ge=-1.0,
+        le=0.5,
         description="Expected nominal annual total return (only for normal model)",
     )
     return_volatility: float = Field(
-        default=0.16, description="Annual return volatility (only for normal model)"
+        default=0.16,
+        ge=0.0,
+        le=1.0,
+        description="Annual return volatility (only for normal model)",
     )
     dividend_yield: float = Field(
         default=0.02,
@@ -260,13 +320,35 @@ class SimulationInput(BaseModel):
             raise ValueError("spouse is required when has_spouse is true")
         if self.has_annuity and self.annuity is None:
             raise ValueError("annuity is required when has_annuity is true")
+        self._match_filing_status_to_spouse()
         return self
+
+    def _match_filing_status_to_spouse(self) -> None:
+        """Refuse a filing status that the household can't use.
+
+        "single" is the default, so with a spouse it means that nobody chose a
+        status, as in the household calculator. The input then says jointly,
+        and so does everything that reports the input back.
+        """
+        if self.has_spouse and self.filing_status == "single":
+            self.filing_status = "married_filing_jointly"
+        if self.has_spouse and self.filing_status == "head_of_household":
+            raise ValueError(
+                "Someone with a spouse can't file as head of household here. Use "
+                "married_filing_jointly, or leave the spouse out"
+            )
+        if not self.has_spouse and self.filing_status == "married_filing_jointly":
+            raise ValueError(
+                "Filing jointly needs a spouse. Set has_spouse to true and give "
+                "the spouse's details, or choose another filing status"
+            )
 
     @property
     def total_capital(self) -> float:
         """Get total portfolio value from holdings or initial_capital."""
         if self.holdings:
-            return sum(h.balance for h in self.holdings)
+            # Adding decimals gives one total in any order and however split.
+            return float(sum(Decimal(str(h.balance)) for h in self.holdings))
         return self.initial_capital or 0
 
     @property
@@ -327,7 +409,11 @@ class YearBreakdown(BaseModel):
         default=0, description="Annuity payments while anyone in the household is alive"
     )
     total_income: float = Field(
-        ..., description="Total income for the year, before portfolio withdrawals"
+        ...,
+        description=(
+            "Median of each path's own income for the year, before portfolio "
+            "withdrawals. The medians above need not add up to it"
+        ),
     )
 
     # Withdrawals and taxes
@@ -339,13 +425,37 @@ class YearBreakdown(BaseModel):
             "back into the portfolio. Income and withdrawal count them too."
         ),
     )
-    federal_tax: float = Field(default=0, description="Federal income tax")
-    state_tax: float = Field(default=0, description="State income tax")
-    total_tax: float = Field(..., description="Total taxes paid")
+    federal_tax: float = Field(
+        default=0,
+        description=(
+            "Federal income tax, below zero when refundable credits exceed it. "
+            "All three taxes are zero when credits exceed their sum."
+        ),
+    )
+    state_tax: float = Field(
+        default=0,
+        description="State income tax, below zero when refundable credits exceed it",
+    )
+    payroll_tax: float | None = Field(
+        default=None,
+        description=(
+            "Payroll taxes that employees pay on their own wages: Social "
+            "Security, Medicare and state programs. Null only in a result saved "
+            "by a release that left them out of total_tax."
+        ),
+    )
+    total_tax: float = Field(
+        ...,
+        description=(
+            "Federal and state income tax plus payroll tax, or zero if credits "
+            "exceed them"
+        ),
+    )
     effective_tax_rate: float = Field(
         default=0,
         description=(
-            "Median of each path's total tax as a share of its income plus "
+            "Median of each path's total tax, payroll tax included, as a share "
+            "of its income plus "
             "withdrawals; 0 on a path with neither"
         ),
     )
@@ -363,6 +473,14 @@ class YearBreakdown(BaseModel):
 class SimulationResult(BaseModel):
     """Results from a retirement simulation."""
 
+    return_model: str | None = Field(
+        default=None,
+        description=(
+            "The return model this ran. A plan with money in a list of holdings "
+            "runs the bootstrap when it asks for historical or normal. Null only "
+            "in a result saved by a release without this field."
+        ),
+    )
     success_rate: float = Field(
         ..., description="Probability of not running out of money"
     )
@@ -380,7 +498,8 @@ class SimulationResult(BaseModel):
     total_taxes_median: float = Field(
         ...,
         description=(
-            "Median total taxes paid while alive, including tax on other income "
+            "Median total income and payroll taxes paid while alive, including "
+            "tax on other income "
             "after the portfolio runs out"
         ),
     )
@@ -402,7 +521,8 @@ class SimulationResult(BaseModel):
             "Median of each path's total put back into the portfolio: taxable "
             "dividends and required withdrawals beyond spending, before tax. "
             "Tax on them is in total taxes, and they are taxed again when "
-            "withdrawn, because the simulator doesn't track cost basis. "
+            "withdrawn for spending, because the simulator doesn't track cost "
+            "basis. "
             "Null only in a result saved by a release without this field."
         ),
     )
@@ -483,37 +603,99 @@ class SimulationJobStatus(BaseModel):
 
 
 class AnnuityComparison(BaseModel):
-    """Input for comparing simulation to an annuity."""
+    """Input for comparing a portfolio with an annuity."""
 
     simulation_input: SimulationInput = Field(
         ...,
         description=(
-            "The plan. If it has an annuity, that is taken to be the one being "
-            "compared, and the portfolio's side leaves it out."
+            "The plan, with the annuity to compare. The annuity's side takes its "
+            "payment, type and years from here, and the portfolio's side leaves "
+            "it out."
         ),
     )
-    annuity_monthly_payment: float = Field(
-        ..., gt=0, description="Monthly annuity payment"
+    annuity_monthly_payment: SimulatedAmount | None = Field(
+        default=None,
+        gt=0,
+        json_schema_extra={"deprecated": True},
+        description=(
+            "No longer needed: the plan's annuity says it. A different figure "
+            "from the plan's is refused"
+        ),
     )
-    annuity_guarantee_years: int = Field(
-        default=20, ge=1, le=40, description="Annuity guarantee period"
+    annuity_guarantee_years: int | None = Field(
+        default=None,
+        json_schema_extra={"deprecated": True},
+        description=(
+            "No longer needed: the plan's annuity says it. A different figure "
+            "from the plan's is refused"
+        ),
     )
+
+    @model_validator(mode="after")
+    def _use_the_plans_annuity(self) -> "AnnuityComparison":
+        """There is one annuity: the plan's. The old fields may only repeat it."""
+        plan = self.simulation_input
+        if not plan.has_annuity or plan.annuity is None:
+            raise ValueError(
+                "simulation_input needs the annuity to compare: set has_annuity "
+                "and annuity"
+            )
+        for sent, planned, name in (
+            (
+                self.annuity_monthly_payment,
+                plan.annuity.monthly_payment,
+                "annuity_monthly_payment",
+            ),
+            (
+                self.annuity_guarantee_years,
+                plan.annuity.guarantee_years,
+                "annuity_guarantee_years",
+            ),
+        ):
+            if sent is not None and sent != planned:
+                raise ValueError(
+                    f"{name} is {sent}, but the plan's annuity says {planned}. "
+                    f"Leave {name} out"
+                )
+        return self
 
 
 class AnnuityComparisonResult(BaseModel):
-    """Results comparing simulation to annuity."""
+    """A portfolio's withdrawals beside what an annuity pays, path by path."""
 
     simulation_result: SimulationResult = Field(
         ..., description="The plan as entered, with its annuity if it has one"
     )
-    annuity_total_guaranteed: float = Field(
-        ..., description="Every guaranteed payment added up, before tax"
+    annuity_type: AnnuityType = Field(..., description="The plan's annuity type")
+    annuity_guaranteed_years: int = Field(
+        ...,
+        description=(
+            "Years within the plan that the annuity pays dead or alive. 0 for "
+            "life_only"
+        ),
+    )
+    annuity_total_guaranteed: float | None = Field(
+        ...,
+        description=(
+            "The payments guaranteed within the plan's years added up, before "
+            "tax. Null if the annuity guarantees none, as life_only does. "
+            "Nothing is compared with it"
+        ),
+    )
+    annuity_median_total_paid: float = Field(
+        ...,
+        description=(
+            "Median of what the annuity pays on each path within the plan's "
+            "years, before tax: while the primary person lives, and until any "
+            "guarantee ends. Guaranteed payments count after everyone has died too"
+        ),
     )
     probability_simulation_beats_annuity: float = Field(
         ...,
         description=(
             "Share of paths where withdrawals after tax, in the same plan "
-            "without its annuity, exceed the guaranteed total before tax"
+            "without its annuity, add up to more than the annuity pays before "
+            "tax on the same path"
         ),
     )
     simulation_median_total_income: float = Field(
@@ -523,7 +705,9 @@ class AnnuityComparisonResult(BaseModel):
             "facing the same markets and deaths"
         ),
     )
-    comparison_summary: str
+    comparison_summary: str = Field(
+        ..., description="The measured figures above, in words"
+    )
 
 
 class SavedSimulation(BaseModel):
@@ -584,7 +768,12 @@ class StateComparisonResult(BaseModel):
     results: list[StateResult]
     tax_savings_vs_base: dict[str, float] = Field(
         ...,
-        description="Modeled tax difference relative to base state (positive = lower modeled taxes)",
+        description=(
+            "Median across paths of the tax each path saves over its years by "
+            "living in this state instead of the base state, facing the same "
+            "markets and deaths. Positive means lower modeled taxes. It need not "
+            "equal the difference between the two states' median taxes"
+        ),
     )
 
 
@@ -711,7 +900,7 @@ class WithdrawalStrategyComparisonInput(BaseModel):
     random_seed: int | None = Field(
         default=0,
         ge=0,
-        description="Shared seed used for all strategy runs so differences reflect withdrawal order rather than different market paths. Set null to use the base input seed.",
+        description="Shared seed used for all strategy runs so differences reflect withdrawal order rather than different market paths. Set null to use the base input's seed, or one drawn for all the runs if it has none.",
     )
 
     @model_validator(mode="after")
@@ -733,8 +922,21 @@ class WithdrawalStrategyResult(BaseModel):
     median_depletion_age: int | None = None
     initial_withdrawal_rate: float
     success_rate_delta_vs_base: float
-    median_final_value_delta_vs_base: float
-    total_taxes_delta_vs_base: float
+    median_final_value_delta_vs_base: float = Field(
+        ...,
+        description=(
+            "Median across paths of each path's final value less its final value "
+            "with the base strategy. It need not equal the difference between "
+            "the two medians"
+        ),
+    )
+    total_taxes_delta_vs_base: float = Field(
+        ...,
+        description=(
+            "Median across paths of each path's total taxes less its total taxes "
+            "with the base strategy, in the same way"
+        ),
+    )
 
 
 class WithdrawalStrategyComparisonResult(BaseModel):
@@ -833,8 +1035,12 @@ class HistoricalCohortComparisonResult(BaseModel):
 # PolicyEngine holds amounts as 32-bit floats, which keep about seven digits, so
 # comparing two nearby incomes can report rounding as a tax cliff. When they are
 # at least 1/100,000 of the household's total income apart, rounding moved the
-# marginal rate by 0.6 of a percentage point at most in 192 measured cases. An
-# income just past a threshold can still fall on its wrong side.
+# marginal rate by 0.6 of a percentage point at most in 192 measured cases.
+# An income within cents of a threshold can still land on its wrong side: they
+# hold $400,000.01 as $400,000.00, where a couple loses $50 of child tax credit
+# (26 USC 24(b)(1)), and are up to $1 off at $25 million. Rounding what we send
+# can't fix that, since PolicyEngine's own sums round again, so programs.py
+# lists it as a caveat.
 # Eggnest's own marginal rate compares incomes $1,000 apart (MARGINAL_RATE_DELTA
 # in household.py), so a household's total is capped too. Above $33.5 million
 # (2**25) these floats are $4 or more apart. From $67.1 million (2**26) of capital
@@ -877,7 +1083,10 @@ class PersonInput(BaseModel):
     social_security: AnnualAmount = Field(
         default=0, description="Annual Social Security benefits"
     )
-    pension_income: AnnualAmount = Field(default=0, description="Annual pension income")
+    pension_income: AnnualAmount = Field(
+        default=0,
+        description="Annual pension income, taxed in full as a private pension",
+    )
     investment_income: AnnualAmount = Field(
         default=0, description="Annual investment income (dividends, interest)"
     )
@@ -906,6 +1115,20 @@ class PersonInput(BaseModel):
             + self.capital_gains
         )
 
+    @model_validator(mode="after")
+    def validate_roles(self) -> "PersonInput":
+        """The head, the spouse and a dependent are different people."""
+        roles = (
+            self.is_tax_unit_head,
+            self.is_tax_unit_spouse,
+            self.is_tax_unit_dependent,
+        )
+        if sum(roles) > 1:
+            raise ValueError(
+                "a person can be only one of tax unit head, spouse and dependent"
+            )
+        return self
+
     def model_post_init(self, __context) -> None:
         """Auto-set dependent status for children under 19."""
         if self.age < 19 and not self.is_tax_unit_head and not self.is_tax_unit_spouse:
@@ -918,15 +1141,25 @@ def _with_head(people: list[PersonInput]) -> list[PersonInput]:
     The first who is neither a dependent nor a spouse; failing that, the first
     spouse. If everyone is a dependent, as everyone under 19 is by default, the
     oldest, then the one who earns most, then the one with most income: an
-    18-year-old, not their baby.
+    18-year-old, not their baby. Dependents still tied go by most wages, then
+    most of each other kind of income, so only identical people go by the order
+    they are listed in.
     """
 
-    def order(i: int) -> tuple[bool, bool, int, float, float]:
+    def order(i: int) -> tuple[bool, bool, tuple[float, ...]]:
         person = people[i]
         if not person.is_tax_unit_dependent:
-            return (False, person.is_tax_unit_spouse, 0, 0, 0)
-        earnings = person.employment_income + person.self_employment_income
-        return (True, False, -person.age, -earnings, -person.total_income)
+            return (False, person.is_tax_unit_spouse, ())
+        ranking = (
+            person.age,
+            person.employment_income + person.self_employment_income,
+            person.total_income,
+            person.employment_income,
+            person.social_security,
+            person.pension_income,
+            person.investment_income,
+        )
+        return (True, False, tuple(-value for value in ranking))
 
     index = min(range(len(people)), key=order)
     head = people[index].model_copy(

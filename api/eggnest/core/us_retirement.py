@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from eggnest import __version__
+from eggnest.holdings import return_model_used
 from eggnest.models import SimulationInput, SimulationResult
 from eggnest.rmd import rmd_start_age
 from eggnest.simulation import START_YEAR, MonteCarloSimulator
@@ -101,12 +102,13 @@ def _normalize_scenario(
 
 
 def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
+    return_model = return_model_used(inputs)
     assumptions: dict[str, Any] = {
         "currency": "USD",
         "simulation_start_year": START_YEAR,
         "state": inputs.state,
         "filing_status": inputs.filing_status,
-        "return_model": inputs.return_model,
+        "return_model": return_model,
         "stock_allocation": inputs.stock_allocation,
         "stock_index": inputs.stock_index,
         "bond_index": inputs.bond_index,
@@ -126,6 +128,22 @@ def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
             "estates freeze at their value at death and depletion only "
             "counts while the household is alive."
         ),
+        "filing_policy": (
+            "Someone with a spouse files jointly through the year of the first "
+            "death, and the survivor files as single from the next year, the "
+            "first without the dead person's income. Anyone else files as "
+            "entered."
+        ),
+        "taxes_counted": (
+            "Federal and state income tax after refundable credits, plus the "
+            "payroll taxes employees pay on their own wages. Credits beyond the "
+            "year's total are not paid out."
+        ),
+        "income_owner_policy": (
+            "Wages, pensions and Social Security belong to each person. "
+            "Withdrawals, dividends, gains and annuity payments count as the "
+            "primary's while alive, then the survivor's."
+        ),
         "tax_year_policy": (
             "Each simulated year is passed to PolicyEngine-US as a calendar year; "
             "availability and extrapolation are governed by the installed "
@@ -133,7 +151,8 @@ def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
         ),
         "account_rules": {
             "traditional_accounts": (
-                "Withdrawals and RMDs are modeled as ordinary income; "
+                "Withdrawals for spending and RMDs are modeled as IRA or workplace plan "
+                "distributions, by each account's balance; "
                 f"{_rmd_age_rule(inputs)} "
                 "dividends reinvest untaxed inside the account."
             ),
@@ -142,18 +161,23 @@ def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
                 "untaxed inside the account."
             ),
             "taxable_accounts": (
-                "Realized taxable-account withdrawals are modeled as capital "
-                "gains; dividends are distributed as taxable cash income."
+                "Withdrawals for spending are modeled as capital gains in full; "
+                "dividends are distributed as taxable cash income, qualified "
+                "from stock funds and ordinary from bond funds."
+            ),
+            "withdrawals_for_tax": (
+                "The extra withdrawal that pays the year's tax, from any "
+                "account, is not taxed."
             ),
             "unspent_portfolio_income": (
                 "Taxable dividends and RMDs beyond spending are taxed and put "
                 "back into the portfolio. With no cost basis tracked, they are "
-                "taxed again when withdrawn. Other income beyond spending pays "
+                "taxed again when withdrawn for spending. Other income beyond spending pays "
                 "tax before the portfolio does, and what is left is not saved."
             ),
         },
     }
-    if inputs.return_model == "normal":
+    if return_model == "normal":
         assumptions["normal_return_model"] = {
             "expected_return": inputs.expected_return,
             "return_volatility": inputs.return_volatility,
@@ -164,19 +188,22 @@ def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
 
 def _rmd_age_rule(inputs: SimulationInput) -> str:
     """When this household's required withdrawals start, and whose age counts."""
-    primary = START_YEAR - inputs.current_age
+
+    def starts(who: str, age: int) -> str:
+        birth_year = START_YEAR - age
+        start_age = rmd_start_age(birth_year)
+        # Earlier law set other ages, so don't say when anyone already started.
+        when = "has already started" if age >= start_age else f"starts at {start_age}"
+        return f"the {who} counts as born in {birth_year} and {when}"
+
     rule = (
-        "RMDs start at 73 for people born before 1960 and at 75 for people born "
-        "in 1960 or later. Birth year is the start year minus the current age, "
-        f"so the primary counts as born in {primary} and starts at "
-        f"{rmd_start_age(primary)}"
+        "RMDs start at 73 for people born from 1951 through 1959 and at 75 for "
+        "people born in 1960 or later. Everyone born before 1951 has already "
+        "started. Birth year is the start year minus the current age, so "
+        f"{starts('primary', inputs.current_age)}"
     )
     if inputs.has_spouse and inputs.spouse:
-        spouse = START_YEAR - inputs.spouse.age
-        rule += (
-            f", and the spouse counts as born in {spouse} and starts at "
-            f"{rmd_start_age(spouse)}"
-        )
+        rule += f", and {starts('spouse', inputs.spouse.age)}"
     return (
         f"{rule}. RMDs follow the primary while alive, then the surviving "
         "spouse, because holdings have no owner;"
@@ -189,7 +216,7 @@ def _sources() -> list[ModelSource]:
             name="PolicyEngine US",
             url="https://github.com/PolicyEngine/policyengine-us",
             version=package_version("policyengine-us"),
-            notes="Computes federal and state income tax liabilities.",
+            notes="Computes federal and state income tax and employee payroll taxes.",
         ),
         ModelSource(
             name="PolicyEngine Core",
@@ -241,18 +268,22 @@ def _sources() -> list[ModelSource]:
 def _caveats(inputs: SimulationInput) -> list[str]:
     caveats = [
         "Educational calculator output only; not financial, tax, or legal advice.",
-        "Federal and state income taxes are modeled, but Medicare premiums, IRMAA, SNAP, SSI, and other benefits are not yet included in the US retirement simulator.",
+        "Federal and state income taxes and employee payroll taxes are modeled, but Medicare premiums, IRMAA, SNAP, SSI, and other benefits are not yet included in the US retirement simulator.",
         "Future tax years are limited by the installed PolicyEngine-US package behavior.",
     ]
     if inputs.include_mortality:
         caveats.append(
             "success_rate is mortality-adjusted: paths that avoid depletion before death or horizon count as successful."
         )
-        caveats.append(
-            "Filing status does not change after a spouse's death, and pensions are modeled without survivor continuation options."
-        )
+        caveats.append("Pensions are modeled without survivor continuation options.")
     if not inputs.holdings:
         caveats.append(
-            "Legacy single-portfolio mode treats withdrawals as taxable capital gains; holdings mode is required for account-specific traditional, Roth, and taxable treatment."
+            "Legacy single-portfolio mode treats withdrawals for spending as taxable capital gains; holdings mode is required for account-specific traditional, Roth, and taxable treatment."
+        )
+    return_model = return_model_used(inputs)
+    if return_model != inputs.return_model:
+        caveats.append(
+            f"The {inputs.return_model} return model was requested, but a list of "
+            f"holdings doesn't support it, so this ran the {return_model} model."
         )
     return caveats

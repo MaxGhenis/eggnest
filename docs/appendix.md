@@ -28,20 +28,27 @@ We use conservative estimates (7% mean) to account for potential lower future re
 
 ## B. Complete RMD Table
 
-IRS Uniform Lifetime Table (2024):
+IRS Uniform Lifetime Table, from Table III in Appendix B of Publication 590-B (2025):
 
 | Age | Factor | Age | Factor | Age | Factor |
 |-----|--------|-----|--------|-----|--------|
-| 72 | 27.4 | 82 | 18.5 | 92 | 10.2 |
-| 73 | 26.5 | 83 | 17.7 | 93 | 9.6 |
-| 74 | 25.5 | 84 | 16.8 | 94 | 9.1 |
-| 75 | 24.6 | 85 | 16.0 | 95 | 8.6 |
-| 76 | 23.7 | 86 | 15.2 | 96 | 8.1 |
-| 77 | 22.9 | 87 | 14.4 | 97 | 7.6 |
-| 78 | 22.0 | 88 | 13.7 | 98 | 7.1 |
-| 79 | 21.1 | 89 | 12.9 | 99 | 6.7 |
-| 80 | 20.2 | 90 | 12.2 | 100 | 6.3 |
-| 81 | 19.4 | 91 | 11.5 | 101+ | 5.9 |
+| 72 | 27.4 | 89 | 12.9 | 106 | 4.3 |
+| 73 | 26.5 | 90 | 12.2 | 107 | 4.1 |
+| 74 | 25.5 | 91 | 11.5 | 108 | 3.9 |
+| 75 | 24.6 | 92 | 10.8 | 109 | 3.7 |
+| 76 | 23.7 | 93 | 10.1 | 110 | 3.5 |
+| 77 | 22.9 | 94 | 9.5 | 111 | 3.4 |
+| 78 | 22.0 | 95 | 8.9 | 112 | 3.3 |
+| 79 | 21.1 | 96 | 8.4 | 113 | 3.1 |
+| 80 | 20.2 | 97 | 7.8 | 114 | 3.0 |
+| 81 | 19.4 | 98 | 7.3 | 115 | 2.9 |
+| 82 | 18.5 | 99 | 6.8 | 116 | 2.8 |
+| 83 | 17.7 | 100 | 6.4 | 117 | 2.7 |
+| 84 | 16.8 | 101 | 6.0 | 118 | 2.5 |
+| 85 | 16.0 | 102 | 5.6 | 119 | 2.3 |
+| 86 | 15.2 | 103 | 5.2 | 120 and over | 2.0 |
+| 87 | 14.4 | 104 | 4.9 |  |  |
+| 88 | 13.7 | 105 | 4.6 |  |  |
 
 ## C. Embedded Mortality Assumptions
 
@@ -61,111 +68,176 @@ For a person alive at the listed age, Eggnest assumes the following probabilitie
 
 ### PolicyEngine Integration
 
-Eggnest's US simulator uses the PolicyEngine-US `Simulation` API to calculate taxes.
-The legacy `DatasetTaxCalculator` uses `Microsimulation` with a custom `Dataset` class:
+Eggnest's US simulator uses the PolicyEngine-US `Simulation` API. For each year it builds a `HouseholdYear` (`api/eggnest/household_year.py`), with an array for each fact and a row for each path. `TaxCalculator` (`api/eggnest/tax.py`) then sends each distinct household once:
 
 ```python
-class MonteCarloDataset(Dataset):
-    """Custom dataset for batch tax calculations."""
-
-    def generate(self) -> None:
-        data = {
-            "age": {self.year: self.ages},
-            "long_term_capital_gains": {self.year: self.capital_gains},
-            "social_security": {self.year: self.social_security},
-            "employment_income": {self.year: self.employment_income},
-            "filing_status": {self.year: filing_status_values},
-            "household_state_fips": {self.year: state_codes},
-            # ... entity relationships
-        }
-        self.save_dataset(data)
+HouseholdYear(
+    year=2026,
+    alone_files_as="single",      # how one person files; two file jointly
+    alive=...,                    # (paths, people)
+    age=...,
+    wages=...,
+    social_security=...,
+    pension=...,                  # pensions and annuity payments
+    ira_withdrawals=...,
+    workplace_withdrawals=...,
+    qualified_dividends=...,
+    ordinary_dividends=...,
+    long_term_gains=...,
+)
 ```
+
+A household where everyone has died isn't sent, and pays no tax. The simulator runs PolicyEngine-US's rules unchanged, except in New York, where it takes workplace plan withdrawals out of the pension exclusion, as the drawdown calculator does.
 
 ### Income Classification
 
 | Source | PolicyEngine Variable | Tax Treatment |
 |--------|----------------------|---------------|
-| Traditional withdrawal | employment_income | Ordinary rates |
-| Taxable withdrawal | long_term_capital_gains | LTCG rates |
+| Wages | employment_income | Ordinary rates, plus payroll tax |
+| Traditional IRA withdrawal | taxable_ira_distributions | Ordinary rates, less any state relief for IRAs |
+| Traditional workplace plan withdrawal | taxable_401k_distributions | Ordinary rates, less any state relief for plans |
+| Taxable withdrawal for spending | long_term_capital_gains | Long-term gains rates, on the whole amount |
 | Roth withdrawal | (not reported) | Tax-free |
-| Social Security | social_security | Partially taxable |
+| Social Security | social_security_retirement | Partially taxable |
 | Pensions and annuity payments | taxable_private_pension_income | Ordinary rates, less any state relief for private pensions |
-| Dividends | dividend_income | Qualified rates |
+| Stock funds' dividends | qualified_dividend_income | Qualified rates |
+| Bond funds' and Treasury interest | non_qualified_dividend_income | Ordinary rates |
+
+The extra withdrawal that pays the year's tax isn't reported, from any account.
+
+### Taxes Counted
+
+| Figure | PolicyEngine Variable |
+|--------|----------------------|
+| Federal tax | income_tax (after refundable credits) |
+| State tax | state_income_tax (after refundable credits) |
+| Payroll tax | employee_payroll_tax (Social Security, Medicare and state programs) |
 
 ### Supported States
 
-All 50 US states plus DC are supported via PolicyEngine's state tax modules. States without income tax (FL, TX, WA, NV, etc.) correctly return zero state tax.
+All 50 US states plus DC are supported via PolicyEngine's state tax modules. States with no income tax, such as Florida, Texas and Nevada, return zero. Washington taxes large long-term gains and pays a credit to low earners, so its state tax can be above or below zero.
 
 ## E. Simulation Algorithm
 
-Pseudocode for the core simulation loop:
+This is what `api/eggnest/simulation.py` and `api/eggnest/holdings.py` do for a plan with a list of holdings. The code works on every path at once, and here each path has its own loop.
 
 ```
-function simulate(params, n_simulations):
-    paths = zeros(n_simulations, n_years + 1)
-    paths[:, 0] = initial_capital
+function simulate(plan):
+    # Holdings of one fund in one account type are one holding, in a fixed
+    # order. Each fund in a traditional account also gets a taxable holding,
+    # empty if the household has none.
+    holdings = merge(plan.holdings)
+    set each holding under $0.005 to $0
 
-    for sim in range(n_simulations):
-        for year in range(n_years):
-            age = current_age + year
-            calendar_year = START_YEAR + year
+    # A price return and a dividend yield for each fund, path and year. Then
+    # who is alive at the start of each year. Everyone is in year 0.
+    # If no holding has money in it, the plan runs as a single savings figure
+    # of $0 instead, in the return model it asked for.
+    price, yield = draw_returns(funds that hold money, paths, years)
+    alive = draw_deaths(people, paths, years)
 
-            # Calculate income
-            spending_need = annual_spending
-            other_income = social_security + pension + annuity + employment
-            net_need = max(0, spending_need - other_income - dividends)
+    for each path:
+        for year in 0 .. max_age - current_age - 1:
+            if nobody is alive:
+                leave every balance as it is, and go to the next year
+
+            # The primary holds the accounts while alive, then the spouse
+            holder = primary if alive, otherwise spouse
+            inflation = (1 + inflation_rate) ^ year
+
+            # 1. Income and spending
+            spending = annual_spending * inflation
+            wages = each living person's, until their retirement age
+            social_security = each living person's from their start age,
+                times inflation. Someone who outlives a spouse gets the
+                larger of the two.
+            pensions = each living person's
+            annuity = its payment, if the primary is alive (not for a
+                fixed period) or its guarantee hasn't ended
+            guaranteed = wages + social_security + pensions + annuity
+            dividends = sum of balance * yield over taxable holdings
+
+            # 2. Spending uses guaranteed income, then dividends, then
+            #    withdrawals
+            spare_income = max(0, guaranteed - spending)
             surplus_dividends = max(
-                0, dividends - max(0, spending_need - other_income))
+                0, dividends - max(0, spending - guaranteed))
+            net_need = max(0, spending - guaranteed - dividends)
 
-            # Calculate RMD if applicable
-            # (age is the surviving spouse's once the primary dies)
-            # (75 if born in 1960 or later, otherwise 73; birth_year is
-            # START_YEAR minus that person's age at the start)
-            if age >= rmd_start_age(birth_year):
-                rmd = traditional_balance / rmd_factor(age)
-                rmd = min(rmd, traditional_balance)
-
-            # Determine withdrawals by strategy
-            withdrawals = withdraw_by_strategy(
-                net_need, rmd, strategy, balances)
+            # 3. The required withdrawal. The factor is 0 before the holder's
+            #    start age, which their birth year sets:
+            #    START_YEAR - age at the start of the plan
+            rmd = traditional balance * rmd_factor(holder's age, birth year)
+            take rmd from traditional holdings, by balance
             surplus_rmd = max(0, rmd - net_need)
+            put surplus_rmd into taxable holdings of the funds that rmd came
+                out of, in proportion
 
-            # Calculate taxes using PolicyEngine
-            taxes = calculate_taxes(
-                traditional=withdrawals.traditional + rmd,
-                taxable=withdrawals.taxable,
-                dividends=dividends,
-                social_security=ss_income,
-                private_pension=pension + annuity,
-                year=calendar_year
-            )
+            # 4. The rest of what spending needs, as far as balances allow
+            spending_draw = withdraw(max(0, net_need - rmd), strategy)
 
-            # Total withdrawal including taxes
-            gross_withdrawal = withdrawals.total + taxes
+            # 5. Tax on the year's income, for whoever is alive. Two people
+            #    file jointly. PolicyEngine-US works it out.
+            tax = max(0, policyengine_tax(
+                calendar year = START_YEAR + year,
+                each person's wages, social security and pension,
+                and for the holder:
+                    private pension income      = annuity
+                    traditional withdrawals     = rmd + the traditional part
+                                                  of spending_draw, split
+                                                  into IRAs and workplace
+                                                  plans
+                    long-term gains             = the taxable part of
+                                                  spending_draw
+                    qualified dividends         = stock funds' dividends
+                    ordinary dividends          = bond funds' dividends))
 
-            # Apply returns
-            returns = sample_returns(year)
-            new_balance = (balance - gross_withdrawal + surplus_rmd) * (1 + returns)
-            new_balance += surplus_dividends
+            # 6. Spare income pays tax first, then the portfolio does. No tax
+            #    is worked out on this second withdrawal.
+            tax_need = max(0, tax - spare_income)
+            tax_draw = withdraw(tax_need, strategy)
 
-            # Apply mortality
-            if random() < mortality_prob(age, gender):
-                mark_death(sim, year)
-                break
+            # 7. Growth, on what is left
+            each taxable holding *= 1 + price
+            each other holding *= 1 + price + yield
 
-            paths[sim, year + 1] = new_balance
+            # 8. Unspent dividends join after growth, in the holdings that
+            #    paid them, and pay any tax the rest couldn't
+            add surplus_dividends to taxable holdings, by dividends paid
+            late_draw = withdraw(tax_need - tax_draw, strategy)
+            set each holding under $0.005 to $0
 
-    return compute_statistics(paths)
+            # 9. The year's record
+            withdrawn = rmd + spending_draw + tax_draw + late_draw
+            reinvested = surplus_dividends + surplus_rmd
+            closing = sum of all holdings
+            if closing is 0 and net_need + tax_need is over $0.005:
+                the path fails, if it hasn't failed already
+
+    success_rate = share of paths that never fail
+    every other figure = a median or percentile across paths
+
+
+function withdraw(amount, strategy):
+    # Never more than the balance. Returns what it took.
+    taxable_first:      taxable, then traditional, then Roth
+    traditional_first:  traditional, then taxable, then Roth
+    roth_first:         Roth, then taxable, then traditional
+    pro_rata:           all three, by balance
+    within each of the three, take from its holdings by balance
 ```
+
+**The portfolio pays tax only when other income can't.** Take $100 of savings in a taxable account, $100 of wages, $90 of spending, $2 of dividends and $5 of tax, with flat prices. Wages cover spending and leave $10, which pays the $5. The $2 of dividends goes back into the account, so it closes with $102. The other $5 of wages stays outside, because the simulator has no saving from income.
+
+**Exactly half a cent** can land on either side of $0.005 in floats. So the code draws the line a millionth of a dollar to the household's side: a balance of half a cent counts as money, and a shortfall of half a cent counts as covered. This holds for amounts up to about a billion dollars. An amount within float error of either line, $0.004999 of balance or $0.005001 of shortfall, can still fall either way.
+
+**A single savings figure** (`initial_capital`) follows the same steps with one taxable balance and three differences. It has no required withdrawals. The stock and bond parts' yields are kept apart for tax. Growth comes before withdrawals: the balance grows by its price return, surplus dividends join it, and then spending and tax come out, as far as it allows.
 
 ## F. Validation
 
 ### Tax Calculation Validation
 
-We validated PolicyEngine tax calculations against:
-1. IRS Tax Tables (exact match for simple cases)
-2. TurboTax calculations (within rounding error)
-3. Manual calculations for edge cases
+Tests check 2026 figures from PolicyEngine-US against amounts worked out outside the code: federal tax on wages, pensions, IRA withdrawals and both kinds of dividend, payroll tax for one and two earners, and state tax in several states. They also check that sending every path together gives exactly what sending one household at a time gives.
 
 ### Withdrawal Logic Validation
 

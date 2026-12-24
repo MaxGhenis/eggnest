@@ -50,8 +50,8 @@ of traditional IRA (SI 01120.250 B.2), and for a deemed spouse's or parent's
 pension withdrawals (SI 01330.120 C.2, SI 01330.220 C.2). SSI also leaves out
 interest and dividends earned on countable resources (42 USC 1382a(b)(23);
 20 CFR 416.1124(c)(22)), and the calculator counts all the household's
-savings. PolicyEngine-US counts retirement withdrawals, interest and dividends
-as SSI unearned income, so the calculator runs it with those three sources
+savings. PolicyEngine-US leaves those two out itself but counts retirement
+withdrawals as SSI unearned income, so the calculator runs it with that source
 taken out of SSI's unearned income sources. New York's exclusion of up to
 $20,000 of pension income covers only periodic payments from an employer's plan
 (N.Y. Tax Law 612(c)(3-a)), though one-off payments from a self-employed
@@ -63,15 +63,14 @@ PolicyEngine-US builds on SSI's income follows the first, whether it
 reads ``ssi_unearned_income`` itself or SSI's countable income or payment:
 SSI, the Medicare Savings Programs, Medicaid's senior and disability and
 medically needy groups, and the state supplements that read SSI's income or
-payment. South Dakota's and Wyoming's sole-income tests then stop counting
-interest and dividends, which a caveat flags. Iowa's, Ohio's and Virginia's
-care budgets take interest and dividends out again, but they pay nothing to
-the calculator's households. Wisconsin's set amount moves only when the
-reform changes whether SSI pays; Utah's set amount and Nebraska's standard
-don't move with it. Colorado's Old Age Pension and Missouri's supplements
+payment. Programs whose own rules count interest and dividends, such as South
+Dakota's and Wyoming's sole-income tests, read them apart
+(``ssi_gross_unearned_income``) and still count them. Wisconsin's set amount
+moves only when the reform changes whether SSI pays; Utah's set amount and
+Nebraska's standard don't move with it. Colorado's Old Age Pension and Missouri's supplements
 keep their own lists. Colorado's
 (``gov.states.co.ssa.oap.income.sources.unearned``) leaves out interest and
-dividends as the reform does but counts retirement withdrawals, so a
+dividends as SSI does but counts retirement withdrawals, so a
 withdrawal leaves SSI as it was and can lower or end the pension. Colorado's
 rules count pension and retirement payments as income (9 CCR 2503-5
 3.520.785 B.2); until February 2026 they also said money moved from one's
@@ -97,6 +96,7 @@ import numpy as np
 import yaml
 
 from .constants import STATE_FIPS
+from .deep_stack import deep_stack
 from .models_us_drawdown import (
     MEDICARE_PREMIUM_LAG_YEARS,
     USDrawdownPerson,
@@ -147,23 +147,14 @@ OTHER_TAX_PARTS = (
 FEDERAL_TAX_PARTS = ("net_investment_income_tax", "alternative_minimum_tax")
 
 
-# SSI's unearned income sources, and the ones the calculator takes out of them.
-# PolicyEngine-US PR #10382 (open on 2026-11-18) would take interest_income and
-# dividend_income out of SSI's list itself from 2005; rule_changes then
-# raises until they come out of SSI_EXCLUDED_SOURCES. With it, Iowa's,
-# Virginia's and Ohio's care budgets subtract them only while SSI's list holds
-# them, and South Dakota's and Wyoming's no-other-income tests count them again
-# (but not retirement_distributions), so their caveat goes too
-# (core.us_drawdown_year.SOLE_INCOME_SUPPLEMENTS).
+# SSI's unearned income sources, and the one the calculator takes out of them:
+# withdrawals from retirement accounts it counts as resources.
 SSI_UNEARNED_SOURCES = "gov.ssa.ssi.income.sources.unearned"
-SSI_EXCLUDED_SOURCES = (
-    # Withdrawals from retirement accounts the calculator counts as resources.
-    "retirement_distributions",
-    # Interest and dividends on savings the calculator counts as resources
-    # (42 USC 1382a(b)(23); 20 CFR 416.1124(c)(22)).
-    "interest_income",
-    "dividend_income",
-)
+SSI_EXCLUDED_SOURCES = ("retirement_distributions",)
+# Interest and dividends on savings the calculator counts as resources (42 USC
+# 1382a(b)(23); 20 CFR 416.1124(c)(22)). PolicyEngine-US leaves them out of
+# SSI's list itself from 2.185.1, and rule_changes raises if they come back.
+SSI_SOURCES_ALREADY_OUT = ("interest_income", "dividend_income")
 # The income New York's exclusion covers. An IRA withdrawal counts "whether or
 # not the payments are periodic", as a qualifying one from a self-employed
 # person's own plan does, but one from an employer's plan only if it is periodic (N.Y. Tax Law
@@ -237,17 +228,20 @@ def medicare_published_year() -> int:
     )
 
 
-def rule_changes(tax_year: int) -> dict:
+def rule_changes(
+    tax_year: int, lists: tuple[str, ...] = tuple(REMOVED_SOURCES)
+) -> dict:
     """The PolicyEngine-US parameter reform the calculator runs: from
     ``tax_year`` on, two lists of income sources without ``REMOVED_SOURCES``.
+    The retirement simulator counts no benefits, and changes only New York's.
 
     SSI's unearned income: the calculator counts every retirement, brokerage
     and cash balance as an SSI resource. It reads a withdrawal from one as the
     resource in another form, not income (20 CFR 416.1103(c), 416.1207(e); POMS
     SI 01110.600 B.4), as POMS says in words for Trump Account distributions
     (SI 01120.250 B.2) and a deemed spouse's pension withdrawals (SI 01330.120
-    C.2). SSI excludes interest and dividends on countable resources (42 USC
-    1382a(b)(23); 20 CFR 416.1124(c)(22)).
+    C.2). PolicyEngine-US already leaves out interest and dividends
+    (``SSI_SOURCES_ALREADY_OUT``).
 
     New York's pension exclusion: ``NEW_YORK_EXCLUSION_SOURCES`` says why
     workplace plan withdrawals come out. No other state reads that list.
@@ -256,7 +250,8 @@ def rule_changes(tax_year: int) -> dict:
 
     instant = f"{tax_year}-01-01"
     reform = {}
-    for path, removed in REMOVED_SOURCES.items():
+    for path in lists:
+        removed = REMOVED_SOURCES[path]
         sources = list(system.parameters.get_child(path)(instant))
         missing = [source for source in removed if source not in sources]
         if missing:
@@ -265,19 +260,27 @@ def rule_changes(tax_year: int) -> dict:
                 f"{path}; review Eggnest's change to it"
             )
         reform[path] = {instant: [s for s in sources if s not in removed]}
+        if path == SSI_UNEARNED_SOURCES:
+            back = [source for source in SSI_SOURCES_ALREADY_OUT if source in sources]
+            if back:
+                raise RuntimeError(
+                    f"PolicyEngine-US lists {', '.join(back)} among {path} again; "
+                    "review Eggnest's change to it"
+                )
     return reform
 
 
-@lru_cache(maxsize=1)
-def tax_benefit_system(tax_year: int):
-    """PolicyEngine-US with ``rule_changes``, built once per process.
+@lru_cache(maxsize=2)
+def tax_benefit_system(tax_year: int, lists: tuple[str, ...] = tuple(REMOVED_SOURCES)):
+    """PolicyEngine-US with ``rule_changes``, built once per process for the
+    drawdown calculator and once for the simulator's New York plans.
 
     Building a system takes several seconds, so every simulation shares this
     one, as PolicyEngine-US's household API shares its own.
     """
     from policyengine_us import CountryTaxBenefitSystem
 
-    return CountryTaxBenefitSystem(reform=rule_changes(tax_year))
+    return CountryTaxBenefitSystem(reform=rule_changes(tax_year, lists))
 
 
 def simulation(inputs: USDrawdownYearInput, draws: np.ndarray):
@@ -351,9 +354,6 @@ def _person_inputs(
         traditional[inputs.draw_account] += draw
     roth = draw if owns_draw and inputs.draw_source == "roth" else 0.0
     role = "is_tax_unit_head" if who == "you" else "is_tax_unit_spouse"
-    # On a PolicyEngine-US bump: PR #11825 has Nebraska subtract no more public
-    # pension than csrs_retirement_pay, which nothing here sets. Set it from
-    # government_pension_income in Nebraska then, or CSRS annuities get taxed.
     values: dict = {
         "age": {year: person.age, later: person.age + MEDICARE_PREMIUM_LAG_YEARS},
         role: {year: True, later: True},
@@ -366,6 +366,12 @@ def _person_inputs(
         "tax_exempt_ira_distributions": {year: roth},
         "taxable_roth_conversions": {year: person.roth_conversion},
     }
+    if inputs.state == "NE":
+        # Nebraska subtracts a public pension only up to csrs_retirement_pay,
+        # which adds no income of its own (ne_csrs_retirement_subtraction). The
+        # form asks Nebraskans to enter only exempt pensions here: a CSRS
+        # annuity or military retired pay (Neb. Rev. Stat. 77-2716(15), (20)).
+        values["csrs_retirement_pay"] = {year: person.government_pension_income}
     # A couple's interest, dividends and sale gains, half each.
     share = 0.5 if inputs.spouse is not None else 1.0
     gain = draw * inputs.taxable_gain_share if inputs.draw_source == "taxable" else 0.0
@@ -418,6 +424,12 @@ def build_situation(inputs: USDrawdownYearInput, draws: np.ndarray) -> dict:
         situation["tax_units"][f"tax_unit_{index}"] = {
             "members": members,
             "filing_status": {year: filing_status, later: filing_status},
+            # This year's Medicare premium turns on income two years ago, which
+            # the form doesn't ask for. PolicyEngine-US would use this year's,
+            # draw included, so a larger draw would raise the premium that
+            # states such as Wisconsin and Missouri deduct, and cut state tax.
+            # Zero gives everyone the standard premium.
+            "medicare_irmaa_magi_two_years_prior": {year: 0.0},
         }
         for group in ("spm_units", "families", "marital_units"):
             situation[group][f"{group}_{index}"] = {"members": list(members)}
@@ -469,6 +481,7 @@ class PolicyEngineUSYear:
     def label(self) -> str:
         return engine_label()
 
+    @deep_stack
     def evaluate(self, inputs: USDrawdownYearInput, draws: np.ndarray) -> USYearArrays:
         draws = np.asarray(draws, dtype=float)
         sim = simulation(inputs, draws)
