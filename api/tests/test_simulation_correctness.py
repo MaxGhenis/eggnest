@@ -16,7 +16,7 @@ from eggnest.models import (
 )
 from eggnest.returns import generate_blended_returns
 from eggnest.simulation import (
-    ONE_CENT,
+    SHORTFALL,
     MonteCarloSimulator,
     _household_social_security,
     compare_to_annuity,
@@ -576,8 +576,8 @@ class TestEmptyPortfolio:
     @given(cents=st.integers(200, 1_000_000_000))
     def test_the_one_cent_test_holds_for_any_amount(self, cents):
         spending = cents / 100
-        assert spending - (cents - 1) / 100 >= ONE_CENT
-        assert spending - (cents - 0.5) / 100 < ONE_CENT
+        assert spending - (cents - 1) / 100 > SHORTFALL
+        assert spending - (cents - 0.5) / 100 <= SHORTFALL
 
     @settings(max_examples=15)
     @example(benefit=2_000, spouse_benefit=1_000)

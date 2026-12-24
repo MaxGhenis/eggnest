@@ -154,7 +154,7 @@ The simulator runs {eval}`r.n_simulations` independent paths, each representing 
 5. **Check mortality** using Eggnest's embedded annual death probabilities for each person's age and sex
 6. **Record outcome**: Track whether portfolio depleted before death
 
-A path fails in the first year that it ends with no balance after using or needing the portfolio. Someone who starts with no savings succeeds only while other income leaves nothing for a portfolio to pay. Income and its tax continue after the portfolio runs out.
+A path fails in the first year that it ends with no balance after using or needing the portfolio. At the end of each year, a balance under half a cent counts as $0: it is a rounding error, not money. Small balances in several holdings that add up to more than that move to the largest holding, so no real cent is lost. Someone who starts with no savings succeeds only while other income leaves nothing for a portfolio to pay. Income and its tax continue after the portfolio runs out.
 
 Returns are modeled as log-normal with parameters calibrated to historical data {cite:p}`shiller2015,damodaran2024`:
 
@@ -310,7 +310,7 @@ RMDs follow the primary person's age and starting age while they live, then the 
 
 Guaranteed income (wages, Social Security, pensions and annuities) pays for spending first, then taxable dividends, then withdrawals. Dividends that spending doesn't use go back to the holdings that paid them. Guaranteed income beyond spending pays the year's tax before the portfolio does. What is left after that stays outside the portfolio, because the simulator doesn't model saving from income. The portfolio therefore pays $\max(0, \text{Spending} + \text{Tax} - \text{Guaranteed income})$, from dividends and withdrawals.
 
-The part of the tax that the portfolio pays leaves it as a withdrawal, so the full excess goes back. Apart from market growth, each year balances exactly:
+The part of the tax that the portfolio pays leaves it as a withdrawal, so the full excess goes back. Apart from market growth, each year balances to within half a cent:
 
 $$\text{Closing} = \text{Opening} - \text{Withdrawn} + \text{Reinvested}$$
 

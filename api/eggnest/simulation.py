@@ -4,7 +4,7 @@ from datetime import datetime
 
 import numpy as np
 
-from .holdings import create_holdings_tracker
+from .holdings import HALF_CENT, create_holdings_tracker
 from .models import SimulationInput, SimulationResult, YearBreakdown
 from .mortality import generate_alive_mask, generate_joint_alive_mask
 from .returns import generate_blended_returns
@@ -13,9 +13,10 @@ from .tax import TaxCalculator
 # Base year for calendar year calculations
 START_YEAR = datetime.now().year
 
-# One cent, less room for float error: $30,000 - $29,999.99 is a trillionth
-# of a dollar under 0.01. The error stays far below this for any household.
-ONE_CENT = 0.01 - 1e-6
+# A shortfall counts once it is over half a cent. The millionth of a dollar is
+# room for float error: $30,000 - $29,999.995 is a trillionth of a dollar over
+# 0.005. The error stays far below this for any household.
+SHORTFALL = HALF_CENT + 1e-6
 
 
 def _display_progress_year(raw_year: float, total_years: int) -> int:
@@ -158,7 +159,7 @@ class MonteCarloSimulator:
             paths[:, 0] = self.tracker.total_balance
         else:
             # Legacy mode: single total_capital
-            paths[:, 0] = p.total_capital
+            paths[:, 0] = p.total_capital if p.total_capital >= HALF_CENT else 0.0
 
         failure_year = np.full(n_sims, n_years + 1, dtype=float)
 
@@ -460,6 +461,7 @@ class MonteCarloSimulator:
                     + tax_withdrawal["total"]
                     + late_tax_withdrawal["total"]
                 )
+                self.tracker.clear_leftovers()
                 new_value = self.tracker.total_balance
 
             else:
@@ -499,18 +501,20 @@ class MonteCarloSimulator:
 
                 gross_withdrawal = np.minimum(available, funded_need + tax_need)
                 new_value = available - gross_withdrawal
+                new_value = np.where(new_value < HALF_CENT, 0.0, new_value)
 
-            # A path fails in the first year it ends with nothing. One that
-            # started with nothing fails once it needs a portfolio, as it
-            # would with a single cent. A smaller need is rounding: incomes
-            # that add up to spending can miss it by a trillionth of a dollar.
-            needed = net_need + tax_need >= ONE_CENT
-            depleted = alive & (new_value <= 0) & ((current_value > 0) | needed)
+            # A path fails in the first year that it needs the portfolio and ends
+            # with nothing. With no need, a balance that the market takes under
+            # half a cent is no failure, as starting with nothing isn't. A tiny
+            # need is rounding: incomes that add up to spending can miss it by a
+            # trillionth of a dollar.
+            needed = net_need + tax_need > SHORTFALL
+            depleted = alive & (new_value <= 0) & needed
             depleted_mask = depleted & (failure_year > year)
             failure_year[depleted_mask] = year + 1
 
             # Update paths
-            paths[:, year + 1] = np.maximum(0, new_value)
+            paths[:, year + 1] = new_value
 
             # Store yearly breakdown data
             yearly_employment[:, year] = employment_total
