@@ -379,7 +379,8 @@ function WhatIfScenarios({ params, onWhatIf }: { params: SimulationInput; onWhat
         {[
           { label: "Spend 10% less", value: `${formatCurrency(Math.round(params.annual_spending * 0.9))}/yr`, icon: IconArrowDown, mod: { annual_spending: Math.round(params.annual_spending * 0.9) } },
           { label: "Spend 10% more", value: `${formatCurrency(Math.round(params.annual_spending * 1.1))}/yr`, icon: IconArrowUp, mod: { annual_spending: Math.round(params.annual_spending * 1.1) } },
-          { label: "10% more savings", value: formatCurrency(Math.round((params.initial_capital ?? 0) * 1.1)), icon: IconPigMoney, mod: { initial_capital: Math.round((params.initial_capital ?? 0) * 1.1) } },
+          // 10% more than nothing is nothing.
+          ...(params.initial_capital === 0 ? [] : [{ label: "10% more savings", value: formatCurrency(Math.round((params.initial_capital ?? 0) * 1.1)), icon: IconPigMoney, mod: { initial_capital: Math.round((params.initial_capital ?? 0) * 1.1) } }]),
           ...(params.social_security_start_age < 70 ? [{ label: "Delay SS to 70", value: "+24% benefit", icon: IconClock, mod: { social_security_start_age: 70 } }] : []),
         ].map(({ label, value, icon, mod }) => (
           <button key={label}

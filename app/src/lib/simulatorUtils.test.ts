@@ -270,6 +270,13 @@ describe("assumed inflation", () => {
   });
 });
 
+describe("savings of $0", () => {
+  it("reach the API as 0, not as missing", () => {
+    const sent = buildFullParams({ ...DEFAULT_PARAMS, initial_capital: 0 }, undefined, DEFAULT_ANNUITY, "simple", [], "taxable_first");
+    expect(sent.initial_capital).toBe(0);
+  });
+});
+
 describe("required withdrawals", () => {
   // Born in 1958 and 1959: 73. Born in 1960 and 1961: 75.
   it.each([[68, 73], [67, 73], [66, 75], [65, 75]])("aged %i in 2026 start at %i", (age, start) => {

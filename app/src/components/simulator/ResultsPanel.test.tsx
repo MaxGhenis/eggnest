@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { useComparisonContext } from "../../contexts/ComparisonContext";
 import { useScenarioContext } from "../../contexts/ScenarioContext";
@@ -88,7 +88,7 @@ describe("Yearly tax rate", () => {
 });
 
 describe("Withdrawal rate", () => {
-  function renderPanel(balance: number, rate: number) {
+  function renderPanel(balance: number, rate: number, params = DEFAULT_PARAMS) {
     const path = [balance, 0];
     const panelResult = {
       ...result,
@@ -100,7 +100,7 @@ describe("Withdrawal rate", () => {
       year_breakdown: [],
     };
     vi.mocked(useSimulationContext).mockReturnValue({
-      params: DEFAULT_PARAMS,
+      params,
       annuity: DEFAULT_ANNUITY,
       simulation: { result: panelResult, annuityResult: null, selectedYearIndex: null, setSelectedYearIndex: vi.fn() },
     } as unknown as ReturnType<typeof useSimulationContext>);
@@ -116,6 +116,15 @@ describe("Withdrawal rate", () => {
     expect(renderPanel(0, 0)).toHaveTextContent(/^—$/);
     expect(screen.getByText("No starting portfolio")).toBeInTheDocument();
     expect(screen.queryByText("From portfolio in year 1")).not.toBeInTheDocument();
+  });
+
+  it("offers 10% more savings only when there are some", () => {
+    renderPanel(500_000, 4.2);
+    expect(screen.getByText("10% more savings").nextSibling).toHaveTextContent("$550K");
+    cleanup();
+    renderPanel(0, 0, { ...DEFAULT_PARAMS, initial_capital: 0 });
+    expect(screen.queryByText("10% more savings")).not.toBeInTheDocument();
+    expect(screen.getByText("Spend 10% less")).toBeInTheDocument();
   });
 
   it.each([[0.01, 0, "0.0%"], [500_000, 4.2, "4.2%"]])("shows the rate for a balance of %s", (balance, rate, text) => {
