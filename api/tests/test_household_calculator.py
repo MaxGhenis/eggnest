@@ -577,6 +577,30 @@ def test_calworks_counts_what_policyengine_counts():
         assert income > 2_209
 
 
+def test_calworks_leaves_out_the_income_of_someone_on_ssi():
+    """A grandparent on SSI isn't in the family CalWORKs counts.
+
+    The parent and child count $21,500 less 12 x $450 = $16,100. With the
+    grandparent's $3,000 of Social Security the family would be over its limit
+    and get nothing.
+    """
+    people = [
+        {"age": 70, "social_security": 3_000},
+        {"age": 40, "employment_income": 21_500},
+        {"age": 8},
+    ]
+    household = HouseholdInput(state="CA", year=2025, people=people)
+    sim = Simulation(situation=HouseholdCalculator()._build_situation(household))
+    own = float(sim.calculate("ca_tanf", 2025).sum())
+    assert float(sim.calculate("ssi", 2025).sum()) > 0
+
+    result = HouseholdCalculator().calculate(household)
+
+    assert result.benefits["tanf"] == pytest.approx(own, abs=1)
+    assert result.benefits["tanf"] == pytest.approx(5_318, abs=1)
+    assert result.benefits["ssi"] > 0
+
+
 def test_calworks_counts_unearned_income():
     """The correction keeps income other than wages in the test."""
     base = {
