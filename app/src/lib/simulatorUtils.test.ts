@@ -324,7 +324,15 @@ describe("required withdrawals", () => {
   });
 
   it("uses the past tense for people already at their age", () => {
-    expect(describeRequiredWithdrawals(73, 72, 2026)).toContain("Yours started at age 73, for someone born in 1953");
+    expect(describeRequiredWithdrawals(73, 72, 2026)).toContain("Yours have already started.");
     expect(describeRequiredWithdrawals(73, 72, 2026)).toContain("theirs start at 73.");
   });
 });
+
+  // Born in 1946 and 1950, whose ages earlier law set.
+  it("gives no age for anyone past it", () => {
+    expect(describeRequiredWithdrawals(80, 76, 2026)).toBe(
+      "We work out required withdrawals (RMDs) from traditional accounts. Yours have already started. " +
+      "If your spouse outlives you, we switch to their age, and theirs have already started.",
+    );
+  });

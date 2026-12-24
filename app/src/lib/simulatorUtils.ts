@@ -284,15 +284,35 @@ export function requiredWithdrawalStartAge(age: number, startYear = new Date().g
   return startYear - age >= 1960 ? 75 : 73;
 }
 
-/** When required withdrawals start, for the people being simulated. */
+/**
+ * When required withdrawals start, for the people being simulated. Earlier law
+ * set other ages for people born before 1951, so anyone already past the age
+ * reads only that theirs have started.
+ */
 export function describeRequiredWithdrawals(age: number, spouseAge?: number, startYear = new Date().getFullYear()): string {
   const start = requiredWithdrawalStartAge(age, startYear);
-  const own =
-    `We work out required withdrawals (RMDs) from traditional accounts. Yours ${age < start ? "start" : "started"} at age ${start}, ` +
-    `for someone born in ${startYear - age} (this year minus your age).`;
+  const own = "We work out required withdrawals (RMDs) from traditional accounts. " + (
+    age < start
+      ? `Yours start at age ${start}, for someone born in ${startYear - age} (this year minus your age).`
+      : "Yours have already started."
+  );
   if (spouseAge === undefined) return own;
   const spouseStart = requiredWithdrawalStartAge(spouseAge, startYear);
-  return `${own} If your spouse outlives you, we switch to their age, and theirs ${spouseAge < spouseStart ? "start" : "started"} at ${spouseStart}.`;
+  return `${own} If your spouse outlives you, we switch to their age, and theirs ${spouseAge < spouseStart ? `start at ${spouseStart}` : "have already started"}.`;
+}
+
+/** "first year" or "first 15 years" */
+export function firstYears(years: number): string {
+  return years === 1 ? "first year" : `first ${years} years`;
+}
+
+/** When an annuity pays, within the plan's years. "You" are the primary person. */
+export function describeAnnuityPayments(type: AnnuityInput["annuity_type"], guaranteedYears: number): string {
+  if (type === "fixed_period") {
+    return `This annuity pays for the ${firstYears(guaranteedYears)} of your plan, whether or not you're alive.`;
+  }
+  if (guaranteedYears === 0) return "This annuity pays while you're alive, and guarantees nothing after that.";
+  return `This annuity pays while you're alive. If you die in the ${firstYears(guaranteedYears)} of your plan, it still pays until that time is up, and we count those payments.`;
 }
 
 export function getWithdrawalRateContext(rate: number): { warning: boolean; message: string } {

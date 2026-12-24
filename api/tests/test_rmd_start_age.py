@@ -217,6 +217,16 @@ class TestStatedRule:
         assert "born in 1958 and starts at 73" in rule
         assert "the spouse counts" not in rule
 
+    def test_gives_no_age_to_someone_past_it(self, monkeypatch):
+        # Born in 1946 and 1950. Earlier law set their ages, not 73.
+        rule = self._rule(
+            monkeypatch, current_age=80, has_spouse=True, spouse=SpouseInput(age=76)
+        )
+        assert "the primary counts as born in 1946 and has already started" in rule
+        assert "the spouse counts as born in 1950 and has already started" in rule
+        assert "73 for people born from 1951 through 1959" in rule
+        assert "born before 1960" not in rule
+
     def test_sources_say_1959_rests_on_a_proposed_rule(self):
         notes = {source.name: source.notes for source in _sources()}
         assert "26 USC 401(a)(9)(C)(v)" in notes

@@ -182,19 +182,22 @@ def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
 
 def _rmd_age_rule(inputs: SimulationInput) -> str:
     """When this household's required withdrawals start, and whose age counts."""
-    primary = START_YEAR - inputs.current_age
+
+    def starts(who: str, age: int) -> str:
+        birth_year = START_YEAR - age
+        start_age = rmd_start_age(birth_year)
+        # Earlier law set other ages, so don't say when anyone already started.
+        when = "has already started" if age >= start_age else f"starts at {start_age}"
+        return f"the {who} counts as born in {birth_year} and {when}"
+
     rule = (
-        "RMDs start at 73 for people born before 1960 and at 75 for people born "
-        "in 1960 or later. Birth year is the start year minus the current age, "
-        f"so the primary counts as born in {primary} and starts at "
-        f"{rmd_start_age(primary)}"
+        "RMDs start at 73 for people born from 1951 through 1959 and at 75 for "
+        "people born in 1960 or later. Everyone born before 1951 has already "
+        "started. Birth year is the start year minus the current age, so "
+        f"{starts('primary', inputs.current_age)}"
     )
     if inputs.has_spouse and inputs.spouse:
-        spouse = START_YEAR - inputs.spouse.age
-        rule += (
-            f", and the spouse counts as born in {spouse} and starts at "
-            f"{rmd_start_age(spouse)}"
-        )
+        rule += f", and {starts('spouse', inputs.spouse.age)}"
     return (
         f"{rule}. RMDs follow the primary while alive, then the surviving "
         "spouse, because holdings have no owner;"
