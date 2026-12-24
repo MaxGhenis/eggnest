@@ -100,6 +100,11 @@ curl -sS https://policyengine--eggnest-api-fastapi-app.modal.run/core/jobs/JOB_I
 A job and its result are gone one hour after it was submitted. A job that has
 ended never changes.
 
+At every job address, 404 means that the job is gone or never existed. If the
+store that holds the jobs is down, the answer is 503 with `Retry-After: 5`, and
+says nothing about the job: ask again. After a 503 from `POST /simulate/jobs` or
+`POST /core/jobs`, a repeat starts a new job.
+
 ### Comparison jobs
 
 Three tools run one full simulation per option, side by side, in the
@@ -132,10 +137,12 @@ options failed.
   the answer is 429 with a message. Requests that reach two servers at the same
   instant can pass a limit by one comparison. The cap of 20 workers is what
   bounds the cost.
-- **Faults.** If the store fails while a comparison starts, the answer is 503
-  and the next try starts a new one. If the store stays down for more than about
-  a second, the comparison can count as waiting for 15 minutes, and a repeat
-  finds it until then.
+- **Faults.** If the store fails at any point of a submission, the answer is 503
+  with `Retry-After: 5`. Send the same request again. If the comparison had
+  already started, that picks it up, because it keeps running. If not, a new one
+  starts. If the store stays down for more than about a second, a comparison
+  that never started can count as waiting for 15 minutes, and a repeat finds it
+  until then.
 - **Ids.** Every address that takes a job id answers 404 unless the id has
   exactly the form the server makes.
 - **Lists of accounts.** `/compare-allocations` and `/compare-allocations/jobs`
@@ -168,7 +175,7 @@ it, which may count as reading.
 2. Wait 15 minutes. By then Modal has stopped every worker of the newer version,
    and none can write any more.
 3. From a checkout that has the script, count what is there. This deletes
-   nothing:
+   nothing, and the script accepts no shortened flags:
 
    ```bash
    uv run --no-project --with modal python api/scripts/delete_comparisons.py

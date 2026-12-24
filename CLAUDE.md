@@ -121,6 +121,8 @@ eggnest/
 ### Background jobs (`api/eggnest/job_store.py`)
 - Containers share one store with no transactions. Never read a value and write it back to decide something: use `put_if_absent`, which one caller wins. This also relies on a finished write being visible to every container, which Modal doesn't document
 - Whatever fails after a claim is written, give every option a worker or an end, or repeats find a comparison that nobody runs
+- Count a write as carried out as soon as it is tried: it can land and still raise
+- The managers raise `StoreUnavailable` for any store fault, and every job address turns it into a 503. A 404 is only for a job that is gone
 - Look jobs up with `_get_job` in `main.py`, which refuses ids the server didn't make
 - A job's end goes to `<key>:end`, once. The first writer wins, and everyone else reads it
 - Only submitting creates a job's record. A worker whose record is gone, or past its deadline, stops

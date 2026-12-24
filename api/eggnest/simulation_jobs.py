@@ -27,6 +27,7 @@ from eggnest.job_store import (
     QUEUE_LIMIT_SECONDS,
     WORKER_HEARTBEAT_SECONDS,
     WORKER_SILENCE_LIMIT_SECONDS,
+    GuardedStore,
     InMemorySnapshotStore,
     JobOver,
     JobSnapshotStore,
@@ -256,7 +257,7 @@ class _JobManager:
         self._stored = (
             None
             if snapshot_store is None
-            else StoredJobs(snapshot_store, prefix or self.default_prefix)
+            else StoredJobs(GuardedStore(snapshot_store), prefix or self.default_prefix)
         )
 
     def set_external_runner(self, runner: Callable[[str, Any], None] | None) -> None:

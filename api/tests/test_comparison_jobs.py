@@ -795,7 +795,12 @@ def test_a_store_that_fails_leaves_no_comparison_that_nobody_runs(
         if not reached:
             break
 
-        # Every option of every comparison has a worker or has ended.
+        # Every option in the store has a worker or has ended, also one that no
+        # comparison lists.
+        for job_id in containers.option_jobs():
+            ended = f"{OPTION_PREFIX}{job_id}:end" in store.data
+            assert ended or job_id in workers.spawned
+        # And so has every option of every comparison.
         for entry in containers.entries():
             for option in containers.b.get(entry["job_id"]).options:
                 job_id = next(
@@ -884,6 +889,122 @@ def test_a_comparison_that_could_not_start_says_so(monkeypatch, no_pauses):
         "The calculation couldn't start. Please try again."
     )
     assert api.post("/compare-states/jobs", json=body).status_code == 202
+
+
+@pytest.mark.parametrize("landed", [False, True])
+def test_every_store_fault_while_submitting_gives_the_same_503(
+    monkeypatch, no_pauses, landed
+):
+    """Whichever read or write fails, from the first look for a repeat to the
+    last look at the new comparison. A repeat then succeeds, and finds the one
+    whose workers did start."""
+    path, _, request_model = REQUESTS[0]
+    body = request_model.model_dump(mode="json")
+    refused = refused_but_running = step = 0
+    while True:
+        containers = failing_containers()
+        store, workers = containers.store, containers.workers
+        store.landed = landed
+        monkeypatch.setattr(main, "comparison_jobs", containers.a)
+        api = TestClient(main.app, raise_server_exceptions=False)
+        store.stop_at_step(step, lambda store=store: setattr(store, "failures_left", 1))
+
+        response = api.post(f"{path}/jobs", json=body)
+        if store.stops_left:
+            break
+        assert response.status_code in {202, 503}, step
+        started = set(workers.spawned)
+        if response.status_code == 503:
+            refused += 1
+            assert response.headers["Retry-After"] == "5"
+            assert response.json()["detail"].endswith("Please try again.")
+
+        again = api.post(f"{path}/jobs", json=body)
+        assert again.status_code == 202
+        assert again.json()["status"] == "queued"
+        assert len(workers.spawned) == 3
+        if started:
+            assert set(workers.spawned) == started
+            refused_but_running += response.status_code == 503
+        step += 1
+    # The first claim read, the closure of the hour before and its two reads,
+    # the listing, and the last read are among them.
+    assert refused > 10
+    assert refused_but_running >= 5
+
+
+def job_managers(store) -> dict:
+    """A manager of each kind over one store, whose workers never start."""
+    managers = {
+        "simulation_jobs": simulation_jobs.SimulationJobManager(
+            max_workers=1, ttl_seconds=3600, max_records=100, snapshot_store=store
+        ),
+        "core_jobs": simulation_jobs.CoreJobManager(
+            max_workers=1, ttl_seconds=3600, max_records=100, snapshot_store=store
+        ),
+        "comparison_jobs": make_manager(store),
+    }
+    for jobs in managers.values():
+        jobs.set_external_runner(lambda job_id, work: None)
+    return managers
+
+
+@pytest.mark.parametrize(
+    ("path", "submit_to", "body"),
+    [
+        ("/simulate/jobs", "/simulate/jobs", base_input()),
+        ("/core/jobs", "/core/jobs", build_us_retirement_scenario(base_input())),
+        (
+            "/comparison-jobs",
+            "/compare-states/jobs",
+            StateComparisonInput(base_input=base_input(), compare_states=["TX"]),
+        ),
+    ],
+    ids=["simulation", "core", "comparison"],
+)
+def test_a_store_that_is_down_never_looks_like_a_job_that_is_gone(
+    monkeypatch, no_pauses, path, submit_to, body
+):
+    store = FailingStore()
+    for name, jobs in job_managers(store).items():
+        monkeypatch.setattr(main, name, jobs)
+    api = TestClient(main.app, raise_server_exceptions=False)
+    body = body.model_dump(mode="json")
+
+    def down(step, request):
+        store.failures_left = 0
+        store.stop_at_step(step, lambda: setattr(store, "failures_left", 10_000))
+        response = request()
+        reached = not store.stops_left
+        store.failures_left = 0
+        store._stops.clear()
+        return response if reached else None
+
+    job_id = api.post(submit_to, json=body).json()["job_id"]
+    step = 0
+    while response := down(step, lambda: api.get(f"{path}/{job_id}")):
+        assert response.status_code == 503
+        assert response.headers["Retry-After"] == "5"
+        assert "may still be running" in response.json()["detail"]
+        assert api.get(f"{path}/{job_id}").json()["status"] == "queued"
+        step += 1
+    assert step >= 2
+
+    step = 0
+    while response := down(step, lambda: api.post(submit_to, json=body)):
+        assert response.status_code == 503
+        assert response.headers["Retry-After"] == "5"
+        step += 1
+    assert step >= 1
+
+
+def test_a_fault_in_our_own_code_is_not_blamed_on_the_store(monkeypatch):
+    jobs = job_managers(InMemorySnapshotStore())["simulation_jobs"]
+    job_id = jobs.submit(base_input()).job_id
+    monkeypatch.setattr(jobs, "_read", lambda job_id: {}["missing"])
+    monkeypatch.setattr(main, "simulation_jobs", jobs)
+    api = TestClient(main.app, raise_server_exceptions=False)
+    assert api.get(f"/simulate/jobs/{job_id}").status_code == 500
 
 
 # === The ids that an address accepts ===

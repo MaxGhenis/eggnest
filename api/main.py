@@ -22,6 +22,7 @@ from fastapi.routing import APIRoute
 from pydantic import ValidationError
 
 from eggnest.comparison_jobs import (
+    NOT_STARTED,
     ComparisonJobManager,
     ComparisonLimitReached,
     ComparisonNotStarted,
@@ -42,7 +43,7 @@ from eggnest.household import (
     compare_earnings_grid,
     validate_household_payload,
 )
-from eggnest.job_store import is_job_id
+from eggnest.job_store import StoreUnavailable, is_job_id
 from eggnest.models import (
     AllocationComparisonResult,
     AllocationInput,
@@ -169,11 +170,19 @@ def _sweep_jobs() -> None:
             logger.exception("Sweeping expired jobs failed")
 
 
+def _try_again(message: str) -> HTTPException:
+    """The answer when the job store fails."""
+    return HTTPException(status_code=503, detail=message, headers={"Retry-After": "5"})
+
+
 class JobRoute(APIRoute):
     """A job address: any request to it also deletes expired jobs.
 
     This runs before the request is read, so requests that are then refused
     sweep too.
+
+    A store that is down gives a 503 at every one of them: never a 404, which
+    would say that the job is gone.
     """
 
     def get_route_handler(self):
@@ -181,7 +190,16 @@ class JobRoute(APIRoute):
 
         async def sweep_then_handle(request: Request):
             await run_in_threadpool(_sweep_jobs)
-            return await handle(request)
+            try:
+                return await handle(request)
+            except StoreUnavailable as exc:
+                logger.exception("The job store failed")
+                raise _try_again(
+                    NOT_STARTED
+                    if request.method == "POST"
+                    else "We can't check on this job right now. It may still be "
+                    "running. Please try again."
+                ) from exc
 
         return sweep_then_handle
 
@@ -258,9 +276,7 @@ def _submit_comparison(comparison: OptionComparison, params, request: Request):
         ) from exc
     except ComparisonNotStarted as exc:
         logger.exception("Starting a comparison failed")
-        raise HTTPException(
-            status_code=503, detail=str(exc), headers={"Retry-After": "5"}
-        ) from exc
+        raise _try_again(str(exc)) from exc
     except ComparisonNotPossible as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ValueError as exc:
@@ -507,7 +523,8 @@ def create_state_comparison_job(comparison: StateComparisonInput, request: Reque
 
     The comparison and its results are gone one hour after this request.
     Answers 429, with a message, if this address already has 4 comparisons
-    running or the service is busy, and 503 if it couldn't be started.
+    running or the service is busy. Answers 503 if the store failed: send the
+    same request again, which also picks up a comparison that did start.
     """
     return _submit_comparison(STATE_COMPARISON, comparison, request)
 

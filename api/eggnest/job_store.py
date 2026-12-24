@@ -25,6 +25,7 @@ have no deadline. They are read too, so a deploy loses no job.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from threading import Lock
 from typing import Protocol
@@ -75,6 +76,47 @@ class JobSnapshotStore(Protocol):
     def delete(self, key: str) -> None: ...
 
     def items(self) -> list[tuple[str, dict]]: ...
+
+
+class StoreUnavailable(Exception):
+    """The store didn't answer, which says nothing about any job in it."""
+
+
+class GuardedStore:
+    """A store whose every fault is raised as StoreUnavailable.
+
+    Callers can then tell a store that is down from a job that is gone, for
+    which ``get`` returns None, and from a fault in this code.
+    """
+
+    def __init__(self, store: JobSnapshotStore):
+        self._store = store.unguarded if isinstance(store, GuardedStore) else store
+
+    @property
+    def unguarded(self) -> JobSnapshotStore:
+        return self._store
+
+    def put(self, key: str, value: dict) -> None:
+        self._call(self._store.put, key, value)
+
+    def put_if_absent(self, key: str, value: dict) -> bool:
+        return self._call(self._store.put_if_absent, key, value)
+
+    def get(self, key: str) -> dict | None:
+        return self._call(self._store.get, key)
+
+    def delete(self, key: str) -> None:
+        self._call(self._store.delete, key)
+
+    def items(self) -> list[tuple[str, dict]]:
+        return self._call(self._store.items)
+
+    @staticmethod
+    def _call(operation: Callable, *args):
+        try:
+            return operation(*args)
+        except Exception as exc:
+            raise StoreUnavailable("The job store is unavailable") from exc
 
 
 class InMemorySnapshotStore:

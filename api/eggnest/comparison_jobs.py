@@ -27,8 +27,10 @@ from eggnest.comparisons import OPTION_COMPARISONS, OptionComparison
 from eggnest.job_store import (
     END_SUFFIX,
     FINISHED_STATES,
+    GuardedStore,
     InMemorySnapshotStore,
     JobSnapshotStore,
+    StoreUnavailable,
     is_expired,
     iso,
     lost_job_error,
@@ -64,10 +66,13 @@ class ComparisonLimitReached(Exception):
 
 
 class ComparisonNotStarted(Exception):
-    """The store failed before the comparison's workers could be started."""
+    """The store failed while a comparison started. Trying again is safe."""
 
 
 NOT_STARTED = "The calculation couldn't start. Please try again."
+MAY_HAVE_STARTED = (
+    "The comparison may have started, but we couldn't check. Please try again."
+)
 
 
 class _OptionJobs(SimulationJobManager):
@@ -82,17 +87,15 @@ class _OptionJobs(SimulationJobManager):
     def _execute(self, work: SimulationInput, update: Update) -> dict:
         return _run_simulation(work, update, summary_only=True)
 
-    def add(self, params: SimulationInput, created_at: str, deadline: str):
-        """Write a queued job without starting it."""
-        record = self._new_record(
+    def new(self, params: SimulationInput, created_at: str, deadline: str):
+        """A queued job that isn't stored yet."""
+        return self._new_record(
             params, created_at=created_at, updated_at=created_at, deadline=deadline
         )
-        try:
-            self._add(record)
-        except Exception:
-            self._forget(record)
-            raise
-        return record
+
+    def store(self, record) -> None:
+        """Write a job without starting it. The write can land and still raise."""
+        self._add(record)
 
     def start(self, record) -> None:
         self._start(record)
@@ -189,7 +192,7 @@ class ComparisonJobManager:
 
     def set_snapshot_store(self, snapshot_store: JobSnapshotStore | None) -> None:
         """Share comparisons across API containers, or keep them in memory."""
-        self._store = snapshot_store or InMemorySnapshotStore()
+        self._store = GuardedStore(snapshot_store or InMemorySnapshotStore())
         self._options.set_snapshot_store(self._store)
 
     def set_external_runner(
@@ -209,7 +212,8 @@ class ComparisonJobManager:
 
         Raises ValueError for an option that cannot be simulated,
         ComparisonLimitReached when too much is already running, and
-        ComparisonNotStarted when the store fails.
+        StoreUnavailable or ComparisonNotStarted when the store fails, before
+        or after anything was written for this comparison.
         """
         # Validating here reports a bad option to the caller instead of
         # failing in a worker.
@@ -247,7 +251,9 @@ class ComparisonJobManager:
             jobs = {}
             try:
                 for option, params in options.items():
-                    jobs[option] = self._options.add(params, **times)
+                    # Listed before its write is tried: see below.
+                    jobs[option] = self._options.new(params, **times)
+                    self._options.store(jobs[option])
                 self._store.put(
                     f"{PARENT_PREFIX}{job_id}",
                     {
@@ -266,9 +272,10 @@ class ComparisonJobManager:
                 )
                 repeated = self._find_or_claim(fingerprint, now, job_id)
             except Exception as exc:
-                # The failed write may have landed all the same, claim
-                # included. Ending every option lets a repeat start a new
-                # comparison whichever it was.
+                # The failed write may have landed all the same, be it an
+                # option, the comparison or the claim. Ending every option
+                # whose write was tried leaves none waiting for a worker, and
+                # lets a repeat start a new comparison.
                 self._options.end_unstarted(list(jobs.values()))
                 raise ComparisonNotStarted(NOT_STARTED) from exc
             if repeated is not None:
@@ -287,8 +294,14 @@ class ComparisonJobManager:
                     not_started.append(job)
             self._options.end_unstarted(not_started)
 
-        status = self.get(job_id)
-        assert status is not None
+        # From here the comparison runs, whatever happens to this answer. A
+        # repeat finds it through its claim.
+        try:
+            status = self.get(job_id)
+        except StoreUnavailable as exc:
+            raise ComparisonNotStarted(MAY_HAVE_STARTED) from exc
+        if status is None:
+            raise ComparisonNotStarted(MAY_HAVE_STARTED)
         return status
 
     def get(self, job_id: str) -> ComparisonJobStatus | None:
