@@ -158,6 +158,9 @@ def test_missing_simulation_job_returns_404():
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Simulation job not found"
+    # Also in a manager with no store, as when the API runs locally.
+    manager = SimulationJobManager(max_workers=1, ttl_seconds=60, max_records=1)
+    assert manager.get("not-a-job") is None
 
 
 def test_core_job_returns_stable_envelope():

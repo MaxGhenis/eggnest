@@ -206,6 +206,7 @@ def test_one_failed_option_keeps_the_others(manager, workers):
     status = manager.get(job_id)
 
     assert status.status == "partial"
+    assert status.error is None
     assert [row.state for row in status.result.results] == ["CA", "TX"]
     failed = next(option for option in status.options if option.option == "NV")
     assert failed.status == "failed"
@@ -504,7 +505,8 @@ def test_two_containers_start_a_repeat_once(monkeypatch, earlier, hour_ends):
 
     def make():
         clock.time = start - timedelta(seconds=60)
-        containers = Containers()
+        # A repeat is not one more comparison, so it is never one too many.
+        containers = Containers(max_active_per_caller=1)
         if earlier:
             compare_states(containers.a, ["NV"])
             for worker_job in list(containers.workers.spawned):
@@ -688,10 +690,14 @@ def test_a_comparison_without_a_deadline_is_deleted(manager, workers):
     entry = dict(workers.store.get(key))
     entry.pop("deadline", None)
     workers.store.put(key, {**entry, "updated_at": entry["created_at"]})
+    # The last release's simulations have none either, and are not ours.
+    other = {"status": "running", "updated_at": entry["created_at"]}
+    workers.store.put("simulation:other", other)
 
     assert manager.get(job_id) is None
     make_manager(workers.store).sweep()
     assert workers.store.get(key) is None
+    assert workers.store.get("simulation:other") == other
 
 
 def test_a_read_that_meets_the_deadline_reports_no_failure(monkeypatch):
@@ -721,9 +727,10 @@ def test_a_read_that_meets_the_deadline_reports_no_failure(monkeypatch):
     assert None in seen
 
 
-def test_results_are_not_removed_to_make_room(manager, workers):
+def test_results_are_not_removed_to_make_room(monkeypatch, workers):
     """Losing one option would change a comparison that has ended, so a new
-    one is refused instead."""
+    one is refused instead, until the old ones are past their hour."""
+    clock = Clock(monkeypatch)
     manager = make_manager(workers.store, max_option_records=5)
     manager.set_external_runner(workers.spawn)
     first = compare_states(manager, ["TX"]).job_id
@@ -734,8 +741,12 @@ def test_results_are_not_removed_to_make_room(manager, workers):
     with pytest.raises(ComparisonLimitReached, match="in the past hour"):
         compare_states(manager, ["WA"])
 
+    clock.move(3599)
     assert manager.get(first).status == "succeeded"
     assert manager.get(second).status == "succeeded"
+    # Before the next sweep.
+    clock.move(2)
+    assert compare_states(manager, ["WA"]).status == "queued"
 
 
 @pytest.mark.parametrize(
@@ -779,8 +790,15 @@ def test_any_job_request_deletes_what_is_over_an_hour_old(
     manager = make_manager(store)
     manager.set_external_runner(workers.spawn)
     monkeypatch.setattr(main, "comparison_jobs", manager)
-    for jobs in (main.simulation_jobs, main.core_jobs):
-        monkeypatch.setattr(jobs, "_external_runner", lambda job_id, params: None)
+    for name, manager_class in (
+        ("simulation_jobs", simulation_jobs.SimulationJobManager),
+        ("core_jobs", simulation_jobs.CoreJobManager),
+    ):
+        jobs = manager_class(
+            max_workers=1, ttl_seconds=3600, max_records=100, snapshot_store=store
+        )
+        jobs.set_external_runner(lambda job_id, work: None)
+        monkeypatch.setattr(main, name, jobs)
 
     def request():
         response = TestClient(main.app).request(method, path, content=body)
@@ -794,6 +812,9 @@ def test_any_job_request_deletes_what_is_over_an_hour_old(
             if key.startswith(prefix) and not key.startswith("comparison-claim:")
         }
 
+    # One job of each kind.
+    main.simulation_jobs.submit(base_input())
+    main.core_jobs.submit(build_us_retirement_scenario(base_input()))
     compare_states(manager, ["TX"])
     clock.move(600)
     for worker_job in list(workers.spawned):
@@ -806,22 +827,24 @@ def test_any_job_request_deletes_what_is_over_an_hour_old(
     # 59 and 29 minutes old: nothing goes.
     clock.move(1740)
     request()
-    assert stored() == both
+    assert both <= stored()
 
-    # 61 and 31 minutes old: the older one goes, all of it.
+    # 61 and 31 minutes old: the older ones go, whole.
     clock.move(120)
     request()
-    assert stored() == both - old
+    assert not old & stored()
+    assert both - old <= stored()
     assert f"comparison:{newer}" in stored()
 
-    clock.move(3600)
+    # An hour later nothing is left but a job this request itself submitted.
+    clock.move(3601)
     request()
-    assert stored() == set()
-    claims = dict(store.items())
-    assert all(set(v) == {"job_id", "created_at", "deadline"} for v in claims.values())
-    clock.move(3600)
+    assert len(stored()) == (code == 202)
+    claims = [v for k, v in store.items() if k.startswith("comparison-claim:")]
+    assert all(set(claim) == {"job_id", "created_at", "deadline"} for claim in claims)
+    clock.move(3601)
     request()
-    assert store.items() == []
+    assert len(store.items()) == (code == 202)
 
 
 def test_a_failing_sweep_fails_no_request(monkeypatch):

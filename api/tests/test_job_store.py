@@ -4,6 +4,8 @@ Every test runs for the three kinds of job: the main simulator's, the core
 engine's and a comparison's options.
 """
 
+from datetime import datetime
+
 import pytest
 
 from eggnest import simulation_jobs
@@ -309,14 +311,22 @@ def test_a_result_is_gone_at_the_deadline_before_any_sweep(jobs, clock):
 
     clock.move(HOUR - 601)
     status = jobs.a.get(job_id)
-    assert status.status == "succeeded"
+    assert (status.status, status.current_year) == ("succeeded", 3)
     # Whole, with the yearly paths that only comparisons leave out.
     result = status.result.model_dump()
     if jobs.is_core:
         result = result["outputs"]["us_simulation_result"]
     assert result["percentile_paths"] == {"p50": [1.0]}
+    waiting = jobs.submit()
     clock.move(2)
     assert jobs.a.get(job_id) is None
+
+    # Nor does a job that never ended outlive it, where none can be lost.
+    clock.move(HOUR - 60)
+    jobs.a.sweep()
+    clock.move(59)
+    assert waiting in " ".join(jobs.store.data)
+    assert jobs.container(in_process=True)._read(waiting) is None
 
 
 def test_the_container_that_deletes_can_have_a_faster_clock(jobs, clock):
@@ -380,6 +390,11 @@ def test_a_job_removed_to_make_room_stays_gone(submitted, clock):
             # What keeps it gone stays, without the result.
             ends = [v for k, v in jobs.store.data.items() if k.endswith(":end")]
             assert [set(end) for end in ends] == [{"status", "created_at", "deadline"}]
+            created, deadline = (
+                datetime.fromisoformat(ends[0][name])
+                for name in ("created_at", "deadline")
+            )
+            assert (deadline - created).total_seconds() == HOUR
     assert removed > 3
 
 
@@ -399,6 +414,15 @@ def test_a_thread_of_this_process_does_not_bring_its_job_back(jobs, clock):
     assert FakeSimulator.years == [1, 2]
     assert jobs.store.data == {}
     assert local.get(job_id) is None
+
+    # A thread's error ends its job, as a worker's does.
+    FakeSimulator.during = lambda: None
+    FakeSimulator.error = ValueError("Cannot simulate this")
+    local = jobs.container(in_process=True)
+    job_id = local.submit(jobs.work).job_id
+    local._executor.shutdown(wait=True)
+    assert jobs.b.get(job_id).status == "failed"
+    assert jobs.b.get(job_id).error == "Cannot simulate this"
 
 
 # === Waiting, silence and clocks ===
@@ -483,6 +507,22 @@ def test_a_worker_of_the_last_release_is_given_its_fifteen_minutes(jobs, clock):
     assert jobs.a.get(job_id).status == "running"
     clock.move(2)
     assert jobs.a.get(job_id).status == "failed"
+
+
+def test_a_job_the_last_release_submitted_runs(jobs, clock):
+    """Its record has no deadline, so the worker gives it an hour."""
+    in_time, too_late = jobs.submit(), jobs.submit()
+    jobs.write_as_the_last_release_did(in_time)
+    jobs.write_as_the_last_release_did(too_late, status="running")
+
+    clock.move(60)
+    jobs.run_worker(in_time)
+    assert jobs.a.get(in_time).status == "succeeded"
+
+    clock.move(HOUR)
+    FakeSimulator.years.clear()
+    jobs.run_worker(too_late)
+    assert FakeSimulator.years == []
 
 
 def test_an_end_the_last_release_wrote_stands(submitted, clock):
