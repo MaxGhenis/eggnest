@@ -13,9 +13,28 @@ from .models import Holding, SimulationInput
 from .returns import BOND_FUNDS, generate_fund_returns
 from .rmd import get_rmd_factor
 
-# Less than this is a rounding error, not money: a balance under half a cent is
-# $0, and so is a shortfall of half a cent or less.
+# Less than this is a rounding error, not money.
 HALF_CENT = 0.005
+# Floats can put an amount of exactly half a cent on either side of it: $5.005
+# less $5 comes to 0.00499999999999989, and $30,000 less $29,999.995 to a
+# trillionth of a dollar over 0.005. So half a cent takes in everything within a
+# millionth of a dollar of it, far more than the error for any household.
+FLOAT_ERROR = 1e-6
+
+
+def is_money(balance: float | np.ndarray) -> bool | np.ndarray:
+    """Whether a balance counts: half a cent or more. Any less is $0.
+
+    With ``is_shortfall`` this is the one rule for the edge. An amount of
+    exactly half a cent always goes the household's way.
+    """
+    return balance > HALF_CENT - FLOAT_ERROR
+
+
+def is_shortfall(amount: float | np.ndarray) -> bool | np.ndarray:
+    """Whether an amount still to be found counts: more than half a cent."""
+    return amount > HALF_CENT + FLOAT_ERROR
+
 
 # Account type categories
 TRADITIONAL_ACCOUNTS = ("traditional_401k", "traditional_ira")
@@ -96,12 +115,12 @@ class HoldingsTracker:
         merged = merge_holdings(holdings)
 
         # Each fund's returns are shared by every holding of it. A fund that holds
-        # nothing beside others that do draws none: an empty holding stays empty,
-        # so listing one must not change what the others draw. Sorted, because
-        # the order decides which random draws each fund gets, and Python orders
-        # a set of strings differently in each process.
+        # nothing draws none: an empty holding stays empty, so listing one must
+        # not change what other funds draw, or who dies when, which is drawn
+        # next. Sorted, because the order decides which random draws each fund
+        # gets, and Python orders a set of strings differently in each process.
         funds = {fund for _, fund in merged}
-        drawn = {fund for (_, fund), total in merged.items() if total > 0} or funds
+        drawn = {fund for (_, fund), total in merged.items() if total > 0}
         nothing = np.zeros((n_simulations, n_years))
         self._fund_returns: dict[str, tuple[np.ndarray, np.ndarray]] = dict.fromkeys(
             funds, (nothing, nothing)
@@ -151,7 +170,7 @@ class HoldingsTracker:
         most 20, and this clears under ten cents however they were entered.
         """
         for h in self.holdings:
-            h.balance = np.where(h.balance < HALF_CENT, 0.0, h.balance)
+            h.balance = np.where(is_money(h.balance), h.balance, 0.0)
 
     @property
     def total_balance(self) -> np.ndarray:
@@ -477,6 +496,18 @@ class HoldingsTracker:
         )
 
 
+def return_model_used(params: SimulationInput) -> str:
+    """The return model that a plan runs with, which its assumptions name.
+
+    A list of holdings draws each fund's returns from that fund's own history,
+    one year or one block of years at a time. The other two models don't exist
+    for it, so it runs the bootstrap when asked for them.
+    """
+    if params.holdings and params.return_model in ("normal", "historical"):
+        return "bootstrap"
+    return params.return_model
+
+
 def create_holdings_tracker(
     params: SimulationInput,
     n_simulations: int,
@@ -503,10 +534,6 @@ def create_holdings_tracker(
         n_simulations=n_simulations,
         n_years=n_years,
         withdrawal_strategy=params.withdrawal_strategy,
-        return_method=(
-            params.return_model
-            if params.return_model in ("bootstrap", "block_bootstrap")
-            else "bootstrap"
-        ),
+        return_method=return_model_used(params),
         rng=rng,
     )

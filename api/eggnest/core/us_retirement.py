@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from eggnest import __version__
+from eggnest.holdings import return_model_used
 from eggnest.models import SimulationInput, SimulationResult
 from eggnest.rmd import rmd_start_age
 from eggnest.simulation import START_YEAR, MonteCarloSimulator
@@ -101,12 +102,13 @@ def _normalize_scenario(
 
 
 def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
+    return_model = return_model_used(inputs)
     assumptions: dict[str, Any] = {
         "currency": "USD",
         "simulation_start_year": START_YEAR,
         "state": inputs.state,
         "filing_status": inputs.filing_status,
-        "return_model": inputs.return_model,
+        "return_model": return_model,
         "stock_allocation": inputs.stock_allocation,
         "stock_index": inputs.stock_index,
         "bond_index": inputs.bond_index,
@@ -149,7 +151,7 @@ def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
         ),
         "account_rules": {
             "traditional_accounts": (
-                "Withdrawals and RMDs are modeled as IRA or workplace plan "
+                "Withdrawals for spending and RMDs are modeled as IRA or workplace plan "
                 "distributions, by each account's balance; "
                 f"{_rmd_age_rule(inputs)} "
                 "dividends reinvest untaxed inside the account."
@@ -159,19 +161,23 @@ def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
                 "untaxed inside the account."
             ),
             "taxable_accounts": (
-                "Realized taxable-account withdrawals are modeled as capital "
-                "gains; dividends are distributed as taxable cash income, "
-                "qualified from stock funds and ordinary from bond funds."
+                "Withdrawals for spending are modeled as capital gains in full; "
+                "dividends are distributed as taxable cash income, qualified "
+                "from stock funds and ordinary from bond funds."
+            ),
+            "withdrawals_for_tax": (
+                "The extra withdrawal that pays the year's tax, from any "
+                "account, is not taxed."
             ),
             "unspent_portfolio_income": (
                 "Taxable dividends and RMDs beyond spending are taxed and put "
                 "back into the portfolio. With no cost basis tracked, they are "
-                "taxed again when withdrawn. Other income beyond spending pays "
+                "taxed again when withdrawn for spending. Other income beyond spending pays "
                 "tax before the portfolio does, and what is left is not saved."
             ),
         },
     }
-    if inputs.return_model == "normal":
+    if return_model == "normal":
         assumptions["normal_return_model"] = {
             "expected_return": inputs.expected_return,
             "return_volatility": inputs.return_volatility,
@@ -272,6 +278,12 @@ def _caveats(inputs: SimulationInput) -> list[str]:
         caveats.append("Pensions are modeled without survivor continuation options.")
     if not inputs.holdings:
         caveats.append(
-            "Legacy single-portfolio mode treats withdrawals as taxable capital gains; holdings mode is required for account-specific traditional, Roth, and taxable treatment."
+            "Legacy single-portfolio mode treats withdrawals for spending as taxable capital gains; holdings mode is required for account-specific traditional, Roth, and taxable treatment."
+        )
+    return_model = return_model_used(inputs)
+    if return_model != inputs.return_model:
+        caveats.append(
+            f"The {inputs.return_model} return model was requested, but a list of "
+            f"holdings doesn't support it, so this ran the {return_model} model."
         )
     return caveats

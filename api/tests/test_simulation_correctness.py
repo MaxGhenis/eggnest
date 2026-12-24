@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
-from eggnest.holdings import HoldingsTracker
+from eggnest.holdings import HoldingsTracker, is_shortfall
 from eggnest.models import (
     AnnuityInput,
     Holding,
@@ -16,7 +16,6 @@ from eggnest.models import (
 )
 from eggnest.returns import generate_blended_returns
 from eggnest.simulation import (
-    SHORTFALL,
     MonteCarloSimulator,
     _social_security_by_person,
     compare_to_annuity,
@@ -571,8 +570,8 @@ class TestEmptyPortfolio:
     @given(cents=st.integers(200, 1_000_000_000))
     def test_the_one_cent_test_holds_for_any_amount(self, cents):
         spending = cents / 100
-        assert spending - (cents - 1) / 100 > SHORTFALL
-        assert spending - (cents - 0.5) / 100 <= SHORTFALL
+        assert is_shortfall(spending - (cents - 1) / 100)
+        assert not is_shortfall(spending - (cents - 0.5) / 100)
 
     @settings(max_examples=15)
     @example(benefit=2_000, spouse_benefit=1_000)
@@ -795,20 +794,21 @@ class TestInitialWithdrawalRate:
             100 * first.withdrawal / params.total_capital
         )
 
-    def test_zero_year_fixed_annuity_excludes_payments_but_counts_pension(self):
+    def test_the_shortest_fixed_annuity_and_a_pension_both_count(self):
         params = _flat_market_input(
             max_age=66,
             pension_annual=5_000,
             has_annuity=True,
             annuity=AnnuityInput(
-                annuity_type="fixed_period", monthly_payment=1_000, guarantee_years=0
+                annuity_type="fixed_period", monthly_payment=1_000, guarantee_years=1
             ),
         )
         result = _run_with_gain_taxes(MonteCarloSimulator(params))
         first = result.year_breakdown[0]
-        assert first.annuity == 0
+        assert first.annuity == 12_000
         assert first.pension == 5_000
-        assert result.initial_withdrawal_rate == pytest.approx(3.5)
+        # $40,000 less $12,000 and $5,000, out of $1 million.
+        assert result.initial_withdrawal_rate == pytest.approx(2.3)
 
 
 @pytest.mark.parametrize(

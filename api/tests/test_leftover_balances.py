@@ -133,7 +133,11 @@ def test_a_market_fall_alone_is_not_a_failure(held):
 
 
 def test_a_cent_split_within_one_fund_and_account_stays():
-    parts = [taxable(0.003), taxable(0.004), taxable(0.003)]
+    # The API takes no amount between $0 and a cent, so skip its check.
+    parts = [
+        Holding.model_construct(account_type="taxable", fund="vt", balance=balance)
+        for balance in (0.003, 0.004, 0.003)
+    ]
     tracker = HoldingsTracker(parts, 2, 1)
     np.testing.assert_array_equal(tracker.total_balance, 0.01)
 

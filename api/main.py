@@ -4,6 +4,7 @@ import json
 import logging
 import math
 
+import numpy as np
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -60,6 +61,7 @@ from eggnest.simulation import (
     MonteCarloSimulator,
     compare_to_annuity,
     run_with_and_without_annuity,
+    with_a_seed,
 )
 from eggnest.simulation_jobs import CoreJobManager, SimulationJobManager
 from eggnest.ss_timing import (
@@ -324,17 +326,20 @@ def compare_states_endpoint(comparison: StateComparisonInput):
     """
     Compare simulation outcomes across different states.
 
-    Runs the same simulation for each state and compares tax impact.
+    Runs the same simulation, with the same markets and deaths, for each state
+    and compares tax impact path by path.
     Useful for comparing state-level tax differences under shared assumptions.
     """
-    base_input = _cap_comparison_simulations(comparison.base_input)
+    base_input = with_a_seed(_cap_comparison_simulations(comparison.base_input))
     base_state = base_input.state
     all_states = [base_state] + [
         s for s in comparison.compare_states if s != base_state
     ]
 
     results: list[StateResult] = []
-    base_taxes = 0.0
+    # Each path's own saving, then the median. The base state runs first.
+    tax_savings: dict[str, float] = {}
+    base_taxes = None
 
     for state in all_states:
         # Create a copy of input with the new state
@@ -352,11 +357,9 @@ def compare_states_endpoint(comparison: StateComparisonInput):
         )
         results.append(result)
 
-        if state == base_state:
-            base_taxes = sim_result.total_taxes_median
-
-    # Calculate tax savings vs base state
-    tax_savings = {r.state: base_taxes - r.total_taxes_median for r in results}
+        if base_taxes is None:
+            base_taxes = simulator._total_taxes
+        tax_savings[state] = float(np.median(base_taxes - simulator._total_taxes))
 
     return StateComparisonResult(
         base_state=base_state,

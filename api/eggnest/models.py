@@ -10,6 +10,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -111,9 +112,18 @@ class AnnuityInput(BaseModel):
         le=30,
         description=(
             "How many years are guaranteed, dead or alive. A fixed period pays "
-            "for this long. life_only has no guarantee and ignores it"
+            "for this long, so it needs at least 1. life_only has no guarantee "
+            "and ignores it"
         ),
     )
+
+    @field_validator("guarantee_years")
+    @classmethod
+    def _a_fixed_period_has_a_length(cls, years: int, info: ValidationInfo) -> int:
+        """A check on this field, so that the error names it."""
+        if years < 1 and info.data.get("annuity_type") == "fixed_period":
+            raise ValueError("A fixed period needs at least 1 year")
+        return years
 
     @property
     def guaranteed_years(self) -> int:
@@ -239,7 +249,11 @@ class SimulationInput(BaseModel):
     return_model: Literal["bootstrap", "block_bootstrap", "historical", "normal"] = (
         Field(
             default="bootstrap",
-            description="Return generation method: bootstrap (default), block_bootstrap, historical, or normal",
+            description=(
+                "Return generation method: bootstrap (default), block_bootstrap, "
+                "historical, or normal. With a list of holdings, only the two "
+                "bootstraps are available, and the other two run bootstrap"
+            ),
         )
     )
 
@@ -395,7 +409,11 @@ class YearBreakdown(BaseModel):
         default=0, description="Annuity payments while anyone in the household is alive"
     )
     total_income: float = Field(
-        ..., description="Total income for the year, before portfolio withdrawals"
+        ...,
+        description=(
+            "Median of each path's own income for the year, before portfolio "
+            "withdrawals. The medians above need not add up to it"
+        ),
     )
 
     # Withdrawals and taxes
@@ -495,7 +513,8 @@ class SimulationResult(BaseModel):
             "Median of each path's total put back into the portfolio: taxable "
             "dividends and required withdrawals beyond spending, before tax. "
             "Tax on them is in total taxes, and they are taxed again when "
-            "withdrawn, because the simulator doesn't track cost basis. "
+            "withdrawn for spending, because the simulator doesn't track cost "
+            "basis. "
             "Null only in a result saved by a release without this field."
         ),
     )
@@ -660,7 +679,7 @@ class AnnuityComparisonResult(BaseModel):
         description=(
             "Median of what the annuity pays on each path within the plan's "
             "years, before tax: while the primary person lives, and until any "
-            "guarantee ends. Guaranteed payments after a death count"
+            "guarantee ends. Guaranteed payments count after everyone has died too"
         ),
     )
     probability_simulation_beats_annuity: float = Field(
@@ -741,7 +760,12 @@ class StateComparisonResult(BaseModel):
     results: list[StateResult]
     tax_savings_vs_base: dict[str, float] = Field(
         ...,
-        description="Modeled tax difference relative to base state (positive = lower modeled taxes)",
+        description=(
+            "Median across paths of the tax each path saves over its years by "
+            "living in this state instead of the base state, facing the same "
+            "markets and deaths. Positive means lower modeled taxes. It need not "
+            "equal the difference between the two states' median taxes"
+        ),
     )
 
 
@@ -868,7 +892,7 @@ class WithdrawalStrategyComparisonInput(BaseModel):
     random_seed: int | None = Field(
         default=0,
         ge=0,
-        description="Shared seed used for all strategy runs so differences reflect withdrawal order rather than different market paths. Set null to use the base input seed.",
+        description="Shared seed used for all strategy runs so differences reflect withdrawal order rather than different market paths. Set null to use the base input's seed, or one drawn for all the runs if it has none.",
     )
 
     @model_validator(mode="after")
@@ -890,8 +914,21 @@ class WithdrawalStrategyResult(BaseModel):
     median_depletion_age: int | None = None
     initial_withdrawal_rate: float
     success_rate_delta_vs_base: float
-    median_final_value_delta_vs_base: float
-    total_taxes_delta_vs_base: float
+    median_final_value_delta_vs_base: float = Field(
+        ...,
+        description=(
+            "Median across paths of each path's final value less its final value "
+            "with the base strategy. It need not equal the difference between "
+            "the two medians"
+        ),
+    )
+    total_taxes_delta_vs_base: float = Field(
+        ...,
+        description=(
+            "Median across paths of each path's total taxes less its total taxes "
+            "with the base strategy, in the same way"
+        ),
+    )
 
 
 class WithdrawalStrategyComparisonResult(BaseModel):

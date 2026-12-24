@@ -4,7 +4,7 @@ from datetime import datetime
 
 import numpy as np
 
-from .holdings import HALF_CENT, create_holdings_tracker
+from .holdings import create_holdings_tracker, is_money, is_shortfall
 from .household_year import HouseholdYear
 from .models import AnnuityInput, SimulationInput, SimulationResult, YearBreakdown
 from .mortality import generate_alive_mask, generate_joint_alive_mask
@@ -13,11 +13,6 @@ from .tax import TaxCalculator
 
 # Base year for calendar year calculations
 START_YEAR = datetime.now().year
-
-# A shortfall counts once it is over half a cent. The millionth of a dollar is
-# room for float error: $30,000 - $29,999.995 is a trillionth of a dollar over
-# 0.005. The error stays far below this for any household.
-SHORTFALL = HALF_CENT + 1e-6
 
 
 def _display_progress_year(raw_year: float, total_years: int) -> int:
@@ -166,7 +161,7 @@ class MonteCarloSimulator:
             paths[:, 0] = self.tracker.total_balance
         else:
             # Legacy mode: single total_capital
-            paths[:, 0] = p.total_capital if p.total_capital >= HALF_CENT else 0.0
+            paths[:, 0] = p.total_capital if is_money(p.total_capital) else 0.0
 
         failure_year = np.full(n_sims, n_years + 1, dtype=float)
 
@@ -175,6 +170,10 @@ class MonteCarloSimulator:
         if not self.tracker:
             if self.return_paths is not None:
                 price_growth, stock_yields, bond_yields = self.return_paths
+            elif p.total_capital <= 0:
+                # Nothing invested draws nothing, as with a list of empty
+                # holdings, so both see the same deaths.
+                price_growth, stock_yields, bond_yields = np.zeros((3, n_sims, n_years))
             else:
                 price_growth, stock_yields, bond_yields = generate_blended_returns(
                     n_simulations=n_sims,
@@ -233,6 +232,7 @@ class MonteCarloSimulator:
         yearly_pension = np.zeros((n_sims, n_years))
         yearly_dividends = np.zeros((n_sims, n_years))
         yearly_annuity = np.zeros((n_sims, n_years))
+        yearly_income = np.zeros((n_sims, n_years))
         yearly_withdrawal = np.zeros((n_sims, n_years))
         yearly_reinvested = np.zeros((n_sims, n_years))
         yearly_reinvested_rmd = np.zeros((n_sims, n_years))
@@ -345,8 +345,10 @@ class MonteCarloSimulator:
             pension_total = pension.sum(axis=1)
             ss_income = social_security_paid.sum(axis=1)
 
-            # Annuity income. A guarantee that outlives the household pays its
-            # estate, which is not household income.
+            # Annuity income. Guaranteed payments after the primary's death go to
+            # a living spouse, as the spouse's income. After the last death
+            # they are no longer household income, and only the annuity
+            # comparison counts them.
             annuity_income = np.where(alive, annuity_paid[:, year], 0.0)
 
             # Portfolio dividend income
@@ -392,13 +394,13 @@ class MonteCarloSimulator:
             no_withdrawal = np.zeros(n_sims)
 
             # Total income including dividends reduces withdrawal needs
-            total_income_for_spending = total_guaranteed + dividends
+            income = total_guaranteed + dividends
 
             # Net withdrawal needed from portfolio; dead paths stop spending
             # so estates freeze at their value at death.
             net_need = np.where(
                 alive,
-                np.maximum(0.0, spending_need - total_income_for_spending),
+                np.maximum(0.0, spending_need - income),
                 0.0,
             )
 
@@ -428,10 +430,10 @@ class MonteCarloSimulator:
                 gains = funded_need
                 from_iras = from_workplace_plans = no_withdrawal
 
-            # Tax the household. Nothing else in the simulator says who is in
-            # it or what their income is. Accounts have no owner here, so what
-            # comes out of them, and any annuity, goes to the primary while
-            # alive and then to the survivor.
+            # Tax the household. A HouseholdYear is the one form in which it
+            # reaches the tax engine. Accounts have no owner here, so what comes
+            # out of them, and any annuity, goes to the primary while alive and
+            # then to the survivor.
             #
             # Someone first marked dead this year died during last year, when
             # they still had a full year's income. So a couple files jointly
@@ -509,14 +511,14 @@ class MonteCarloSimulator:
             else:
                 gross_withdrawal = np.minimum(available, funded_need + tax_need)
                 new_value = available - gross_withdrawal
-                new_value = np.where(new_value < HALF_CENT, 0.0, new_value)
+                new_value = np.where(is_money(new_value), new_value, 0.0)
 
             # A path fails in the first year that it needs the portfolio and ends
             # with nothing. With no need, a balance that the market takes under
             # half a cent is no failure, as starting with nothing isn't. A tiny
             # need is rounding: incomes that add up to spending can miss it by a
             # trillionth of a dollar.
-            needed = net_need + tax_need > SHORTFALL
+            needed = is_shortfall(net_need + tax_need)
             depleted = alive & (new_value <= 0) & needed
             depleted_mask = depleted & (failure_year > year)
             failure_year[depleted_mask] = year + 1
@@ -538,14 +540,8 @@ class MonteCarloSimulator:
             yearly_state_tax[:, year] = state_tax
             yearly_payroll_tax[:, year] = payroll_tax
             yearly_total_tax[:, year] = estimated_taxes
-            cash_received = (
-                yearly_employment[:, year]
-                + yearly_ss[:, year]
-                + yearly_pension[:, year]
-                + yearly_dividends[:, year]
-                + yearly_annuity[:, year]
-                + yearly_withdrawal[:, year]
-            )
+            yearly_income[:, year] = income
+            cash_received = income + gross_withdrawal
             yearly_net_income[:, year] = cash_received - estimated_taxes
             # Withdrawals are taxed too, so they belong in the denominator.
             np.divide(
@@ -628,10 +624,10 @@ class MonteCarloSimulator:
         # Exclude the no-failure sentinel (n_years + 1) even when it is <= 10.
         prob_10_year_failure = float(np.mean(failure_year <= min(10, n_years)))
 
-        # Each figure below is a median across paths. Net income, tax rate and
-        # return are worked out on each path first: combining the medians of
-        # their parts would mix different paths and can give a figure that no
-        # path had.
+        # Each figure below is a median across paths. Total income, net income,
+        # tax rate and return are worked out on each path first: combining the
+        # medians of their parts would mix different paths and can give a figure
+        # that no path had.
         year_breakdown = []
         for year in range(n_years):
             current_age = p.current_age + year
@@ -651,7 +647,7 @@ class MonteCarloSimulator:
             payroll_tax = float(np.median(yearly_payroll_tax[:, year]))
             total_tax = float(np.median(yearly_total_tax[:, year]))
 
-            total_income = employment + ss + pension_val + divs + annuity_val
+            total_income = float(np.median(yearly_income[:, year]))
             net_income = float(np.median(yearly_net_income[:, year]))
             effective_rate = float(np.median(yearly_tax_rate[:, year]))
             # Paths that began the year with no balance, or after death, have
@@ -794,6 +790,18 @@ def run_together(simulators: list[MonteCarloSimulator]) -> list[SimulationResult
         ]
 
 
+def with_a_seed(params: SimulationInput) -> SimulationInput:
+    """The plan with a random seed, drawn now if it has none.
+
+    Runs that are compared path by path need to share one, so that each path
+    meets the same markets and deaths in every run.
+    """
+    if params.random_seed is not None:
+        return params
+    seed = int(np.random.default_rng().integers(2**32))
+    return params.model_copy(update={"random_seed": seed})
+
+
 def run_with_and_without_annuity(
     params: SimulationInput,
 ) -> tuple[SimulationResult, SimulationResult, np.ndarray, np.ndarray]:
@@ -810,9 +818,7 @@ def run_with_and_without_annuity(
     if not params.has_annuity:
         raise ValueError("The plan has no annuity to compare")
 
-    if params.random_seed is None:
-        seed = int(np.random.default_rng().integers(2**32))
-        params = params.model_copy(update={"random_seed": seed})
+    params = with_a_seed(params)
     without = params.model_copy(update={"has_annuity": False, "annuity": None})
     simulators = [MonteCarloSimulator(params), MonteCarloSimulator(without)]
     result, portfolio_result = run_together(simulators)
@@ -854,7 +860,7 @@ def compare_to_annuity(
     median_paid = float(np.median(annuity_paid))
     n_paths = len(net_withdrawn)
     # Equal totals can differ by a rounding error, which isn't being ahead.
-    ahead = int(np.sum(net_withdrawn - annuity_paid > HALF_CENT))
+    ahead = int(np.sum(is_shortfall(net_withdrawn - annuity_paid)))
     succeeds = round(portfolio_result.success_rate * n_paths)
 
     return {

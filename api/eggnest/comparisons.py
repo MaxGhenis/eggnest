@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import numpy as np
+
 from .models import (
     HistoricalCohortComparisonInput,
     HistoricalCohortComparisonResult,
@@ -13,7 +15,7 @@ from .models import (
     WithdrawalStrategyResult,
 )
 from .returns import generate_blended_historical_cohort_returns
-from .simulation import MonteCarloSimulator
+from .simulation import MonteCarloSimulator, with_a_seed
 
 
 def compare_withdrawal_strategies(
@@ -27,21 +29,23 @@ def compare_withdrawal_strategies(
     base_input = comparison.base_input
     base_strategy = base_input.withdrawal_strategy
     strategies = _unique_strategies([base_strategy, *comparison.strategies])
-    shared_seed = (
-        comparison.random_seed
-        if comparison.random_seed is not None
-        else base_input.random_seed
-    )
+    if comparison.random_seed is not None:
+        base_input = base_input.model_copy(
+            update={"random_seed": comparison.random_seed}
+        )
+    # Each path meets the same markets and deaths with every strategy.
+    base_input = with_a_seed(base_input)
 
     raw_results: dict[WithdrawalStrategy, SimulationResult] = {}
+    final_values: dict[WithdrawalStrategy, np.ndarray] = {}
+    total_taxes: dict[WithdrawalStrategy, np.ndarray] = {}
     for strategy in strategies:
-        params = base_input.model_copy(
-            update={
-                "withdrawal_strategy": strategy,
-                "random_seed": shared_seed,
-            }
+        simulator = MonteCarloSimulator(
+            base_input.model_copy(update={"withdrawal_strategy": strategy})
         )
-        raw_results[strategy] = MonteCarloSimulator(params).run()
+        raw_results[strategy] = simulator.run()
+        final_values[strategy] = simulator._final_values
+        total_taxes[strategy] = simulator._total_taxes
 
     base_result = raw_results[base_strategy]
     rows = [
@@ -54,11 +58,11 @@ def compare_withdrawal_strategies(
             median_depletion_age=result.median_depletion_age,
             initial_withdrawal_rate=result.initial_withdrawal_rate,
             success_rate_delta_vs_base=result.success_rate - base_result.success_rate,
-            median_final_value_delta_vs_base=(
-                result.median_final_value - base_result.median_final_value
+            median_final_value_delta_vs_base=float(
+                np.median(final_values[strategy] - final_values[base_strategy])
             ),
-            total_taxes_delta_vs_base=(
-                result.total_taxes_median - base_result.total_taxes_median
+            total_taxes_delta_vs_base=float(
+                np.median(total_taxes[strategy] - total_taxes[base_strategy])
             ),
         )
         for strategy, result in raw_results.items()
@@ -66,7 +70,7 @@ def compare_withdrawal_strategies(
 
     return WithdrawalStrategyComparisonResult(
         base_strategy=base_strategy,
-        shared_random_seed=shared_seed,
+        shared_random_seed=base_input.random_seed,
         results=rows,
         comparison_summary=_summary(rows, base_strategy),
     )

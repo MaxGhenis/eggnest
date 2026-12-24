@@ -1,7 +1,8 @@
-"""What the US simulator tells the tax engine about each household.
+"""The one form in which a simulated household reaches the tax engine.
 
-This is the only place that says, for every path and year, who is alive, how
-old each person is, what each receives and as what, and how they file.
+``simulation.py`` works out who is alive, their ages and what each receives, and
+fills this in for every path of a year. This says which kinds of income there
+are, what each is to PolicyEngine-US, and how the household then files.
 """
 
 from __future__ import annotations
