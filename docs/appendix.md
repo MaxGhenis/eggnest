@@ -112,9 +112,12 @@ function simulate(params, n_simulations):
             # Calculate income
             spending_need = annual_spending
             other_income = social_security + pension + employment
-            net_need = max(0, spending_need - other_income)
+            net_need = max(0, spending_need - other_income - dividends)
+            surplus_dividends = max(
+                0, dividends - max(0, spending_need - other_income))
 
             # Calculate RMD if applicable
+            # (age is the surviving spouse's once the primary dies)
             if age >= 73:
                 rmd = traditional_balance / rmd_factor(age)
                 rmd = min(rmd, traditional_balance)
@@ -122,11 +125,13 @@ function simulate(params, n_simulations):
             # Determine withdrawals by strategy
             withdrawals = withdraw_by_strategy(
                 net_need, rmd, strategy, balances)
+            surplus_rmd = max(0, rmd - net_need)
 
             # Calculate taxes using PolicyEngine
             taxes = calculate_taxes(
                 traditional=withdrawals.traditional + rmd,
                 taxable=withdrawals.taxable,
+                dividends=dividends,
                 social_security=ss_income,
                 year=calendar_year
             )
@@ -136,7 +141,8 @@ function simulate(params, n_simulations):
 
             # Apply returns
             returns = sample_returns(year)
-            new_balance = (balance - gross_withdrawal) * (1 + returns)
+            new_balance = (balance - gross_withdrawal + surplus_rmd) * (1 + returns)
+            new_balance += surplus_dividends
 
             # Apply mortality
             if random() < mortality_prob(age, gender):
@@ -230,6 +236,7 @@ class SimulationResult(BaseModel):
     total_withdrawn_median: float
     total_taxes_median: float
     net_withdrawn_median: float | None
+    total_reinvested_median: float | None
     median_depletion_age: int | None
     percentile_paths: PercentilePaths
     yearly_breakdown: list[YearBreakdown]

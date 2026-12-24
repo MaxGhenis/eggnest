@@ -132,7 +132,9 @@ def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
         ),
         "account_rules": {
             "traditional_accounts": (
-                "Withdrawals and RMDs are modeled as ordinary income; "
+                "Withdrawals and RMDs are modeled as ordinary income; RMDs "
+                "start at 73 and follow the primary's age, then the surviving "
+                "spouse's, because holdings have no owner; "
                 "dividends reinvest untaxed inside the account."
             ),
             "roth_accounts": (
@@ -142,6 +144,12 @@ def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
             "taxable_accounts": (
                 "Realized taxable-account withdrawals are modeled as capital "
                 "gains; dividends are distributed as taxable cash income."
+            ),
+            "unspent_portfolio_income": (
+                "Taxable dividends and RMDs beyond spending are taxed and put "
+                "back into the portfolio. With no cost basis tracked, they are "
+                "taxed again when withdrawn. Other income beyond spending is "
+                "not saved."
             ),
         },
     }

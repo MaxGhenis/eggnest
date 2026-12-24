@@ -256,6 +256,7 @@ export function YearDetailPanel({ year, selectedYearIndex, totalYears, onClose, 
         <div>
           <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-light)] mb-2">Withdrawals & Taxes</h4>
           <DetailRow label="Withdrawal" value={formatCurrency(year.withdrawal)} />
+          {!!year.reinvested && <DetailRow label="Reinvested" value={formatCurrency(year.reinvested)} />}
           <DetailRow label="Federal tax" value={formatCurrency(year.federal_tax)} />
           <DetailRow label="State tax" value={formatCurrency(year.state_tax)} />
           <DetailRow label="Total tax" value={formatCurrency(year.total_tax)} highlight />
@@ -303,6 +304,9 @@ export function TaxSummary({ result, state }: { result: SimulationResult; state:
       <div className="space-y-2">
         {[
           ["Total withdrawals", formatCurrency(result.total_withdrawn_median)],
+          ...(result.total_reinvested_median
+            ? [["Reinvested", formatCurrency(result.total_reinvested_median)]]
+            : []),
           ["Total taxes paid", formatCurrency(result.total_taxes_median)],
           ...(result.net_withdrawn_median == null
             ? []
@@ -314,6 +318,11 @@ export function TaxSummary({ result, state }: { result: SimulationResult; state:
           </div>
         ))}
       </div>
+      {!!result.total_reinvested_median && (
+        <p className="mt-3 text-xs text-[var(--color-text-light)]">
+          Reinvested is dividends and required withdrawals you didn&apos;t need to spend, put back into the portfolio. Withdrawals after tax leaves out required withdrawals that were put back.
+        </p>
+      )}
       {result.net_withdrawn_median != null && (
         <p className="mt-3 text-xs text-[var(--color-text-light)]">
           Each year&apos;s tax comes out of that year&apos;s withdrawals first. Wages and other income pay any tax the withdrawals can&apos;t.
