@@ -72,8 +72,9 @@ class HoldingsTracker:
 
         # Generate returns for each unique fund (shared across holdings with same fund)
         self._fund_returns: dict[str, tuple[np.ndarray, np.ndarray]] = {}
-        unique_funds = {h.fund for h in holdings}
-        for fund in unique_funds:
+        # Sorted, because the order decides which random draws each fund gets,
+        # and Python orders a set of strings differently in each process.
+        for fund in sorted({h.fund for h in holdings}):
             price_growth, div_yields = generate_fund_returns(
                 fund=fund,
                 n_simulations=n_simulations,
