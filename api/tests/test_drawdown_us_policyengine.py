@@ -215,11 +215,15 @@ def test_a_large_draw_keeps_the_rates_on_its_first_dollars():
     past a $10,000 draw counts as taxable Social Security: that is where the
     draw plus half the benefits passes 26 USC 86(c)'s $25,000. Hawaii's tax
     starts a few hundred dollars later. The $7 million draw takes the sweep to
-    where floats are $1 apart, but not at a $10,000 draw."""
+    where floats are $1 apart, but not at a $10,000 draw. Bands before $10,000
+    may differ in what they cost in benefits (SNAP), not in tax."""
     bands = run_us_drawdown_year(_living_on_the_draw("HI", 7_000_000.0)).bands
-    untaxed, benefits_only, taxed = bands[:3]
-    assert untaxed.draw_to == pytest.approx(10_000.0, abs=1.0)
-    assert untaxed.social_security_taxed == pytest.approx(0.0, abs=0.001)
+    first = next(i for i, band in enumerate(bands) if band.social_security_taxed > 0.1)
+    benefits_only, taxed = bands[first : first + 2]
+    assert benefits_only.draw_from == pytest.approx(10_000.0, abs=1.0)
+    for untaxed in bands[:first]:
+        assert untaxed.social_security_taxed == pytest.approx(0.0, abs=0.001)
+        assert untaxed.to_tax == 0.0
     assert benefits_only.draw_to < 11_000.0
     assert benefits_only.social_security_taxed == pytest.approx(0.5, abs=0.001)
     assert benefits_only.to_tax == 0.0
