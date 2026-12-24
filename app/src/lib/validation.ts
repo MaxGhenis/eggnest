@@ -22,6 +22,17 @@ export function isValidRetirementAge(age: number): boolean {
   return Number.isInteger(age) && age >= MIN_AGE && age <= MAX_AGE;
 }
 
+/** A joint return needs the spouse's details, which decide the tax. */
+export function validateFilingStatus(
+  params: Pick<SimulationInput, "filing_status" | "has_spouse">,
+): ValidationError[] {
+  if (params.filing_status !== "married_filing_jointly" || params.has_spouse) return [];
+  return [{
+    field: "filing_status",
+    message: "To file jointly, include your spouse on the Spouse step, or choose another filing status",
+  }];
+}
+
 export function validateSpouseEmployment(spouse: SpouseInput): ValidationError[] {
   const errors: ValidationError[] = [];
 
@@ -148,6 +159,8 @@ export function validateSimulationInput(
       message: "Please select a valid US state",
     });
   }
+
+  errors.push(...validateFilingStatus(params));
 
   // Spouse validation (only when spouse is enabled)
   if (params.has_spouse && params.spouse) {

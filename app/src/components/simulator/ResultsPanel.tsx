@@ -264,9 +264,10 @@ export function YearDetailPanel({ year, selectedYearIndex, totalYears, onClose, 
           {!!year.reinvested && <DetailRow label="Reinvested" value={formatCurrency(year.reinvested)} />}
           <DetailRow label="Federal tax" value={formatCurrency(year.federal_tax)} />
           <DetailRow label="State tax" value={formatCurrency(year.state_tax)} />
+          {!!year.payroll_tax && <DetailRow label="Payroll tax" value={formatCurrency(year.payroll_tax)} />}
           <DetailRow label="Total tax" value={formatCurrency(year.total_tax)} highlight />
           <DetailRow label="Tax rate" value={`${(year.effective_tax_rate * 100).toFixed(1)}%`} />
-          <p className="mt-1 text-xs text-[var(--color-text-light)]">Tax as a share of income plus withdrawals</p>
+          <p className="mt-1 text-xs text-[var(--color-text-light)]">Total tax as a share of income plus withdrawals</p>
         </div>
       </div>
       <div className="mt-4 flex justify-between">
@@ -334,7 +335,7 @@ export function TaxSummary({ result, state }: { result: SimulationResult; state:
         </p>
       )}
       <p className="mt-3 text-xs text-[var(--color-text-light)]">
-        Tax calculations powered by PolicyEngine-US for accurate federal and {state} state taxes.
+        PolicyEngine-US works out federal and {state} income tax, and the payroll taxes taken from wages. All of a stock fund&apos;s dividends get the lower qualified rates, which understates tax a little. We count every dollar you take from a taxable account as a gain, which overstates it.
       </p>
     </div>
   );
@@ -367,7 +368,7 @@ export function YearBreakdownTable({ result }: { result: SimulationResult }) {
           </table>
         </div>
         <p className="mt-3 text-xs text-[var(--color-text-light)]">
-          Tax rate is tax as a share of income plus withdrawals.
+          Taxes are federal and state income tax, plus payroll tax on wages. Tax rate is that total as a share of income plus withdrawals.
         </p>
       </details>
     </div>

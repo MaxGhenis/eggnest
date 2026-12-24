@@ -77,7 +77,7 @@ describe("Yearly tax rate", () => {
     );
 
     expect(screen.getByText("Tax rate").nextSibling).toHaveTextContent("10.0%");
-    expect(screen.getByText("Tax as a share of income plus withdrawals")).toBeInTheDocument();
+    expect(screen.getByText("Total tax as a share of income plus withdrawals")).toBeInTheDocument();
   });
 
   it.each([[6_000, 1], [0, 0], [undefined, 0]])("shows %s reinvested in the year's details only when there is some", (reinvested, shown) => {
@@ -89,11 +89,22 @@ describe("Yearly tax rate", () => {
     expect(screen.queryAllByText("Reinvested")).toHaveLength(shown);
   });
 
+  it.each([[7_650, 1], [0, 0], [null, 0], [undefined, 0]])("shows %s of payroll tax in the year's details only when there is some", (payroll_tax, shown) => {
+    render(
+      <YearDetailPanel year={{ ...year, payroll_tax }} selectedYearIndex={0} totalYears={1}
+        onClose={() => {}} onPrevious={() => {}} onNext={() => {}} />,
+    );
+
+    const labels = screen.queryAllByText("Payroll tax");
+    expect(labels).toHaveLength(shown);
+    if (shown) expect(labels[0].nextSibling).toHaveTextContent("$8K");
+  });
+
   it("says what the rate is a share of under the table", () => {
     render(<YearBreakdownTable result={{ ...result, year_breakdown: [year] }} />);
 
     expect(screen.getByText("Tax rate", { selector: "th" })).toBeInTheDocument();
-    expect(screen.getByText("Tax rate is tax as a share of income plus withdrawals.")).toBeInTheDocument();
+    expect(screen.getByText(/plus payroll tax on wages\. Tax rate is that total as a share of income plus withdrawals\./)).toBeInTheDocument();
   });
 });
 

@@ -3,6 +3,7 @@ import {
   validateSimulationInput,
   validateHolding,
   validateHoldings,
+  validateFilingStatus,
   validateLifeEventInput,
   validateSpouseEmployment,
 } from "./validation";
@@ -355,6 +356,21 @@ describe("validateHoldings", () => {
     const errors = validateHoldings([]);
     expect(errors).toHaveLength(0);
   });
+});
+
+describe("validateFilingStatus", () => {
+  it("asks for the spouse behind a joint return", () => {
+    const [error, ...rest] = validateFilingStatus({ filing_status: "married_filing_jointly", has_spouse: false });
+    expect(rest).toHaveLength(0);
+    expect(error.field).toBe("filing_status");
+    expect(error.message).toContain("include your spouse");
+  });
+
+  it.each([["married_filing_jointly", true], ["single", false], ["head_of_household", false]] as const)(
+    "accepts %s with a spouse: %s", (filing_status, has_spouse) => {
+      expect(validateFilingStatus({ filing_status, has_spouse })).toHaveLength(0);
+    },
+  );
 });
 
 describe("validateLifeEventInput", () => {

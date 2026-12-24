@@ -393,8 +393,10 @@ export interface YearBreakdown {
   reinvested?: number;
   federal_tax: number;
   state_tax: number;
+  /** Payroll taxes on wages, part of total_tax. Null or absent in results from older APIs, whose totals left them out. */
+  payroll_tax?: number | null;
   total_tax: number;
-  /** Tax as a share of income plus withdrawals. */
+  /** Total tax, payroll tax included, as a share of income plus withdrawals. */
   effective_tax_rate: number;
   net_income: number;
 }

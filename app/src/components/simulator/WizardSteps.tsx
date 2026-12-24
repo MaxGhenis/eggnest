@@ -99,7 +99,7 @@ export function useWizardSteps({
 /* Step sub-components                          */
 /* ============================================ */
 
-function AboutYouStep({ params, updateParam }: {
+export function AboutYouStep({ params, updateParam }: {
   params: SimulationInput;
   updateParam: <K extends keyof SimulationInput>(key: K, value: SimulationInput[K]) => void;
 }) {
@@ -149,6 +149,9 @@ function AboutYouStep({ params, updateParam }: {
           <option value="married_filing_jointly">Married (joint)</option>
           <option value="head_of_household">Head of household</option>
         </select>
+        {params.filing_status === "married_filing_jointly" && (
+          <div className={hintCls}>Enter your spouse&apos;s age and income on the Spouse step. After one of you dies, the other files as single from the next year.</div>
+        )}
       </div>
     </div>
   );
@@ -339,7 +342,7 @@ function IncomeStep({ params, updateParam, isReceivingSS, setIsReceivingSS }: {
             min={0} step={5000}
             className="w-full border-none bg-transparent px-2 py-2.5 text-sm focus:outline-none" />
         </div>
-        <div className={hintCls}>If still working, enter your annual salary</div>
+        <div className={hintCls}>If still working, enter your annual salary before tax. We take income tax and payroll tax off it.</div>
       </div>
       {params.employment_income > 0 && (
         <div className={fieldCls}>
@@ -354,7 +357,7 @@ function IncomeStep({ params, updateParam, isReceivingSS, setIsReceivingSS }: {
   );
 }
 
-function SpouseStep({ params, updateParam, spouse, setSpouse, isSpouseReceivingSS, setIsSpouseReceivingSS }: {
+export function SpouseStep({ params, updateParam, spouse, setSpouse, isSpouseReceivingSS, setIsSpouseReceivingSS }: {
   params: SimulationInput;
   updateParam: <K extends keyof SimulationInput>(key: K, value: SimulationInput[K]) => void;
   spouse: SpouseInput;
@@ -373,7 +376,7 @@ function SpouseStep({ params, updateParam, spouse, setSpouse, isSpouseReceivingS
           className="mt-0.5 h-4 w-4 rounded border-[var(--color-border-strong)] accent-[var(--color-primary)]" />
         <div>
           <div className="text-sm font-semibold text-[var(--color-text)]">Include spouse</div>
-          <div className="text-xs text-[var(--color-text-muted)]">Model finances for both of you together</div>
+          <div className="text-xs text-[var(--color-text-muted)]">Model finances for both of you together. You file jointly while you both live.</div>
         </div>
       </label>
 

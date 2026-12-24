@@ -10,7 +10,7 @@ import {
   DEFAULT_SPOUSE,
   DEFAULT_ANNUITY,
 } from "../lib/constants";
-import { parseUrlParams, type Persona } from "../lib/simulatorUtils";
+import { fileJointlyWithSpouse, parseUrlParams, withParam, type Persona } from "../lib/simulatorUtils";
 
 interface SimulationContextValue {
   // Core state
@@ -62,7 +62,7 @@ export function SimulationProvider({ children, portfolioMode, holdings, withdraw
   const hasUrlParams = Object.keys(urlData.params).length > 0;
 
   const [params, setParams] = useState<SimulationInput>(() =>
-    hasUrlParams ? { ...DEFAULT_PARAMS, ...urlData.params } : DEFAULT_PARAMS
+    hasUrlParams ? fileJointlyWithSpouse({ ...DEFAULT_PARAMS, ...urlData.params }) : DEFAULT_PARAMS
   );
   const [spouse, setSpouse] = useState<SpouseInput>(() =>
     Object.keys(urlData.spouse).length > 0
@@ -79,7 +79,7 @@ export function SimulationProvider({ children, portfolioMode, holdings, withdraw
   const simulation = useSimulation();
 
   const updateParam = useCallback(<K extends keyof SimulationInput>(key: K, value: SimulationInput[K]) => {
-    setParams((prev) => ({ ...prev, [key]: value }));
+    setParams((prev) => withParam(prev, key, value));
   }, []);
 
   const handleSimulate = useCallback(async () => {

@@ -8,8 +8,43 @@ import { DEFAULT_ANNUITY, DEFAULT_PARAMS, DEFAULT_SPOUSE, URL_PARAM_MAP } from "
 import {
   ASSUMED_INFLATION, buildFullParams, buildUrlParams, formatCurrency, formatPercent, getErrorInfo,
   describeRequiredWithdrawals, getSuccessRateInterpretation, getWithdrawalRateContext, parseUrlParams,
-  requiredWithdrawalStartAge,
+  fileJointlyWithSpouse, requiredWithdrawalStartAge, withParam,
 } from "./simulatorUtils";
+
+describe("filing status and spouse", () => {
+  const joint = "married_filing_jointly";
+  const couple: SimulationInput = { ...DEFAULT_PARAMS, has_spouse: true, filing_status: joint };
+
+  it("adds the spouse with a joint return, and takes them away with any other", () => {
+    expect(withParam(DEFAULT_PARAMS, "filing_status", joint)).toStrictEqual(couple);
+    expect(withParam(couple, "filing_status", "single")).toStrictEqual(DEFAULT_PARAMS);
+    expect(withParam(couple, "filing_status", "head_of_household")).toStrictEqual({
+      ...DEFAULT_PARAMS, filing_status: "head_of_household",
+    });
+  });
+
+  it("changes the filing status with the spouse", () => {
+    expect(withParam(DEFAULT_PARAMS, "has_spouse", true)).toStrictEqual(couple);
+    expect(withParam(couple, "has_spouse", false)).toStrictEqual(DEFAULT_PARAMS);
+    const head: SimulationInput = { ...DEFAULT_PARAMS, filing_status: "head_of_household" };
+    expect(withParam(head, "has_spouse", true)).toStrictEqual(couple);
+    expect(withParam(head, "has_spouse", false)).toStrictEqual(head);
+  });
+
+  it("leaves both alone when another input changes", () => {
+    expect(withParam(couple, "state", "TX")).toStrictEqual({ ...couple, state: "TX" });
+    expect(withParam(DEFAULT_PARAMS, "state", "TX")).toStrictEqual({ ...DEFAULT_PARAMS, state: "TX" });
+  });
+
+  it.each(["single", "head_of_household"] as const)("files an older link with a spouse and %s jointly", (filing_status) => {
+    expect(fileJointlyWithSpouse({ ...couple, filing_status })).toStrictEqual(couple);
+  });
+
+  it("leaves a joint return without a spouse for validation to ask about", () => {
+    const params: SimulationInput = { ...DEFAULT_PARAMS, filing_status: joint };
+    expect(fileJointlyWithSpouse(params)).toBe(params);
+  });
+});
 
 describe("simulator URL parameters", () => {
   const originalUrl = window.location.href;

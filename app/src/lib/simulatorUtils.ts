@@ -542,6 +542,33 @@ export function buildUrlParams(params: SimulationInput, spouse?: SpouseInput): s
 // ============================================
 
 /**
+ * Change one input. A spouse and a joint return go together, so changing
+ * either changes the other.
+ */
+export function withParam<K extends keyof SimulationInput>(
+  params: SimulationInput,
+  key: K,
+  value: SimulationInput[K],
+): SimulationInput {
+  const next = { ...params, [key]: value };
+  if (key === "filing_status") {
+    next.has_spouse = next.filing_status === "married_filing_jointly";
+  } else if (key === "has_spouse" && !next.has_spouse) {
+    if (next.filing_status === "married_filing_jointly") next.filing_status = "single";
+  }
+  return fileJointlyWithSpouse(next);
+}
+
+/**
+ * Someone with a spouse files jointly, as the API assumes. Older links and saved
+ * scenarios can say otherwise. One that files jointly without a spouse is left
+ * alone, for validateFilingStatus to ask about.
+ */
+export function fileJointlyWithSpouse(params: SimulationInput): SimulationInput {
+  return params.has_spouse ? { ...params, filing_status: "married_filing_jointly" } : params;
+}
+
+/**
  * Build the full simulation parameters object from the UI state,
  * merging in spouse, annuity, holdings, and withdrawal strategy as needed.
  *

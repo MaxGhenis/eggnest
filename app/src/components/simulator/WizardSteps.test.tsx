@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SimulationInput } from "../../lib/api";
 import { DEFAULT_ANNUITY, DEFAULT_PARAMS, DEFAULT_SPOUSE } from "../../lib/constants";
-import { AnnuityStep, MoneyStep } from "./WizardSteps";
+import { AboutYouStep, AnnuityStep, MoneyStep } from "./WizardSteps";
 
 describe("Required withdrawals note", () => {
   beforeEach(() => {
@@ -50,5 +50,20 @@ describe("Annuity tax note", () => {
 
   it("stays hidden without an annuity", () => {
     expect(renderStep(false)).not.toBeInTheDocument();
+  });
+});
+
+describe("Filing status note", () => {
+  function note(filing_status: SimulationInput["filing_status"]) {
+    render(<AboutYouStep params={{ ...DEFAULT_PARAMS, filing_status }} updateParam={vi.fn()} />);
+    return screen.queryByText(/After one of you dies, the other files as single from the next year/);
+  }
+
+  it("says how a couple's survivor files", () => {
+    expect(note("married_filing_jointly")).toBeInTheDocument();
+  });
+
+  it("stays hidden for one person", () => {
+    expect(note("head_of_household")).not.toBeInTheDocument();
   });
 });

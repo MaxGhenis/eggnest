@@ -86,8 +86,8 @@ export function HoldingsEditor({ holdings, onChange }: HoldingsEditorProps) {
           </svg>
           <p className="font-semibold text-[var(--color-text)]">No holdings added yet</p>
           <p className="max-w-xs text-sm text-[var(--color-text-muted)]">
-            Add each retirement account separately. Traditional accounts are
-            withdrawn first for tax efficiency, followed by taxable, then Roth.
+            Add each retirement account separately. The withdrawal strategy
+            below decides which ones you draw on first.
           </p>
         </div>
       )}
