@@ -1,13 +1,14 @@
-# UK income tax and National Insurance limits by tax year, for the UK simulator.
+# UK income tax and National Insurance figures by tax year, for the UK simulator.
 #
 # tax_uk.py puts these in place of the figures in policyengine-uk-compiled
 # 0.20.0, which has the 2025/26 Scottish bands for 2026/27, projects them with
-# prices for 2027/28, and raises every limit from 2028/29. Drop an entry once the
-# engine has it right; tests/test_uk_tax_years.py says when that is.
+# prices for 2027/28, raises every limit from 2028/29, and keeps the 2025/26
+# dividend rates. Drop an entry once the engine has it right;
+# tests/test_uk_tax_years.py says when that is.
 #
 # Groups and names are the engine's, except that `uk_limits` and
 # `scottish_limits` are the upper limits of each band but the top one, in £ of
-# taxable income. The engine still supplies the rates.
+# taxable income. The engine still supplies every rate that isn't here.
 #
 # `from` is the year a tax year starts in (2027 is 2027/28). An entry holds until
 # the next one, and the last holds for good. `status` is one of:
@@ -61,6 +62,24 @@ income_tax:
         The Scottish Parliament sets its bands a year at a time, so later years
         keep the 2027/28 proposal
       url: https://www.gov.scot/publications/scottish-income-tax-rates-and-bands/pages/2027-to-2028/
+
+  dividend_basic_rate:
+    - from: 2026
+      value: 0.1075
+      status: law
+      source: >-
+        Income Tax Act 2007 s.8(1) (the dividend ordinary rate), as amended by
+        Finance Act 2026 s.4 for 2026/27 and later years
+      url: https://www.legislation.gov.uk/ukpga/2026/11/section/4
+
+  dividend_higher_rate:
+    - from: 2026
+      value: 0.3575
+      status: law
+      source: >-
+        Income Tax Act 2007 s.8(2) (the dividend upper rate), as amended by
+        Finance Act 2026 s.4 for 2026/27 and later years
+      url: https://www.legislation.gov.uk/ukpga/2026/11/section/4
 
 national_insurance:
   # The annual amounts: SI 2001/1004 reg 11 takes them for an earnings period of a

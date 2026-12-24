@@ -293,7 +293,8 @@ class TestLimitsOfLaterYears:
     """Tax by hand at the Act's limits after 2027/28. Finance Act 2026 s.10 holds
     the allowance at £12,570 and the basic rate limit at £37,700 through 2030/31,
     so ITA 2007 s.10(5A) holds the higher rate limit at £125,140, and tax_uk keeps
-    the 2030/31 limits after that. Interest bears the engine's rates, which are
+    the 2030/31 limits after that. Dividends bear 10.75%, 35.75% and 39.35% from
+    2026/27 (Finance Act 2026 s.4). Interest bears the engine's rates, which are
     not the Act's from 2027/28 (Finance Act 2026 s.5)."""
 
     @pytest.mark.parametrize("year", [2028, 2029, 2030])
@@ -307,37 +308,37 @@ class TestLimitsOfLaterYears:
         ]
 
     def test_dividends_in_2028_29(self):
-        # £47,430 taxable, £500 free: £37,200 at 8.75% and £9,730 at 33.75%.
+        # £47,430 taxable, £500 free: £37,200 at 10.75% and £9,730 at 35.75%.
         tax = _tax(0, 0, 60_000, year=2028).income_tax[0]
-        assert tax == pytest.approx(6_538.875, abs=0.006)
+        assert tax == pytest.approx(7_477.475, abs=0.006)
 
     @pytest.mark.parametrize("year", [2029, 2060])
     @pytest.mark.parametrize(
         ("incomes", "region", "income_tax"),
         [
-            # £47,430 taxable, £500 free: £37,200 at 8.75%, £9,730 at 33.75%.
-            ((0, 0, 60_000), "London", 6_538.875),
+            # £47,430 taxable, £500 free: £37,200 at 10.75%, £9,730 at 35.75%.
+            ((0, 0, 60_000), "London", 7_477.475),
             # £47,430 taxable, £5,500 free: £32,200 at 20%, £9,730 at 40%.
             ((0, 60_000, 0), "London", 10_332.00),
-            # No allowance. £500 free, £37,200 at 8.75%, £87,440 at 33.75%,
+            # No allowance. £500 free, £37,200 at 10.75%, £87,440 at 35.75%,
             # £24,860 at 39.35%.
-            ((0, 0, 150_000), "London", 42_548.41),
+            ((0, 0, 150_000), "London", 45_041.21),
             # No allowance of either kind. £5,000 free, £32,700 at 20%, £87,440
             # at 40%, £24,860 at 45%.
             ((0, 150_000, 0), "London", 52_703.00),
             # £47,430 of pension: £37,700 at 20%, £9,730 at 40%. £500 of
-            # dividends free, £500 at 33.75%.
-            ((60_000, 0, 1_000), "London", 11_600.75),
+            # dividends free, £500 at 35.75%.
+            ((60_000, 0, 1_000), "London", 11_610.75),
             # £27,430 of pension at 20%. £500 of dividends free, £9,770 at
-            # 8.75%, £9,730 at 33.75%.
-            ((40_000, 0, 20_000), "London", 9_624.75),
+            # 10.75%, £9,730 at 35.75%.
+            ((40_000, 0, 20_000), "London", 10_014.75),
             # The same dividends, over £4,106 of pension at 19%, £13,441 at 20%
             # and £9,883 at 21%.
-            ((40_000, 0, 20_000), "Scotland", 9_682.52),
+            ((40_000, 0, 20_000), "Scotland", 10_072.52),
             # £37,200 taxable, all below £37,700, so £6,000 of interest is free.
             # The allowance takes the other £4,000 and £8,570 of dividends,
-            # which leaves £500 free and £30,700 at 8.75%.
-            ((0, 10_000, 39_770), "London", 2_686.25),
+            # which leaves £500 free and £30,700 at 10.75%.
+            ((0, 10_000, 39_770), "London", 3_300.25),
         ],
     )
     def test_from_2029_30(self, incomes, region, income_tax, year):
@@ -418,8 +419,8 @@ class TestTaxRisesSmoothly:
 
 
 def _the_law(year):
-    """The limits for a year as a change to the engine's own, from
-    data/uk_tax_years.yaml's sources. The engine has 2025/26 right."""
+    """The limits and dividend rates for a year as a change to the engine's own,
+    from data/uk_tax_years.yaml's sources. The engine has 2025/26 right."""
     if year == 2025:
         return None
 
@@ -437,6 +438,8 @@ def _the_law(year):
                 [0.19, 0.20, 0.21, 0.42, 0.45, 0.48],
                 [4_106, 17_547, 31_092, 62_430, 125_140],
             ),
+            dividend_basic_rate=0.1075,
+            dividend_higher_rate=0.3575,
         ),
         national_insurance=NationalInsuranceParams(
             primary_threshold_annual=12_570, upper_earnings_limit_annual=50_270
@@ -452,7 +455,7 @@ class TestTheEngineIsUnchangedOtherwise:
     def test_one_kind_of_income_is_taxed_as_before(self, age, year, region):
         """With one kind of income there is one order, so taking the allowance
         off first must charge what the engine charges with its own allowance, at
-        the same limits. Savings and dividends stop at £50,270, where the engine
+        the same limits and rates. Savings and dividends stop at £50,270, where the engine
         leaves the Act."""
         amounts = [0, 8_000, 12_570, 13_100.55, 30_000, 60_000, 104_321, 119_000, 2e5]
         rows = np.kron(np.eye(4), np.array(amounts)[:, None])

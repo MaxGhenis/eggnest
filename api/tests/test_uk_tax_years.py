@@ -26,7 +26,7 @@ from eggnest.tax_uk import (
 FIGURES = yaml.safe_load(_TAX_YEARS_PATH.read_text())
 
 
-def _tax(pay=0.0, *, year, region="London", pension=0.0):
+def _tax(pay=0.0, *, year, region="London", pension=0.0, dividends=0.0):
     return calculate_uk_tax(
         UKYearInputs(
             age=60,
@@ -34,7 +34,7 @@ def _tax(pay=0.0, *, year, region="London", pension=0.0):
             state_pension=np.zeros(1),
             private_pension_income=np.array([float(pension)]),
             savings_interest=np.zeros(1),
-            dividend_income=np.zeros(1),
+            dividend_income=np.array([float(dividends)]),
             employment_income=np.array([float(pay)]),
             region=region,
         )
@@ -113,6 +113,28 @@ class TestFrozenLimits:
             assert params["uk_brackets"][2]["threshold"] == (
                 2 * params["personal_allowance"] + 100_000
             )
+
+
+class TestDividends:
+    """10.75% and 35.75% from 2026/27: Finance Act 2026 s.4. The first £500 is
+    free (ITA 2007 s.13A)."""
+
+    @pytest.mark.parametrize(
+        ("year", "pension", "income_tax"),
+        [
+            # £1,500 over the free £500, on top of £7,430 of pension at 20%.
+            (2025, 20_000, 1_486.00 + 131.25),  # 8.75%
+            (2026, 20_000, 1_486.00 + 161.25),
+            (2027, 20_000, 1_486.00 + 161.25),
+            # The same dividends above £50,270: £37,700 at 20%, £9,730 at 40%.
+            (2025, 60_000, 11_432.00 + 506.25),  # 33.75%
+            (2026, 60_000, 11_432.00 + 536.25),
+            (2030, 60_000, 11_432.00 + 536.25),
+        ],
+    )
+    def test_2_000_of_dividends_by_hand(self, year, pension, income_tax):
+        result = _tax(year=year, pension=pension, dividends=2_000)
+        assert result.income_tax[0] == pytest.approx(income_tax, abs=0.006)
 
 
 class TestTheSimulatorUsesThem:
@@ -194,6 +216,7 @@ class TestTheDataFile:
         assert params[2027]["income_tax"]["scottish_brackets"][1]["threshold"] == 2_884
         assert params[2028]["income_tax"]["personal_allowance"] == 12_815
         assert params[2028]["income_tax"]["uk_brackets"][1]["threshold"] == 38_435
+        assert params[2029]["income_tax"]["dividend_basic_rate"] == 0.0875
         assert (
             params[2028]["national_insurance"]["primary_threshold_annual"],
             params[2028]["national_insurance"]["upper_earnings_limit_annual"],
