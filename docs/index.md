@@ -240,13 +240,13 @@ PolicyEngine is an open-source microsimulation model that computes accurate fede
    | Withdrawals from traditional workplace plans, required ones included | `taxable_401k_distributions` |
    | Stock funds' dividends | `qualified_dividend_income` |
    | Bond funds' and Treasury interest | `non_qualified_dividend_income` |
-   | Withdrawals from taxable accounts | `long_term_capital_gains` |
+   | Withdrawals from taxable accounts for spending | `long_term_capital_gains` |
    | Withdrawals from Roth accounts | Not reported, since they're tax-free |
 
 3. Computes federal and state income tax, and the payroll taxes that employees pay
 4. Returns their total, or zero if credits are larger
 
-`api/eggnest/household_year.py` holds this description, and nothing else in the simulator says who is in a household or what its income is. The one-year US drawdown calculator uses the same inputs for wages, Social Security, pensions and withdrawals from traditional accounts.
+The simulator works this out and puts it in a `HouseholdYear` (`api/eggnest/household_year.py`), the one form in which a household reaches the tax engine. The one-year US drawdown calculator uses the same inputs for wages, Social Security, pensions and withdrawals from traditional accounts.
 
 **Withdrawals from traditional accounts are retirement income, not wages.** They carry no payroll tax and earn no credits for work, and many states tax them less than wages or not at all. A few states tell IRAs from workplace plans. PolicyEngine-US's rules for Maryland give relief to a workplace plan but not an IRA. New York's exclusion of up to $20,000 covers an IRA withdrawal, but one from an employer's plan only if it is one of a series. The inputs don't ask, so the simulator gives workplace withdrawals none of it, as the drawdown calculator does. When a portfolio has both kinds of account, each withdrawal comes from both in proportion to their balances. The inputs don't say which one the household would draw on first, and this split also takes each account's own required withdrawal, because they all use the same factor.
 
@@ -262,7 +262,7 @@ A couple files jointly for the year in which one of them dies, and the survivor 
 
 Someone with a spouse always files jointly. The API changes "single" with a spouse to "married filing jointly", and says so in the result's assumptions. It refuses a joint return without a spouse, because the spouse's age and income decide the tax, and it refuses "head of household" with one. A head of household without a spouse keeps that status.
 
-The results report tax in three ways, each a median across paths:
+The results report tax in three ways, each a median across paths. A figure made from others, such as total income or the tax rate, is worked out on each path before the median is taken. So the medians in one year needn't add up, and the rate isn't the median tax over the median income.
 
 - **Total taxes**: Every living year's income and payroll tax, including tax on wages after the portfolio runs out
 - **Withdrawals after tax**: Each year's withdrawals less that year's tax and any RMD put back, or zero if those are larger. Income left after spending pays tax first, then withdrawals. Other income pays any tax the withdrawals can't
@@ -342,13 +342,13 @@ The part of the tax that the portfolio pays leaves it as a withdrawal, so the fu
 
 $$\text{Closing} = \text{Opening} - \text{Withdrawn} + \text{Reinvested}$$
 
-The simulator doesn't track cost basis, and taxes every taxable withdrawal as a gain. It therefore taxes reinvested cash again when that cash is withdrawn, which overstates tax.
+The simulator doesn't track cost basis, and taxes every taxable withdrawal for spending as a gain in full. It therefore taxes reinvested cash again when that cash is withdrawn and spent, which overstates tax. It doesn't tax the extra withdrawal, from any account, that pays the year's tax, which understates it.
 
 ### Pensions and annuities
 
 The simulator taxes pensions and annuity payments, for the primary person and the spouse, as PolicyEngine-US's `taxable_private_pension_income`. The one-year US drawdown calculator uses the same input. They count toward the taxable share of Social Security, and each state gives them the relief it gives private pensions. A pension stops being income and being taxed when its owner dies, and an annuity does when nobody in the household is alive.
 
-**The simulator taxes annuity payments in full.** A payment from an annuity bought inside a traditional IRA or 401(k) is fully taxable. One bought with after-tax money is partly a return of that money, which isn't taxed again. The inputs ask for the monthly payment but not the price, so the untaxed part can't be worked out. Taxing it all needs no made-up price, and it matches how the simulator treats taxable withdrawals, which it taxes with no allowance for what was paid.
+**The simulator taxes annuity payments in full.** A payment from an annuity bought inside a traditional IRA or 401(k) is fully taxable. One bought with after-tax money is partly a return of that money, which isn't taxed again. The inputs ask for the monthly payment but not the price, so the untaxed part can't be worked out. Taxing it all needs no made-up price, and it matches how the simulator treats taxable withdrawals for spending, which it taxes with no allowance for what was paid.
 
 ### Annuity comparison
 
@@ -363,7 +363,7 @@ The simulator runs the plan twice, with its annuity and without it, through the 
 | Life with guarantee | While the primary person lives, and until the guarantee ends |
 | Fixed period | For the period, whether or not anyone is alive |
 
-Guaranteed payments after a death go to the estate. They count here, though they aren't the household's income in the plan's own results. The guaranteed total is a separate figure. It covers only the plan's years, and a life-only annuity has none.
+If the primary person dies first, guaranteed payments go to the living spouse, and the plan's own results tax them as the spouse's income. Payments after the last death count only in this comparison. The guaranteed total is a separate figure. It covers only the plan's years, and a life-only annuity has none.
 
 The portfolio pays out only what spending needs, so it can pay less than the annuity and still have savings left. The comparison leaves out those savings, the annuity's price and the tax on its payments.
 
@@ -484,7 +484,7 @@ This aligns with the "4% rule" literature {cite:p}`bengen1994,finke2013`, though
 
 11. **Workplace plans in New York**: Someone who takes regular payments from a plan can get an exclusion that the simulator leaves out.
 
-12. **Taxable withdrawals**: The simulator has no cost basis, and taxes everything taken from a taxable account as a long-term gain. This overstates tax. It also doesn't tax the extra withdrawal that pays each year's tax, which understates it.
+12. **Taxable withdrawals**: The simulator has no cost basis, and taxes what spending takes from a taxable account as a long-term gain in full. This overstates tax. It doesn't tax the extra withdrawal, from any account, that pays each year's tax, which understates it.
 
 13. **Taxes left out**: The totals don't include self-employment tax, local income tax or state use tax. Wages are taxed as an employee's.
 

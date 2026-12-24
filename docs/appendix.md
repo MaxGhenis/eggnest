@@ -96,12 +96,14 @@ A household where everyone has died isn't sent, and pays no tax. The simulator r
 | Wages | employment_income | Ordinary rates, plus payroll tax |
 | Traditional IRA withdrawal | taxable_ira_distributions | Ordinary rates, less any state relief for IRAs |
 | Traditional workplace plan withdrawal | taxable_401k_distributions | Ordinary rates, less any state relief for plans |
-| Taxable withdrawal | long_term_capital_gains | Long-term gains rates, on the whole amount |
+| Taxable withdrawal for spending | long_term_capital_gains | Long-term gains rates, on the whole amount |
 | Roth withdrawal | (not reported) | Tax-free |
 | Social Security | social_security_retirement | Partially taxable |
 | Pensions and annuity payments | taxable_private_pension_income | Ordinary rates, less any state relief for private pensions |
 | Stock funds' dividends | qualified_dividend_income | Qualified rates |
 | Bond funds' and Treasury interest | non_qualified_dividend_income | Ordinary rates |
+
+The extra withdrawal that pays the year's tax isn't reported, from any account.
 
 ### Taxes Counted
 
@@ -129,7 +131,7 @@ function simulate(plan):
 
     # A price return and a dividend yield for each fund, path and year. Then
     # who is alive at the start of each year. Everyone is in year 0.
-    price, yield = draw_returns(funds, paths, years)
+    price, yield = draw_returns(funds that hold money, paths, years)
     alive = draw_deaths(people, paths, years)
 
     for each path:
@@ -224,6 +226,8 @@ function withdraw(amount, strategy):
 ```
 
 **The portfolio pays tax only when other income can't.** Take $100 of savings in a taxable account, $100 of wages, $90 of spending, $2 of dividends and $5 of tax, with flat prices. Wages cover spending and leave $10, which pays the $5. The $2 of dividends goes back into the account, so it closes with $102. The other $5 of wages stays outside, because the simulator has no saving from income.
+
+**Exactly half a cent** can land on either side of $0.005 in floats. So the code treats anything within a millionth of a dollar of it as half a cent, which counts as money when it is a balance and as covered when it is still needed.
 
 **A single savings figure** (`initial_capital`) follows the same steps with one taxable balance and three differences. It has no required withdrawals. The stock and bond parts' yields are kept apart for tax. Growth comes before withdrawals: the balance grows by its price return, surplus dividends join it, and then spending and tax come out, as far as it allows.
 

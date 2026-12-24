@@ -105,7 +105,7 @@ eggnest/
   is the one rule; its 73 for people born in 1959 rests on a proposed regulation
 
 ### Tax Integration (`api/eggnest/tax.py`)
-- `household_year.py` holds `HouseholdYear`, the only description of each path's household: who is alive, ages, each person's income by type, and filing status. New income types go there, not in the simulator's own tax logic
+- `household_year.py` holds `HouseholdYear`, the one form in which a household reaches the tax engine: who is alive, ages, each person's income by type, and filing status. `simulation.py` fills it in. New income types go there, not in the simulator's own tax logic
 - `TaxCalculator` sends each distinct household to one `policyengine_us.Simulation` per simulated year, as one list per variable, then groups couples
 - Calculates federal and state income tax and employee payroll tax
 
