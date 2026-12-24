@@ -54,7 +54,11 @@ from eggnest.models import (
 from eggnest.mortality import calculate_survival_curve, interpolate_mortality_rate
 from eggnest.programs import list_programs
 from eggnest.returns import get_historical_stats
-from eggnest.simulation import MonteCarloSimulator, compare_to_annuity
+from eggnest.simulation import (
+    MonteCarloSimulator,
+    compare_to_annuity,
+    run_with_and_without_annuity,
+)
 from eggnest.simulation_jobs import CoreJobManager, SimulationJobManager
 from eggnest.ss_timing import (
     calculate_adjusted_benefit,
@@ -297,20 +301,22 @@ def compare_annuity_endpoint(comparison: AnnuityComparison):
     """
     Compare a simulation to an annuity option.
 
-    Returns comparison metrics and a factual summary.
+    Returns the plan's own result, and comparison metrics for the same plan
+    without its annuity.
     """
-    simulator = MonteCarloSimulator(comparison.simulation_input)
-    sim_result = simulator.run()
+    sim_result, portfolio_result, net_withdrawn = run_with_and_without_annuity(
+        comparison.simulation_input
+    )
 
     n_years = (
         comparison.simulation_input.max_age - comparison.simulation_input.current_age
     )
     annuity_comparison = compare_to_annuity(
-        simulation_result=sim_result,
+        simulation_result=portfolio_result,
         annuity_monthly_payment=comparison.annuity_monthly_payment,
         annuity_guarantee_years=comparison.annuity_guarantee_years,
         n_years=n_years,
-        net_withdrawn=simulator._net_withdrawn,
+        net_withdrawn=net_withdrawn,
     )
 
     return AnnuityComparisonResult(

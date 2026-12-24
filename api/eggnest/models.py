@@ -471,7 +471,13 @@ class SimulationJobStatus(BaseModel):
 class AnnuityComparison(BaseModel):
     """Input for comparing simulation to an annuity."""
 
-    simulation_input: SimulationInput
+    simulation_input: SimulationInput = Field(
+        ...,
+        description=(
+            "The plan. If it has an annuity, that is taken to be the one being "
+            "compared, and the portfolio's side leaves it out."
+        ),
+    )
     annuity_monthly_payment: float = Field(
         ..., gt=0, description="Monthly annuity payment"
     )
@@ -483,11 +489,23 @@ class AnnuityComparison(BaseModel):
 class AnnuityComparisonResult(BaseModel):
     """Results comparing simulation to annuity."""
 
-    simulation_result: SimulationResult
+    simulation_result: SimulationResult = Field(
+        ..., description="The plan as entered, with its annuity if it has one"
+    )
     annuity_total_guaranteed: float
-    probability_simulation_beats_annuity: float
+    probability_simulation_beats_annuity: float = Field(
+        ...,
+        description=(
+            "Share of paths where withdrawals after tax, in the same plan "
+            "without its annuity, exceed the guaranteed total"
+        ),
+    )
     simulation_median_total_income: float = Field(
-        ..., description="Median withdrawals after tax, as net_withdrawn_median"
+        ...,
+        description=(
+            "Median withdrawals after tax in the same plan without its annuity, "
+            "facing the same markets and deaths"
+        ),
     )
     comparison_summary: str
 

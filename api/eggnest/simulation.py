@@ -138,6 +138,8 @@ class MonteCarloSimulator:
 
         Yields:
             ("progress", year, total_years) tuples during simulation.
+            ("tax", arguments) when it needs a year's tax. The caller sends
+                back what TaxCalculator.calculate_batch_taxes returns.
             ("result", SimulationResult) as the final yield.
         """
         p = self.params
@@ -408,16 +410,21 @@ class MonteCarloSimulator:
                     n_years,
                     "Calculating PolicyEngine taxes",
                 )
-                tax_results = self.tax_calc.calculate_batch_taxes(
-                    capital_gains_array=np.asarray(
-                        withdrawal_result["taxable"]
-                    ).flatten(),
-                    social_security_array=np.asarray(ss_income).flatten(),
-                    ages=holder_age,
-                    filing_status=p.filing_status,
-                    dividend_income_array=np.asarray(dividends).flatten(),
-                    employment_income_array=np.asarray(ordinary_income).flatten(),
-                    year=START_YEAR + year,
+                tax_results = yield (
+                    "tax",
+                    {
+                        "capital_gains_array": np.asarray(
+                            withdrawal_result["taxable"]
+                        ).flatten(),
+                        "social_security_array": np.asarray(ss_income).flatten(),
+                        "ages": holder_age,
+                        "filing_status": p.filing_status,
+                        "dividend_income_array": np.asarray(dividends).flatten(),
+                        "employment_income_array": np.asarray(
+                            ordinary_income
+                        ).flatten(),
+                        "year": START_YEAR + year,
+                    },
                 )
 
                 estimated_taxes = np.asarray(tax_results["total_tax"]).flatten()
@@ -471,14 +478,19 @@ class MonteCarloSimulator:
                     n_years,
                     "Calculating PolicyEngine taxes",
                 )
-                tax_results = self.tax_calc.calculate_batch_taxes(
-                    capital_gains_array=funded_need,
-                    social_security_array=np.asarray(ss_income).flatten(),
-                    ages=holder_age,
-                    filing_status=p.filing_status,
-                    dividend_income_array=np.asarray(dividends).flatten(),
-                    employment_income_array=np.asarray(employment_total).flatten(),
-                    year=START_YEAR + year,
+                tax_results = yield (
+                    "tax",
+                    {
+                        "capital_gains_array": funded_need,
+                        "social_security_array": np.asarray(ss_income).flatten(),
+                        "ages": holder_age,
+                        "filing_status": p.filing_status,
+                        "dividend_income_array": np.asarray(dividends).flatten(),
+                        "employment_income_array": np.asarray(
+                            employment_total
+                        ).flatten(),
+                        "year": START_YEAR + year,
+                    },
                 )
                 estimated_taxes = np.asarray(tax_results["total_tax"]).flatten()
                 estimated_taxes = np.where(alive, np.maximum(0, estimated_taxes), 0.0)
@@ -687,6 +699,21 @@ class MonteCarloSimulator:
         # Yield final result
         yield ("result", result)
 
+    def _events(self):
+        """The core's events, with its tax requests answered."""
+        steps = self._simulate_core()
+        reply = None
+        while True:
+            try:
+                event = steps.send(reply)
+            except StopIteration:
+                return
+            reply = None
+            if event[0] == "tax":
+                reply = self.tax_calc.calculate_batch_taxes(**event[1])
+            else:
+                yield event
+
     def run_with_progress(self):
         """
         Run the Monte Carlo simulation with progress updates.
@@ -696,7 +723,7 @@ class MonteCarloSimulator:
         progress value.
         Final complete event: {"type": "complete", "result": SimulationResult}
         """
-        for event in self._simulate_core():
+        for event in self._events():
             if event[0] == "progress":
                 raw_year = float(event[1])
                 progress = raw_year / event[2] if event[2] else 0
@@ -713,11 +740,81 @@ class MonteCarloSimulator:
 
     def run(self) -> SimulationResult:
         """Run the Monte Carlo simulation."""
-        for event in self._simulate_core():
+        for event in self._events():
             if event[0] == "result":
                 return event[1]
         # Should never reach here, but satisfy type checker
         raise RuntimeError("Simulation did not produce a result")
+
+
+def run_together(simulators: list[MonteCarloSimulator]) -> list[SimulationResult]:
+    """Run plans that share a state, filing status, horizon and set of deaths.
+
+    Each result is the same as from ``run()``. PolicyEngine has a large fixed
+    cost per call, so one call a year for all the plans takes less time than
+    one each.
+    """
+    if len({simulator.params.state for simulator in simulators}) > 1:
+        raise ValueError("Plans run together must share one state")
+    steps = [simulator._simulate_core() for simulator in simulators]
+    replies: list[dict | None] = [None] * len(steps)
+    while True:
+        events = []
+        for step, reply in zip(steps, replies, strict=True):
+            event = step.send(reply)
+            while event[0] == "progress":
+                event = next(step)
+            events.append(event)
+        if all(kind == "result" for kind, _ in events):
+            return [result for _, result in events]
+        if any(kind == "result" for kind, _ in events):
+            raise ValueError("Plans run together must need tax in the same years")
+
+        requests = [request for _, request in events]
+        joined = {}
+        for name, value in requests[0].items():
+            values = [request[name] for request in requests]
+            if isinstance(value, np.ndarray):
+                joined[name] = np.concatenate(values)
+            elif all(other == value for other in values):
+                joined[name] = value
+            else:
+                raise ValueError(f"Plans run together must share one {name}")
+        taxes = simulators[0].tax_calc.calculate_batch_taxes(**joined)
+        ends = np.cumsum([len(r["capital_gains_array"]) for r in requests])[:-1]
+        split = {
+            name: np.split(np.asarray(value), ends) for name, value in taxes.items()
+        }
+        replies = [
+            {name: pieces[i] for name, pieces in split.items()}
+            for i in range(len(requests))
+        ]
+
+
+def run_with_and_without_annuity(
+    params: SimulationInput,
+) -> tuple[SimulationResult, SimulationResult, np.ndarray]:
+    """Simulate a plan, and the same plan without its annuity.
+
+    Both see the same markets and deaths. An annuity uses no random draws, so
+    sharing a seed is enough.
+
+    Returns:
+        The plan's result, then the result and each path's withdrawals after
+        tax without the annuity.
+    """
+    if not params.has_annuity:
+        simulator = MonteCarloSimulator(params)
+        result = simulator.run()
+        return result, result, simulator._net_withdrawn
+
+    if params.random_seed is None:
+        seed = int(np.random.default_rng().integers(2**32))
+        params = params.model_copy(update={"random_seed": seed})
+    without = params.model_copy(update={"has_annuity": False, "annuity": None})
+    simulators = [MonteCarloSimulator(params), MonteCarloSimulator(without)]
+    result, portfolio_result = run_together(simulators)
+    return result, portfolio_result, simulators[1]._net_withdrawn
 
 
 def compare_to_annuity(
@@ -730,6 +827,8 @@ def compare_to_annuity(
     """Compare simulation results to an annuity option.
 
     Args:
+        simulation_result: The portfolio's side: the plan without the annuity,
+            which would otherwise count on both sides.
         net_withdrawn: Per-path withdrawals after tax from the simulator.
             When provided, the actual fraction of paths beating the annuity
             is computed instead of a heuristic estimate.
@@ -754,18 +853,19 @@ def compare_to_annuity(
     # Summarize the modeled comparison without suggesting an action.
     if simulation_result.success_rate > 0.9 and prob_beats > 0.6:
         comparison_summary = (
-            "Portfolio withdrawals after tax exceed the annuity guarantee total in "
-            f"{prob_beats:.0%} of simulated paths, with low modeled depletion risk."
+            "Without the annuity, portfolio withdrawals after tax exceed its "
+            f"guarantee total in {prob_beats:.0%} of simulated paths, with low "
+            "modeled depletion risk."
         )
     elif simulation_result.success_rate < 0.7:
         comparison_summary = (
-            "The portfolio simulation shows material depletion risk; the annuity "
-            "guarantee total is shown for comparison."
+            "Without the annuity, the portfolio shows material depletion risk; "
+            "the annuity guarantee total is shown for comparison."
         )
     else:
         comparison_summary = (
-            "The modeled comparison is mixed: portfolio outcomes vary materially "
-            "across simulated market paths."
+            "The modeled comparison is mixed: without the annuity, portfolio "
+            "outcomes vary materially across simulated market paths."
         )
 
     return {
