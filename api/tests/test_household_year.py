@@ -81,6 +81,20 @@ def test_states_that_tell_an_ira_from_a_workplace_plan(state, ira, workplace):
     assert from_plan["state_income_tax"] == pytest.approx(workplace, abs=1)
 
 
+def test_new_york_takes_its_changed_rules_only_when_they_matter(monkeypatch):
+    built = []
+    monkeypatch.setattr(
+        "eggnest.tax.tax_benefit_system", lambda *args: built.append(args)
+    )
+    new_york, maryland = TaxCalculator("NY"), TaxCalculator("MD")
+    plan_withdrawal = household(68, workplace_withdrawals=[1])
+    new_york._rules(household(68, ira_withdrawals=[60_000], pension=[1]))
+    maryland._rules(plan_withdrawal)
+    assert built == []
+    new_york._rules(plan_withdrawal)
+    assert len(built) == 1
+
+
 @pytest.mark.parametrize(
     ("kind", "federal"),
     [

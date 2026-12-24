@@ -15,6 +15,8 @@ from .household_year import INCOME_INPUTS, HouseholdYear
 from .us_year_engine import NEW_YORK_EXCLUSION_SOURCES, tax_benefit_system
 
 GROUPS = ("household", "tax_unit", "family", "spm_unit", "marital_unit")
+# The simulator starts in the current year, so its New York change covers them all.
+CHANGED_FROM = 2026
 
 
 class TaxCalculator:
@@ -22,7 +24,6 @@ class TaxCalculator:
 
     def __init__(self, state: str = "CA"):
         self.state = state
-        self._system = None
 
     def calculate_batch_taxes(self, households: HouseholdYear) -> dict[str, np.ndarray]:
         """Each path's taxes for the year, in dollars.
@@ -90,7 +91,7 @@ class TaxCalculator:
             situation={
                 name: {str(year): values.tolist()} for name, values in people.items()
             },
-            tax_benefit_system=self._rules(year),
+            tax_benefit_system=self._rules(households),
         )
         builder = SimulationBuilder()
         builder.populations = sim.populations
@@ -101,13 +102,15 @@ class TaxCalculator:
         sim.set_input("filing_status", year, households.filing_status)
         return sim
 
-    def _rules(self, first_year: int):
+    def _rules(self, households: HouseholdYear):
         """PolicyEngine-US's rules, or None for the ones it starts with.
 
         New York leaves out a withdrawal from an employer's plan only if it is
         one of a series, which nobody is asked, so workplace withdrawals come
-        out of its exclusion here as in the drawdown calculator.
+        out of its exclusion here as in the drawdown calculator. The change
+        takes about 20 seconds to build, once per process, and moves nothing
+        in a year without such a withdrawal, so those years go without it.
         """
-        if self.state == "NY" and self._system is None:
-            self._system = tax_benefit_system(first_year, (NEW_YORK_EXCLUSION_SOURCES,))
-        return self._system
+        if self.state == "NY" and households.workplace_withdrawals.any():
+            return tax_benefit_system(CHANGED_FROM, (NEW_YORK_EXCLUSION_SOURCES,))
+        return None
