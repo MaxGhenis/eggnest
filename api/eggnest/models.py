@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 from pydantic import (
     AfterValidator,
     BaseModel,
+    ConfigDict,
     Field,
     field_validator,
     model_validator,
@@ -15,6 +16,7 @@ from pydantic import (
 from eggnest.citations import Citation
 from eggnest.constants import STATE_FIPS
 from eggnest.earnings_grid import earnings_grid_values
+from eggnest.money import SimulatedAmount
 
 # Account types for tax treatment
 AccountType = Literal[
@@ -36,30 +38,36 @@ WithdrawalStrategy = Literal[
 class Holding(BaseModel):
     """A single holding in the portfolio."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     account_type: AccountType = Field(
         ..., description="Type of account (determines tax treatment)"
     )
     fund: FundType = Field(..., description="Fund/index this holding is invested in")
-    balance: float = Field(..., ge=0, description="Current balance in this holding")
+    balance: SimulatedAmount = Field(
+        ..., ge=0, description="Current balance in this holding"
+    )
 
 
 class SpouseInput(BaseModel):
     """Spouse details for joint simulation."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     age: int = Field(..., ge=18, le=100, description="Spouse's current age")
     gender: Literal["male", "female"] = Field(
         default="female", description="Spouse's gender for mortality"
     )
-    social_security_monthly: float = Field(
+    social_security_monthly: SimulatedAmount = Field(
         default=0, ge=0, description="Spouse's monthly Social Security"
     )
     social_security_start_age: int = Field(
         default=67, ge=62, le=70, description="Age when spouse starts Social Security"
     )
-    pension_annual: float = Field(
+    pension_annual: SimulatedAmount = Field(
         default=0, ge=0, description="Spouse's annual pension"
     )
-    employment_income: float = Field(
+    employment_income: SimulatedAmount = Field(
         default=0, ge=0, description="Spouse's annual employment income"
     )
     employment_growth_rate: float = Field(
@@ -73,7 +81,11 @@ class SpouseInput(BaseModel):
 class AnnuityInput(BaseModel):
     """Annuity parameters."""
 
-    monthly_payment: float = Field(..., gt=0, description="Monthly annuity payment")
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    monthly_payment: SimulatedAmount = Field(
+        ..., gt=0, description="Monthly annuity payment"
+    )
     annuity_type: Literal["life_with_guarantee", "fixed_period", "life_only"] = Field(
         default="life_with_guarantee", description="Type of annuity"
     )
@@ -84,6 +96,8 @@ class AnnuityInput(BaseModel):
 
 class SimulationInput(BaseModel):
     """Input parameters for a retirement simulation."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     # Holdings-based portfolio (preferred)
     holdings: list[Holding] | None = Field(
@@ -96,15 +110,15 @@ class SimulationInput(BaseModel):
     )
 
     # Legacy: simple portfolio (for backward compatibility)
-    initial_capital: float | None = Field(
+    initial_capital: SimulatedAmount | None = Field(
         default=None,
         gt=0,
         description="Starting investment amount (legacy, use holdings instead)",
     )
-    annual_spending: float = Field(
+    annual_spending: SimulatedAmount = Field(
         ..., gt=0, description="Desired annual spending need (in today's dollars)"
     )
-    home_value: float = Field(
+    home_value: SimulatedAmount = Field(
         default=0,
         ge=0,
         description="Home equity value (not included in portfolio, for net worth display)",
@@ -118,16 +132,16 @@ class SimulationInput(BaseModel):
     )
 
     # Income sources
-    social_security_monthly: float = Field(
+    social_security_monthly: SimulatedAmount = Field(
         default=0, ge=0, description="Monthly Social Security benefits"
     )
     social_security_start_age: int = Field(
         default=67, ge=62, le=70, description="Age when Social Security starts"
     )
-    pension_annual: float = Field(
+    pension_annual: SimulatedAmount = Field(
         default=0, ge=0, description="Annual pension/other guaranteed income"
     )
-    employment_income: float = Field(
+    employment_income: SimulatedAmount = Field(
         default=0, ge=0, description="Annual employment income (pre-retirement)"
     )
     employment_growth_rate: float = Field(
@@ -190,10 +204,15 @@ class SimulationInput(BaseModel):
     # when return_model="normal"; historical models use historical series.
     expected_return: float = Field(
         default=0.07,
+        ge=-1.0,
+        le=0.5,
         description="Expected nominal annual total return (only for normal model)",
     )
     return_volatility: float = Field(
-        default=0.16, description="Annual return volatility (only for normal model)"
+        default=0.16,
+        ge=0.0,
+        le=1.0,
+        description="Annual return volatility (only for normal model)",
     )
     dividend_yield: float = Field(
         default=0.02,
@@ -425,7 +444,7 @@ class AnnuityComparison(BaseModel):
     """Input for comparing simulation to an annuity."""
 
     simulation_input: SimulationInput
-    annuity_monthly_payment: float = Field(
+    annuity_monthly_payment: SimulatedAmount = Field(
         ..., gt=0, description="Monthly annuity payment"
     )
     annuity_guarantee_years: int = Field(
@@ -748,8 +767,12 @@ class HistoricalCohortComparisonResult(BaseModel):
 # PolicyEngine holds amounts as 32-bit floats, which keep about seven digits, so
 # comparing two nearby incomes can report rounding as a tax cliff. When they are
 # at least 1/100,000 of the household's total income apart, rounding moved the
-# marginal rate by 0.6 of a percentage point at most in 192 measured cases. An
-# income just past a threshold can still fall on its wrong side.
+# marginal rate by 0.6 of a percentage point at most in 192 measured cases.
+# An income within cents of a threshold can still land on its wrong side: they
+# hold $400,000.01 as $400,000.00, where a couple loses $50 of child tax credit
+# (26 USC 24(b)(1)), and are up to $1 off at $25 million. Rounding what we send
+# can't fix that, since PolicyEngine's own sums round again, so programs.py
+# lists it as a caveat.
 # Eggnest's own marginal rate compares incomes $1,000 apart (MARGINAL_RATE_DELTA
 # in household.py), so a household's total is capped too. Above $33.5 million
 # (2**25) these floats are $4 or more apart. From $67.1 million (2**26) of capital
@@ -821,6 +844,20 @@ class PersonInput(BaseModel):
             + self.capital_gains
         )
 
+    @model_validator(mode="after")
+    def validate_roles(self) -> "PersonInput":
+        """The head, the spouse and a dependent are different people."""
+        roles = (
+            self.is_tax_unit_head,
+            self.is_tax_unit_spouse,
+            self.is_tax_unit_dependent,
+        )
+        if sum(roles) > 1:
+            raise ValueError(
+                "a person can be only one of tax unit head, spouse and dependent"
+            )
+        return self
+
     def model_post_init(self, __context) -> None:
         """Auto-set dependent status for children under 19."""
         if self.age < 19 and not self.is_tax_unit_head and not self.is_tax_unit_spouse:
@@ -833,15 +870,25 @@ def _with_head(people: list[PersonInput]) -> list[PersonInput]:
     The first who is neither a dependent nor a spouse; failing that, the first
     spouse. If everyone is a dependent, as everyone under 19 is by default, the
     oldest, then the one who earns most, then the one with most income: an
-    18-year-old, not their baby.
+    18-year-old, not their baby. Dependents still tied go by most wages, then
+    most of each other kind of income, so only identical people go by the order
+    they are listed in.
     """
 
-    def order(i: int) -> tuple[bool, bool, int, float, float]:
+    def order(i: int) -> tuple[bool, bool, tuple[float, ...]]:
         person = people[i]
         if not person.is_tax_unit_dependent:
-            return (False, person.is_tax_unit_spouse, 0, 0, 0)
-        earnings = person.employment_income + person.self_employment_income
-        return (True, False, -person.age, -earnings, -person.total_income)
+            return (False, person.is_tax_unit_spouse, ())
+        ranking = (
+            person.age,
+            person.employment_income + person.self_employment_income,
+            person.total_income,
+            person.employment_income,
+            person.social_security,
+            person.pension_income,
+            person.investment_income,
+        )
+        return (True, False, tuple(-value for value in ranking))
 
     index = min(range(len(people)), key=order)
     head = people[index].model_copy(

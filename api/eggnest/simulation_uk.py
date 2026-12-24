@@ -916,8 +916,9 @@ def _pension_credit_screen(
 ):
     """Screen guarantee credit for the sampled paths via the Axiom engine.
 
-    Returns None when the engine is not configured in this environment, or
-    fails to start or run: the simulation's own answer never depends on it.
+    Returns None when the engine is not configured in this environment, fails
+    to start or run, or returns something other than amounts: the simulation's
+    own answer never depends on it.
     Each path is screened in every year it is alive from the Pension Credit
     qualifying age (State Pension age, SPC Act 2002 s.1(6)); the credit in
     the year that age is reached is pro rata to the part of the year after
@@ -972,13 +973,23 @@ def _pension_credit_screen(
             weekly_income=np.concatenate([year.weekly_income for year, _ in screened]),
             capital=np.concatenate([year.capital for year, _ in screened]),
         )
-    except (OSError, RuntimeError, KeyError, ValueError) as exc:
-        logger.warning("Pension Credit screen skipped: %s", exc)
+        full_year = np.asarray(screen["annual_amount"], dtype=float).reshape(
+            len(screened), n_paths
+        )
+        weekly_guarantee = float(screen["weekly_minimum_guarantee"])
+        if not (np.isfinite(full_year).all() and np.isfinite(weekly_guarantee)):
+            raise ValueError("the engine returned an amount that is not a number")
+        rule_citations = [
+            UKCitationRef(id=citation.id, url=citation.url)
+            for citation in screen["citations"]
+        ]
+    # Output of the wrong shape can raise almost anything: a null, TypeError.
+    except Exception as exc:
+        logger.warning("Pension Credit screen skipped: %r", exc)
         return None
 
     alive = np.array([year.alive for year, _ in screened])
     share = np.array([share for _, share in screened])[:, None]
-    full_year = screen["annual_amount"].reshape(len(screened), n_paths)
     amounts = full_year * share * alive
     indicated = amounts >= 0.01
     ever = indicated.any(axis=0)
@@ -988,7 +999,7 @@ def _pension_credit_screen(
         status="screened",
         qualifying_age_years=qualifying_years,
         qualifying_age_months=qualifying_months,
-        weekly_minimum_guarantee=screen["weekly_minimum_guarantee"],
+        weekly_minimum_guarantee=weekly_guarantee,
         paths_screened=n_paths,
         share_of_paths_indicated=float(ever.mean()),
         ages=[int(year.age) for year, _ in screened],
@@ -1006,11 +1017,7 @@ def _pension_credit_screen(
         first_age_indicated=(
             int(np.floor(np.median(first_ages[ever]) + 0.5)) if ever.any() else None
         ),
-        citations=age_citations
-        + [
-            UKCitationRef(id=citation.id, url=citation.url)
-            for citation in screen["citations"]
-        ],
+        citations=age_citations + rule_citations,
     )
 
 
