@@ -90,6 +90,6 @@ test("UK simulator renders mocked calculator results", async ({ page }) => {
   // A two-year run has no ten-year figure.
   await expect(page.getByText("Needs a horizon over 10 years")).toBeVisible();
   await expect(
-    page.getByText(/12% of paths fall short before age 55 while money is still in the SIPP/),
+    page.getByText(/12% of paths fall short before age 57 while money is still in the SIPP/),
   ).toBeVisible();
 });

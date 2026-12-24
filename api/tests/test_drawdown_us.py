@@ -43,7 +43,7 @@ Invariants held for every input:
   (the US twin of the UK's 93f5753). Tested on the stand-in with Medicare's
   five lines for one person born 1955 in Texas with no income but $0 or
   $24,000 of Social Security, drawing whole cents from a balance of whole
-  cents in each source, up to the $100 million the inputs allow, and on a
+  cents in each source, up to the largest the inputs allow, and on a
   stand-in whose run needs a third evaluation. CI's profile runs four pinned
   households and 20 drawn ones; without the rounding, the four pinned and 6
   of the drawn (3 traditional, 2 Roth, 1 taxable, no cash) ask for a draw
@@ -179,6 +179,7 @@ from eggnest.drawdown_us import (
     CALIFORNIA_SNAP_SENTENCE,
     MSP_LIMITS,
     NEXT_DRAW_STEP,
+    _band_series,
     _Evaluated,
     cash_income,
     cliff_intervals,
@@ -200,6 +201,7 @@ from eggnest.programs import list_programs
 from eggnest.us_year_engine import (
     USYearArrays,
     build_situation,
+    entered_market_income,
     latest_year_in_every_file,
     own_savings,
     rule_changes,
@@ -1426,7 +1428,8 @@ def test_two_medicare_lines_in_one_interval_keep_their_own_steps():
     pension=st.floats(0.0, 60_000.0),
     social_security=st.sampled_from([0.0, 30_000.0, 60_000.0]),
     joint=st.booleans(),
-    balance=st.sampled_from([1_000_000.0, 4_000_000.0, 12_000_000.0, 30_000_000.0]),
+    # With both incomes, the largest is within the $25 million a year can total.
+    balance=st.sampled_from([1_000_000.0, 4_000_000.0, 12_000_000.0, 24_800_000.0]),
 )
 def test_each_medicare_marker_carries_its_own_lines_step(
     pension, social_security, joint, balance
@@ -1789,7 +1792,8 @@ _DIVISOR_TENTHS = {73: 265, 74: 255, 75: 246, 80: 202, 90: 122, 100: 64, 120: 20
 
 @given(
     age=st.sampled_from(sorted(_DIVISOR_TENTHS)),
-    balance=st.integers(0, 10_000_000_000),
+    # With $20,000 of wages, within the $25 million income can total.
+    balance=st.integers(0, 2_498_000_000),
     data=st.data(),
 )
 def test_whatever_conversion_we_accept_leaves_enough_for_the_minimum(
@@ -1964,9 +1968,9 @@ def test_the_reviewers_cent_amounts_are_accepted(balance, other, conversion, lef
 @st.composite
 def _traditional_cents(draw):
     """A traditional balance, other withdrawals and a conversion in whole
-    cents, up to $100 million, the withdrawals and conversion within the
-    balance and, half the time, taking all of it."""
-    balance = draw(st.integers(0, 10_000_000_000))
+    cents, up to the $25 million a year's income can total, the withdrawals
+    and conversion within the balance and, half the time, taking all of it."""
+    balance = draw(st.integers(0, 2_500_000_000))
     other = draw(st.integers(0, balance))
     conversion = draw(
         st.one_of(st.just(balance - other), st.integers(0, balance - other))
@@ -2043,6 +2047,90 @@ def test_a_conversion_moves_money_and_loses_none(figures, roth):
         )
 
     assert held("traditional") + held("roth") + other == balance + roth
+
+
+INCOME_FIELDS = (
+    "social_security",
+    "pension_income",
+    "government_pension_income",
+    "earnings",
+    "other_traditional_withdrawals",
+    "roth_conversion",
+)
+
+
+@given(
+    income=st.lists(st.integers(0, 330_000_000), min_size=12, max_size=12),
+    invested=st.lists(st.integers(0, 330_000_000), min_size=3, max_size=3),
+    over=st.integers(-2, 2),
+    source=st.sampled_from(["traditional", "roth", "taxable", "cash"]),
+)
+def test_income_with_the_draw_is_capped_at_25_million(income, invested, over, source):
+    """PolicyEngine's 32-bit floats are too coarse above it. The draw makes up
+    what is left of the $25 million, ``over`` cents more or less. A sale counts
+    its gain, half here, so it can be twice as large; a cash draw counts nothing,
+    so other income is all that is capped."""
+    limit = 2_500_000_000
+    other = sum(income) + sum(invested)
+    counted = max(limit - other + over, 0)
+    draw_cents = {"taxable": 2 * counted, "cash": 3_000_000_000}.get(source, counted)
+    accepted = other + (0 if source == "cash" else counted) <= limit
+
+    def person(amounts):
+        return {
+            "birth_year": 1960,
+            # Room for a conversion past the required minimum, and for the draw.
+            "traditional_balance": 100_000_000.0,
+            "roth_balance": 100_000_000.0,
+            **{
+                field: _from_cents(value)
+                for field, value in zip(INCOME_FIELDS, amounts, strict=True)
+            },
+        }
+
+    household = {
+        "filing_status": "married_filing_jointly",
+        "you": person(income[:6]),
+        "spouse": person(income[6:]),
+        "taxable_interest": _from_cents(invested[0]),
+        "tax_exempt_interest": _from_cents(invested[1]),
+        "dividends": _from_cents(invested[2]),
+        "taxable_balance": 100_000_000.0,
+        "cash_savings": 100_000_000.0,
+        "taxable_gain_share": 0.5,
+        "draw_source": source,
+        "draw_amount": _from_cents(draw_cents),
+    }
+    if accepted:
+        inputs = _inputs(**household)
+        # The sweep reaches past the draw, but not to where floats are $4 apart.
+        top = sweep_draws(inputs)[-1:]
+        assert entered_market_income(inputs, top)[0] < 2**25
+    else:
+        with pytest.raises(ValidationError, match=r"more than \$25,000,000"):
+            _inputs(**household)
+
+
+def test_band_tolerances_grow_only_where_floats_are_a_dollar_apart():
+    """Each draw goes by the income at that draw, so the largest income of the
+    sweep sets nothing for the draws below it. test_drawdown_us_policyengine.py
+    shows what the tolerances do to PolicyEngine-US's own rounding."""
+    sweep = [
+        (0.0, 2.0, 1.0),
+        (1_000_000.0, 2.0, 1.0),
+        (2.0**23 - 0.5, 2.0, 1.0),  # the last float before they are $1 apart
+        (2.0**23, 4.0, 2.0),
+        (2.0**24, 8.0, 4.0),
+        (31_250_000.0, 8.0, 4.0),  # the most the sweep reaches
+    ]
+    income, tax, other_income = (list(column) for column in zip(*sweep, strict=True))
+    evaluated = _series(np.arange(float(len(sweep))), np.zeros(len(sweep)))
+    evaluated.medicare_income = np.array(income)
+    tolerances = [
+        np.broadcast_to(tolerance, len(sweep)).tolist()
+        for _, tolerance in _band_series(evaluated)
+    ]
+    assert tolerances == [tax, [15.0] * len(sweep), other_income, other_income]
 
 
 def test_next_1000_stops_at_the_end_of_the_account():
@@ -2221,9 +2309,9 @@ def test_a_third_run_adds_its_draw_to_the_rows_once():
 def cent_draws(draw):
     """A draw of whole cents from a balance of whole cents, in each source:
     a balance up to $1,000, up to $500,000, or up to the $100 million the
-    inputs allow, and a draw anywhere in it or over $200,000, where the
-    sweep's top is 125% of the draw (the whole balance when it holds $200,000
-    or less).
+    inputs allow, and a draw anywhere in it, up to $24.97 million, or over
+    $200,000, where the sweep's top is 125% of the draw (the whole balance when
+    it holds $200,000 or less).
     A taxable draw's gain share of 0.37 puts the draws where Medicare income
     reaches a line between cents."""
     balance = draw(
@@ -2233,10 +2321,10 @@ def cent_draws(draw):
             st.integers(0, 10_000_000_000),
         )
     )
+    # With $24,000 of Social Security, within the $25 million income can total.
+    most = min(balance, 2_497_000_000)
     amount = draw(
-        st.one_of(
-            st.integers(0, balance), st.integers(min(balance, 20_000_001), balance)
-        )
+        st.one_of(st.integers(0, most), st.integers(min(most, 20_000_001), most))
     )
     source = draw(st.sampled_from(["traditional", "roth", "taxable", "cash"]))
     you = {
@@ -2737,13 +2825,11 @@ def test_a_state_whose_pension_rules_nobody_read_is_named(state):
     assert _unchecked(_inputs(state=state, you=you, draw_amount=0.0)) == []
 
 
-def test_north_carolina_and_louisiana_carry_their_own_caveats():
+def test_north_carolina_carries_its_own_caveat():
     """North Carolina exempts government retirees with five years of service at
     August 12, 1989, those who paid into its own 401(k) and 457 plans before
     then, and military retired pay after 20 years (G.S. 105-153.5(b)(5), (5a);
-    NCDOR's Bailey page). Louisiana's $12,000 exemption at 65 counts IRA and
-    401(k) withdrawals (La. R.S. 47:44.1(A); IT-540 code 06E), and
-    PolicyEngine-US 2.145.6 gives it to pensions alone."""
+    NCDOR's Bailey page)."""
 
     def found(text: str, **values) -> list[str]:
         return [c for c in caveats_for(_inputs(**values)) if text in c]
@@ -2762,13 +2848,23 @@ def test_north_carolina_and_louisiana_carry_their_own_caveats():
     # A conversion from an exempt plan is exempt too (NCDOR's Bailey page).
     (moved,) = found("105-153.5", state="NC", you={**you, "roth_conversion": 1.0})
     assert "withdrawals and Roth conversions from the state’s own" in moved
-    (exemption,) = found("47:44.1(A)", state="LA", you=you)
-    assert "$12,000" in exemption and "Roth conversions" in exemption
-    converting = {**you, "roth_conversion": 12_000.0}
-    cash = {"draw_source": "cash", "draw_amount": 0.0}
-    assert found("47:44.1(A)", state="LA", you=converting, **cash) == [exemption]
-    pension_only = {"birth_year": 1955, "pension_income": 20_000.0}
-    assert not found("47:44.1", state="LA", you=pension_only, draw_amount=0.0)
+
+
+def test_alabama_says_an_annuity_can_owe_more_tax_than_shown():
+    """Alabama exempts defined benefit plans, not plans with an account for each
+    person (Ala. Admin. Code 810-3-19-.04(1), (2)), but PolicyEngine-US
+    2.239.25 exempts all of pension_income. The field for defined benefit
+    pensions, withdrawals and other states don't carry the caveat."""
+
+    def found(state: str = "AL", draw: float = 0.0, **you) -> list[str]:
+        inputs = _inputs(state=state, you={"birth_year": 1955, **you}, draw_amount=draw)
+        return [c for c in caveats_for(inputs) if "810-3-19-.04" in c]
+
+    (caveat,) = found(pension_income=20_000.0)
+    assert "more state tax than we show" in caveat
+    assert not found(government_pension_income=20_000.0)
+    assert not found(draw=1_000.0, traditional_balance=50_000.0)
+    assert not found(state="GA", pension_income=20_000.0)
 
 
 def test_minnesota_says_military_retired_pay_is_taxed_too_high():
@@ -2954,13 +3050,13 @@ def test_new_yorks_caveats_follow_plans_and_annuities():
 
 def test_the_rule_changes_take_out_only_the_sources_we_name(monkeypatch):
     """Each list keeps every other source in order. A PolicyEngine-US release
-    that no longer lists one of ours stops the calculator, so the change gets
-    reviewed. The real lists are checked in
-    test_drawdown_us_policyengine.py."""
+    that no longer lists one of ours, or that lists interest or dividends for
+    SSI again, stops the calculator, so the change gets reviewed. The real
+    lists are checked in test_drawdown_us_policyengine.py."""
     new_york = "gov.states.ny.tax.income.agi.subtractions.pension_exclusion.sources"
     ssi = "gov.ssa.ssi.income.sources.unearned"
     lists = {
-        ssi: ["a", "retirement_distributions", "interest_income", "dividend_income"],
+        ssi: ["a", "retirement_distributions", "rental_income"],
         new_york: ["b", "taxable_401k_distributions", "taxable_403b_distributions"],
     }
     parameters = SimpleNamespace(get_child=lambda path: lambda instant: lists[path])
@@ -2968,12 +3064,23 @@ def test_the_rule_changes_take_out_only_the_sources_we_name(monkeypatch):
     monkeypatch.setitem(sys.modules, "policyengine_us", package)
     monkeypatch.setitem(sys.modules, "policyengine_us.system", package)
     assert rule_changes(2026) == {
-        ssi: {"2026-01-01": ["a"]},
+        ssi: {"2026-01-01": ["a", "rental_income"]},
         new_york: {"2026-01-01": ["b", "taxable_403b_distributions"]},
     }
-    lists[new_york].remove("taxable_401k_distributions")
-    with pytest.raises(RuntimeError, match="no longer lists taxable_401k"):
-        rule_changes(2026)
+    for source in ("interest_income", "dividend_income"):
+        lists[ssi].append(source)
+        with pytest.raises(RuntimeError, match=f"lists {source} among {ssi} again"):
+            rule_changes(2026)
+        lists[ssi].remove(source)
+    for path, source in (
+        (ssi, "retirement_distributions"),
+        (new_york, "taxable_401k_distributions"),
+    ):
+        kept = lists[path]
+        lists[path] = [name for name in kept if name != source]
+        with pytest.raises(RuntimeError, match=f"no longer lists {source}"):
+            rule_changes(2026)
+        lists[path] = kept
 
 
 def test_the_minimum_caveat_pools_iras_and_403bs_each_apart():
@@ -3031,11 +3138,11 @@ def test_the_excise_caveat_says_what_the_lower_rate_takes():
 
 
 def test_medicare_caveat_names_projections_until_policyengine_us_holds_the_year():
-    """The stand-in, like PolicyEngine-US 2.145.6, holds Medicare's own figures
-    through 2026, so the 2028 caveat calls its lines and amounts projections and
-    says what they rest on. Once PolicyEngine-US holds the premium year's, the
-    caveat names Medicare's. The envelope's medicare_lines_and_amounts
-    assumption follows the same two branches (review-w W5)."""
+    """The stand-in holds Medicare's own figures through 2026, so the 2028
+    caveat calls its lines and amounts projections and says what they rest on.
+    Once PolicyEngine-US holds the premium year's, the caveat names Medicare's.
+    The envelope's medicare_lines_and_amounts assumption follows the same two
+    branches (review-w W5)."""
 
     def lines_and_amounts(result) -> str:
         scenario = build_us_drawdown_year_scenario(inputs)
@@ -3682,89 +3789,6 @@ def test_colorado_withdrawal_caveat_needs_the_pension_given_a_result():
     assert not found(no_plan, _with_state_benefits(_run(no_plan), 0.0, 0.0))
 
 
-def test_sole_income_supplement_caveat_depends_on_the_state():
-    """South Dakota's and Wyoming's supplements go only to SSI recipients with
-    no other income, and PolicyEngine-US tests that against SSI's income
-    sources, which the reform strips of interest and dividends. The caveat
-    appears for a household in either state with interest or dividends where
-    PolicyEngine-US can pay the supplement: in South Dakota, which pools an
-    eligible couple's income (sd_ssp_independent), when nobody has Social
-    Security, a pension or wages; in Wyoming, which reads each person's own
-    (wy_ssp_eligible), when someone has none. Given a result, it also needs
-    SSI to pay at the chosen draw or with no draw: either one alone is enough
-    (one case where the stand-in's SSI pays only with no draw, one where SSI
-    is set by hand to pay only at the chosen draw)."""
-
-    def found(inputs: USDrawdownYearInput, result=None) -> list[str]:
-        return [c for c in caveats_for(inputs, result) if "no other income" in c]
-
-    def household(state: str, you: dict | None = None, spouse=None, **values):
-        values = {
-            "state": state,
-            "you": {"birth_year": 1955, **(you or {})},
-            "taxable_interest": 600.0,
-            "cash_savings": 1_500.0,
-            "draw_source": "cash",
-            "draw_amount": 0.0,
-            **values,
-        }
-        if spouse is not None:
-            values["filing_status"] = "married_filing_jointly"
-            values["spouse"] = {"birth_year": 1955, **spouse}
-        return _inputs(**values)
-
-    (south_dakota,) = found(household("SD"))
-    assert south_dakota.startswith("South Dakota’s state supplement")
-    assert "ARSD 67:12:14:03(2)" in south_dakota
-    assert "may not pay" in south_dakota
-    (wyoming,) = found(household("WY"))
-    assert wyoming.startswith("Wyoming’s state supplement")
-    assert "M1804" in wyoming
-    assert not found(household("TN"))
-    # Interest or dividends of any kind, and nothing without them.
-    no_interest = {"taxable_interest": 0.0}
-    assert not found(household("SD", **no_interest))
-    assert found(household("SD", **no_interest, dividends=50.0))
-    assert found(household("WY", **no_interest, tax_exempt_interest=50.0))
-    # Income from SSI's sources, which PolicyEngine-US still counts.
-    for income in ("social_security", "pension_income", "government_pension_income"):
-        assert not found(household("SD", you={income: 1_200.0}))
-        assert not found(household("WY", you={income: 1_200.0}))
-    assert not found(household("WY", you={"earnings": 1_200.0}))
-    # A couple: South Dakota needs both without income, Wyoming one.
-    one_earner = {"you": {"social_security": 6_000.0}, "spouse": {}}
-    assert not found(household("SD", **one_earner))
-    assert found(household("WY", **one_earner))
-    assert found(household("SD", spouse={}))
-    both = {"you": {"social_security": 6_000.0}, "spouse": {"pension_income": 1.0}}
-    assert not found(household("WY", **both))
-    # With a result, only where SSI pays: on the stand-in it does with $1,500
-    # of cash and doesn't with $50,000, over its resource limit.
-    paid = household("SD")
-    assert found(paid, _run(paid))
-    over_the_limit = household("SD", cash_savings=50_000.0)
-    assert found(over_the_limit)
-    assert not found(over_the_limit, _run(over_the_limit))
-    # SSI pays only with no draw: $11,900 of interest leaves the stand-in's
-    # SSI $268, and a $500 sale, all gain, ends it (review-w W4).
-    no_draw_only = household(
-        "SD",
-        taxable_interest=11_900.0,
-        cash_savings=500.0,
-        taxable_balance=1_000.0,
-        taxable_gain_share=1.0,
-        draw_source="taxable",
-        draw_amount=500.0,
-    )
-    result = _run(no_draw_only)
-    assert result.with_no_draw.benefits_by_program["ssi"] == 268.0
-    assert result.at_chosen_draw.benefits_by_program["ssi"] == 0.0
-    assert found(no_draw_only, result)
-    # SSI pays only at the chosen draw (set by hand), and at neither.
-    assert found(paid, _with_state_benefits(_run(paid), 268.0, 0.0, "ssi"))
-    assert not found(paid, _with_state_benefits(_run(paid), 0.0, 0.0, "ssi"))
-
-
 def _has_retirement_savings(inputs: USDrawdownYearInput) -> bool:
     return any(
         person.traditional_balance > 0 or person.roth_balance > 0
@@ -4061,7 +4085,9 @@ def test_a_caveat_shows_only_to_the_households_it_concerns():
         if "1382a(b)(23)" in c
     ]
     assert len(both) == 1
-    assert "PolicyEngine-US counts withdrawals and interest and dividends" in both[0]
+    # We change PolicyEngine-US for withdrawals; it leaves interest out itself.
+    assert "PolicyEngine-US counts withdrawals as SSI income, so we change" in both[0]
+    assert both[0].endswith("earned on savings it counts (42 USC 1382a(b)(23)).")
     roth = _inputs(you={**saver, "roth_balance": 1.0}, **cash)
     assert not found("408A(d)(2)", roth)
     assert found(
@@ -4086,8 +4112,8 @@ def test_a_caveat_shows_only_to_the_households_it_concerns():
 def test_the_catalog_names_both_rule_changes_and_whose_reading_one_is():
     """round 2 A10: the program catalog said withdrawals aren't SSI income as
     if 20 CFR 416.1103(c) said so in words. It marks that as Eggnest's reading,
-    says the change also leaves out interest and dividends (42 USC
-    1382a(b)(23)), and names the New York change (A3)."""
+    says SSI also leaves out interest and dividends (42 USC 1382a(b)(23)), and
+    names the New York change (A3)."""
     program = {p.id: p for p in list_programs()}["us_drawdown_year"]
     (changes,) = [c for c in program.caveats if "416.1103(c)" in c]
     for words in (

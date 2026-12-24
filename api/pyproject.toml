@@ -27,11 +27,13 @@ dependencies = [
     "pandas>=2.0.0",
     "scipy>=1.10.0",
     "httpx>=0.26.0",
-    # From 3.37.2, core builds only the parameters a calculation reads. Before,
-    # it built the whole tree for every month of every simulated year, and the
-    # default US simulation ran past Modal's 15-minute limit.
-    "policyengine-core>=3.37.2",
-    "policyengine-us>=2.145.6",
+    # PolicyEngine-US 2.185.1 took interest and dividends out of SSI's income
+    # list, so on an earlier release /us-drawdown stops (us_year_engine's
+    # rule_changes). The tests' figures are 2.239.25's, which needs core 3.49.28
+    # or later. From 3.37.2, core builds only the parameters a calculation
+    # reads. Before, the default US simulation ran past Modal's 15-minute limit.
+    "policyengine-core>=3.49.43",
+    "policyengine-us>=2.239.25",
     "policyengine-uk-compiled>=0.20.0",
     # CLI dependencies
     "click>=8.0",

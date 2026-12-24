@@ -10,9 +10,13 @@ from typing import Any
 
 from eggnest import __version__
 from eggnest.models_uk import UKSimulationInput, UKSimulationResult
+from eggnest.models_uk_drawdown import (
+    LATER_MINIMUM_PENSION_AGE,
+    MINIMUM_PENSION_AGE,
+    MINIMUM_PENSION_AGE_RISES,
+)
 from eggnest.simulation_uk import (
     LSA_CAP,
-    MPA,
     TFC_FRACTION,
     UNMET_TOLERANCE,
     run_uk_simulation,
@@ -159,7 +163,9 @@ def _assumptions(inputs: UKSimulationInput, *, axiom_tax: bool) -> dict[str, Any
             "PolicyEngine UK compiled parameters."
         ),
         "account_rules": {
-            "sipp_minimum_pension_age": MPA,
+            "sipp_minimum_pension_age": MINIMUM_PENSION_AGE,
+            "sipp_later_minimum_pension_age": LATER_MINIMUM_PENSION_AGE,
+            "sipp_minimum_pension_age_rises": MINIMUM_PENSION_AGE_RISES.isoformat(),
             "ufpls_tax_free_fraction": TFC_FRACTION,
             "lump_sum_allowance_cap": LSA_CAP,
         },
@@ -188,7 +194,11 @@ def _sources(
                 name="PolicyEngine UK compiled",
                 url="https://github.com/PolicyEngine/policyengine-uk-compiled",
                 version=package_version("policyengine-uk-compiled"),
-                notes=tax_notes,
+                notes=(
+                    f"{tax_notes} Eggnest sets the Personal Allowance and "
+                    "charges savings and dividends by the Income Tax Act 2007, "
+                    "at this engine's rates."
+                ),
             )
         )
     if axiom_versions:
@@ -241,7 +251,8 @@ def _caveats(inputs: UKSimulationInput, *, axiom_tax: bool = False) -> list[str]
         "Neither the State Pension nor earnings is uprated with inflation: the State Pension stays at its input amount and earnings follow the chosen earnings model.",
         "GIA sales are modeled without Capital Gains Tax, and pension contributions without tax relief.",
         "State Pension age follows Pensions Act 1995 Sch 4 for a birth date one current_age before the run date; employee National Insurance stops on earnings after it.",
-        "SIPP money cannot be drawn before the minimum pension age; spending it cannot cover counts as unmet (sipp_locked_shortfall_rate).",
+        "SIPP money cannot be drawn before the minimum pension age: 55, and 57 from 6 April 2028 (Finance Act 2004 s.279(1)). Each year's draw leaves on the birthday that starts it, taking the birthday to be the run date, so anyone who turns 55 from 6 April 2028 waits until 57, and anyone who turns 55 before that day and 56 from it draws at 55, not at 56, and again from 57, because each draw is modeled as a new lump sum (Sch 29 para 4A(1)(c)); drawdown started before the rise is not modeled. That person draws enough at 55 to cover what the year at 56 will lack, knowing that year's prices, pay and returns, and holds it as cash without interest. Spending the locked SIPP could have covered counts as unmet (sipp_locked_shortfall_rate).",
+        "The minimum pension age here leaves out protected pension ages (Finance Act 2004 Sch 36 paras 21-23ZC), ill health (s.165 pension rule 1), and armed forces, police and fire service schemes, where it stays 55 (s.279(1), (4)).",
     ]
     caveats.append(
         "pension_credit, when present, is a guarantee credit screen (State Pension Credit Act 2002 s.2; SI 2002/1792 regs 6 and 15(6)) of up to 500 simulated paths, not a benefits decision. It counts the State Pension from the qualifying age even when its claim is deferred (reg 18(1)) and compares every simulated year with today's minimum guarantee, using that year's nominal income and capital. It omits notional income from undrawn pension pots (reg 18), savings credit and housing costs, and is never added to spendable income."

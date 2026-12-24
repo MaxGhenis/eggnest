@@ -123,7 +123,6 @@ function renderUseComparisons(overrides: Partial<Parameters<typeof useComparison
     holdings: [],
     withdrawalStrategy: "taxable_first",
     result: simulationResult,
-    setError: vi.fn(),
     ...props,
   }), { initialProps: overrides });
 }
@@ -195,5 +194,82 @@ describe("useComparisons", () => {
     await waitFor(() => {
       expect(result.current.allocationResult).toBeNull();
     });
+  });
+
+  it("shows finished rows and each option's progress while the comparison runs", async () => {
+    let finish: (value: StateComparisonResult) => void = () => {};
+    vi.mocked(compareStates).mockImplementation((_params, _states, options) => {
+      options?.onUpdate?.({
+        job_id: "job",
+        kind: "states",
+        status: "running",
+        progress: 0.5,
+        options: [
+          { option: "TX", status: "succeeded", progress: 1 },
+          { option: "CA", status: "running", progress: 0 },
+        ],
+        result: stateComparison,
+        created_at: "",
+        updated_at: "",
+      });
+      return new Promise((resolve) => { finish = resolve; });
+    });
+    const { result } = renderUseComparisons();
+
+    act(() => { void result.current.handleCompareStates(["TX"]); });
+
+    await waitFor(() => expect(result.current.stateComparisonResult).toBe(stateComparison));
+    expect(result.current.isComparingStates).toBe(true);
+    expect(result.current.stateComparisonOptions).toHaveLength(2);
+
+    await act(async () => finish(stateComparison));
+    expect(result.current.isComparingStates).toBe(false);
+  });
+
+  it("keeps each comparison's error beside it", async () => {
+    vi.mocked(compareAllocations).mockRejectedValue(new Error("Too many comparisons"));
+    const { result } = renderUseComparisons();
+
+    await act(async () => { await result.current.handleCompareAllocations(); });
+
+    expect(result.current.allocationError).toBe("Too many comparisons");
+    expect(result.current.isComparingAllocations).toBe(false);
+    expect(result.current.stateComparisonError).toBeNull();
+  });
+
+  it("drops a running comparison when its inputs change, whatever it returns later", async () => {
+    let finish: (value: StateComparisonResult) => void = () => {};
+    let signal: AbortSignal | undefined;
+    vi.mocked(compareStates).mockImplementation((_params, _states, options) => {
+      signal = options?.signal;
+      return new Promise((resolve) => { finish = resolve; });
+    });
+    const { result, rerender } = renderUseComparisons();
+    act(() => { void result.current.handleCompareStates(["TX"]); });
+    expect(result.current.isComparingStates).toBe(true);
+
+    rerender({ params: { ...baseParams, annual_spending: 70000 } });
+
+    await waitFor(() => expect(result.current.isComparingStates).toBe(false));
+    expect(signal?.aborted).toBe(true);
+    await act(async () => finish(stateComparison));
+    expect(result.current.stateComparisonResult).toBeNull();
+
+    rerender({ params: baseParams });
+    expect(result.current.isComparingStates).toBe(false);
+  });
+
+  it("keeps the newer of two runs on the same inputs, whichever returns last", async () => {
+    const finish: Array<(value: StateComparisonResult) => void> = [];
+    vi.mocked(compareStates).mockImplementation(() => new Promise((resolve) => { finish.push(resolve); }));
+    const { result } = renderUseComparisons();
+    act(() => { void result.current.handleCompareStates(["TX"]); });
+    act(() => { void result.current.handleCompareStates(["FL"]); });
+
+    const newer = { ...stateComparison };
+    await act(async () => finish[1](newer));
+    await act(async () => finish[0](stateComparison));
+
+    expect(result.current.stateComparisonResult).toBe(newer);
   });
 });
