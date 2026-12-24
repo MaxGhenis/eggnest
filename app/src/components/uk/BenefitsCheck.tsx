@@ -76,15 +76,16 @@ export function BenefitsCheck({
       )}
       <p className="mt-2 text-[0.7rem] leading-snug text-[var(--color-text-light)]">
         Screening estimate from encoded law (State Pension Credit Act 2002 s.2;
-        SI 2002/1792 regs 6 and 15), not a benefits decision. It counts State
+        SI 2002/1792 regs 6, 15 and 18), not a benefits decision. It counts State
         Pension, pension drawdown (tax-free part included) and earnings, less
         tax, plus income deemed from ISA and GIA savings over £10,000; their
-        actual dividends and interest are not counted. A State Pension you
+        actual dividends and interest are not counted. A pension pot counts as
+        the income of the annuity it could buy, or what you draw if that&apos;s
+        more. A State Pension you
         have deferred still counts. The qualifying age follows the Pensions
         Act 1995 State Pension age rules, taking your birthday to be today,
         and today&apos;s minimum guarantee rises with prices, as the State
-        Pension does. Not modeled: notional income from pension pots you have
-        not drawn, savings credit, and housing costs.
+        Pension does. Not modeled: savings credit and housing costs.
       </p>
     </section>
   );

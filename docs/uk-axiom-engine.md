@@ -95,13 +95,18 @@ guarantee credit:
   regular drawdown as income); earnings less half of pension
   contributions (reg 17A(4A)) and £5 a week (Sch VI para 5(a)); less the
   income tax and NI payable (reg 17(10)); plus reg 15(6) deemed income on
-  ISA and GIA balances at the start of the year.
+  ISA and GIA balances at the start of the year. A pension pot counts as the
+  annuity it could buy, less what is drawn from it (reg 18(2)-(3); DMG 85460), at
+  the Government Actuary's Department rate that the drawdown calculator uses, for
+  the person's age that year and the calculator's default gilt yield. No tax comes
+  off that assumed income.
 - **Not counted:** actual dividends and interest on savings, which Sch IV
   para 18 disregards (the savings count as capital instead), and the SIPP
   pot, which is not capital (Sch V para 22).
-- **Not modeled:** notional income from an undrawn pension pot (reg 18),
-  savings credit, housing costs, couples. The screen can overstate
-  entitlement where a SIPP sits undrawn.
+- **Not modeled:** savings credit, housing costs, couples. Each year is valued as if
+  the person claimed then. DWP values a pot again only after a withdrawal of
+  capital, income above the assumed amount, or a request (DMG 85458), so for an
+  untouched pot it can keep an earlier, lower figure.
 
 Each simulated year's nominal income and capital are compared with today's
 minimum guarantee (reg 6 in rulespec-uk has a single, current rate) raised by
@@ -167,8 +172,9 @@ dividends, it rises from £8,937.25 to £8,967.62.
    (s.10(5A)). Prices differ on each simulated path. So `tax_uk.py` puts each path's
    income at 2030/31 prices, charges it at 2030/31 limits with the fixed sums
    shrunk to match, and puts the tax back at that year's prices. National Insurance
-   and Scottish limits rise the same way, as an assumption: no law raises them. The
-   rounding up to £10 and £100 in ss.57 and 21 is left out.
+   limits rise with prices too, by announced policy (explanatory memorandum to SI
+   2026/231, para 5.1), and Scottish limits by assumption. The rounding up to £10 and
+   £100 in ss.57 and 21 is left out.
 
 Differences that remain:
 

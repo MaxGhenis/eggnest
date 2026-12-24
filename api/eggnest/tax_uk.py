@@ -54,8 +54,8 @@ LATEST_PARAMETER_YEAR = 2029
 _TAX_YEARS_PATH = Path(__file__).parent / "data" / "uk_tax_years.yaml"
 
 # 2030/31, the last tax year for which the law sets the Personal Allowance and the
-# basic rate limit, and policy the National Insurance limits (Finance Act 2021 s.5
-# as amended by Finance Act 2026 s.10; Budget 2025). See ``_later_limits``.
+# basic rate limit (Finance Act 2021 s.5, as amended by Finance Act 2026 s.10), and
+# policy the National Insurance limits (Budget 2025). See ``_later_limits``.
 LAST_SET_LIMITS_YEAR = 2030
 
 
@@ -239,9 +239,10 @@ def _later_limits(params: dict, growth: np.ndarray) -> dict:
     at the earlier prices they stand still, and the sums the Act fixes shrink: the
     £100,000 where the allowance starts to go (s.35(2)), the dividend nil rate
     (s.13A) and the savings allowance (s.12B). The higher rate limit is twice the
-    allowance plus that £100,000 (s.10(5A)). The top Scottish limit has matched it
-    since 2023/24, and the other Scottish limits and National Insurance's have no such
-    rule, so they rise with prices too, as an assumption.
+    allowance plus that £100,000 (s.10(5A)). National Insurance's limits rise with
+    prices by announced policy (explanatory memorandum to SI 2026/231, para 5.1).
+    Nobody has said what Scotland's will do. Its top one starts where the UK's does,
+    so it is taken to follow that, and the others to rise with prices.
     """
     taper_from = params["pa_taper_threshold"] / growth
     lost = params["pa_taper_threshold"] - taper_from

@@ -348,3 +348,64 @@ class TestPensionCredit:
             FULL_PENSION * (1 + 53 / 900) * 1.025**3, abs=0.05
         )
         assert claimable[80] == _by_age(flows, "state_pension")[80]
+
+
+class TestAPotInThePensionCreditCheck:
+    """SI 2002/1792 reg 18(2)-(3) and DMG 85460: a pot counts as the annuity it
+    could buy, less what is drawn. At a 5.25% gilt yield, GAD Table 1 gives £85 per
+    £1,000 at 70 and £88 at 71."""
+
+    def _counted(self, monkeypatch, **changes):
+        from eggnest import axiom_uk
+
+        calls = []
+
+        def screen(**kwargs):
+            calls.append(kwargs)
+            return {
+                "annual_amount": np.zeros(len(kwargs["capital"])),
+                "weekly_minimum_guarantee": 238.0,
+                "citations": [],
+            }
+
+        monkeypatch.setattr(axiom_uk, "available", lambda: True)
+        monkeypatch.setattr(axiom_uk, "pension_credit_screen", screen)
+        inputs = _inputs(
+            **{"current_age": 70, "max_age": 71, "state_pension_annual": 10_000}
+            | changes
+        )
+        run_uk_simulation(inputs, today=IN_2026)
+        return calls[0]["weekly_income"].reshape(2, 100)[:, 0] * 52
+
+    def test_an_untouched_pot_counts_as_its_annuity(self, prices, monkeypatch):
+        prices(0.0)
+        counted = self._counted(
+            monkeypatch,
+            isa_balance=50_000,
+            sipp_balance=100_000,
+            annual_spending=15_000,
+        )
+        # The ISA pays the £5,000 the State Pension doesn't.
+        assert counted == pytest.approx([10_000 + 8_500, 10_000 + 8_800])
+
+    def test_a_draw_below_the_annuity_makes_no_difference(self, prices, monkeypatch):
+        prices(0.0)
+        counted = self._counted(
+            monkeypatch, sipp_balance=100_000, annual_spending=12_000
+        )
+        # £2,000 is drawn, tax-free: £12,000 of income is under £12,570. The pot is
+        # £98,000 by the second year.
+        assert counted == pytest.approx([18_500, 10_000 + 98 * 88], abs=1.0)
+
+    def test_a_draw_above_the_annuity_counts_instead(self, prices, monkeypatch):
+        prices(0.0)
+        counted = self._counted(
+            monkeypatch, sipp_balance=20_000, annual_spending=12_000
+        )
+        # £85 x 20 is £1,700, and £88 x 18 is £1,584. Both are under the £2,000 drawn.
+        assert counted == pytest.approx([12_000, 12_000], abs=1.0)
+
+    def test_nobody_with_no_pot_is_affected(self, prices, monkeypatch):
+        prices(0.0)
+        counted = self._counted(monkeypatch, isa_balance=50_000, annual_spending=15_000)
+        assert counted == pytest.approx([10_000, 10_000])

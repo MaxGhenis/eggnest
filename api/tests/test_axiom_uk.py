@@ -513,6 +513,41 @@ class TestPensionCreditScreen:
             for citation in screen.citations
         )
 
+    @pytest.mark.parametrize("today", [date(2026, 12, 24), date(2027, 1, 1)])
+    def test_an_untouched_pot_can_rule_out_credit(self, today):
+        """Issue #86's example. At 70 and a 5.25% gilt yield, GAD Table 1 gives £85
+        per £1,000, so a £200,000 pot counts as £17,000 a year (SI 2002/1792 reg
+        18(2)-(3)). With £10,000 of State Pension that is far over the guarantee of
+        £12,376. The screen used to indicate credit on every path."""
+        from eggnest.models_uk import UKSimulationInput
+        from eggnest.simulation_uk import run_uk_simulation
+
+        screen = run_uk_simulation(
+            UKSimulationInput(
+                current_age=70,
+                max_age=71,
+                isa_balance=20_000,
+                sipp_balance=200_000,
+                gia_balance=0,
+                annual_spending=15_000,
+                state_pension_annual=10_000,
+                include_mortality=False,
+                return_source="gaussian",
+                expected_return=0,
+                return_volatility=0,
+                dividend_yield=0,
+                inflation_rate=0,
+                n_simulations=100,
+            ),
+            today=today,
+        ).pension_credit
+        assert screen.status == "screened"
+        assert screen.ages == [70, 71]
+        assert screen.share_of_paths_indicated == 0.0
+        assert screen.median_annual_amount == 0.0
+        assert any("reg 18" in citation.id for citation in screen.citations)
+        assert any("GAD" in citation.id for citation in screen.citations)
+
     def test_simulation_reports_under_qualifying_age(self):
         from eggnest.models_uk import UKSimulationInput
         from eggnest.simulation_uk import run_uk_simulation

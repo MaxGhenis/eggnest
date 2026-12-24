@@ -411,14 +411,15 @@ def test_pension_drawdown_counts_in_full_and_earnings_after_disregards(
     fake_engine,
 ):
     """Drawdown counts gross, tax-free cash included (SPC Act s.16(1)(f));
-    earnings count after half of pension contributions and £5 a week."""
+    earnings count after half of pension contributions and £5 a week. The pot is
+    small enough that the £4,250 a year it could buy is less than the draw."""
     run_uk_simulation(
         UKSimulationInput(
             current_age=70,
             max_age=70,
             annual_spending=15_000,
             state_pension_annual=0,
-            sipp_balance=200_000,
+            sipp_balance=50_000,
             employment_income=10_000,
             retirement_age=75,
             savings_rate=0.1,
@@ -437,7 +438,7 @@ def test_pension_drawdown_counts_in_full_and_earnings_after_disregards(
                 max_age=70,
                 annual_spending=15_000,
                 state_pension_annual=0,
-                sipp_balance=200_000,
+                sipp_balance=50_000,
                 employment_income=10_000,
                 retirement_age=75,
                 savings_rate=0.1,

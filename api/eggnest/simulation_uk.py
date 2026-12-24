@@ -45,6 +45,11 @@ from datetime import date
 
 import numpy as np
 
+from .drawdown_uk import (
+    GAD_CITATION,
+    NOTIONAL_INCOME_CITATION,
+    gad_annuity_income_per_1000,
+)
 from .earnings_uk import sample_earnings_paths
 from .historical_returns_uk import sample_historical_returns
 from .models_uk import (
@@ -53,7 +58,7 @@ from .models_uk import (
     UKSimulationResult,
     UKYearBreakdown,
 )
-from .models_uk_drawdown import minimum_pension_age_on
+from .models_uk_drawdown import UKDrawdownYearInput, minimum_pension_age_on
 from .mortality import generate_alive_mask
 from .state_pension_age import (
     PENSION_CREDIT_QUALIFYING_AGE_URL,
@@ -925,6 +930,10 @@ def _bands(arr: np.ndarray) -> dict[str, list[float]]:
 # evenly spaced sample (paths are exchangeable, so this is unbiased).
 PENSION_CREDIT_SAMPLE_PATHS = 500
 
+# The gilt yield behind the annuity an undrawn pot could buy, as the drawdown
+# calculator has it.
+_GILT_YIELD_PERCENT = UKDrawdownYearInput.model_fields["gilt_yield_percent"].default
+
 # SI 2002/1792 Sch VI para 5(a): £5 a week of a single claimant's earnings
 # is disregarded.
 _PENSION_CREDIT_EARNINGS_DISREGARD_WEEKLY = 5.0
@@ -955,9 +964,11 @@ def _pension_credit_year(flows: UKYearFlows, sample: np.ndarray) -> _PensionCred
     possessed once the person reaches the qualifying age (only those years
     are screened); pension drawdown in full, tax-free cash included
     (s.16(1)(f); DWP's DMG 85456 and 85476 count regular drawdown as
-    income); earnings less
+    income); the annuity the pot could buy, less that drawdown (reg 18(2)-(3);
+    DMG 85460), as if the person claimed that year; earnings less
     half of pension contributions (reg 17A(4A)) and a £5 weekly disregard
-    (Sch VI para 5(a)); all less the income tax and NI payable (reg 17(10)).
+    (Sch VI para 5(a)); all less the income tax and NI payable (reg 17(10)),
+    though none comes off the annuity's income, which nobody receives.
     Actual dividends and interest on savings are disregarded (Sch IV para
     18); the savings count instead as capital (reg 15(6)), and an undrawn
     pension pot is not capital (Sch V para 22). The tax deducted here also
@@ -969,9 +980,12 @@ def _pension_credit_year(flows: UKYearFlows, sample: np.ndarray) -> _PensionCred
         - _PENSION_CREDIT_EARNINGS_DISREGARD_WEEKLY * 52.0,
         0.0,
     )
+    annuity = flows.sipp_start[sample] * (
+        gad_annuity_income_per_1000(flows.age, _GILT_YIELD_PERCENT) / 1_000.0
+    )
     counted = (
         np.maximum(flows.state_pension[sample], flows.state_pension_claimable[sample])
-        + flows.withdrawal_sipp[sample]
+        + np.maximum(flows.withdrawal_sipp[sample], annuity)
         + earnings
         - flows.total_tax[sample]
     )
@@ -1056,7 +1070,11 @@ def _pension_credit_screen(
             raise ValueError("the engine returned an amount that is not a number")
         rule_citations = [
             UKCitationRef(id=citation.id, url=citation.url)
-            for citation in screen["citations"]
+            for citation in [
+                *screen["citations"],
+                NOTIONAL_INCOME_CITATION,
+                GAD_CITATION,
+            ]
         ]
     # Output of the wrong shape can raise almost anything: a null, TypeError.
     except Exception as exc:

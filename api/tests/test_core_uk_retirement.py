@@ -104,6 +104,6 @@ def test_caveats_say_the_scottish_bands_are_a_proposal():
 
 def test_caveats_say_that_the_pensioners_allowance_is_left_out():
     """Announced for 2027/28 to 2029/30 and not yet law: 20% of the £467 between
-    £12,570 and the £13,037 full new State Pension is £93.40."""
+    £12,570 and the £13,037 full new State Pension is £93.40, rounded up to £94."""
     assert "Pension Tax Allowance, is not yet law and is left out" in _caveats()
-    assert "£93" in _caveats()
+    assert "up to £94 a year" in _caveats()
