@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import ValidationError
 
 from eggnest.comparisons import (
@@ -605,17 +605,22 @@ def compare_earnings_grid_endpoint(grid_input: EarningsGridInput):
 @app.exception_handler(RequestValidationError)
 async def handle_request_validation(
     request: Request, exc: RequestValidationError
-) -> JSONResponse:
-    """FastAPI's own 422 response, but with NaN and infinity shown as null.
+) -> Response:
+    """FastAPI's own 422 response, but able to echo any invalid input.
 
-    FastAPI echoes the invalid input, and fails with a 500 when that input
-    holds a number JSON cannot encode.
+    FastAPI fails with a 500 when that input holds a number JSON cannot encode,
+    or half of a surrogate pair, which UTF-8 cannot. NaN and infinity are shown
+    as null here, and text beyond ASCII is escaped.
     """
     errors = jsonable_encoder(
         exc.errors(),
         custom_encoder={float: lambda value: value if math.isfinite(value) else None},
     )
-    return JSONResponse(status_code=422, content={"detail": errors})
+    return Response(
+        json.dumps({"detail": errors}, allow_nan=False),
+        status_code=422,
+        media_type="application/json",
+    )
 
 
 # === Household Tax Calculator Endpoints ===

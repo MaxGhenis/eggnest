@@ -1406,6 +1406,14 @@ describe("inputProblem", () => {
     expect(inputProblem({ ...EXAMPLE_INPUTS, cash_savings: 100_000_000 })).toBeNull();
   });
 
+  // Pension, sale, share of it that is gain, and whether the year is refused.
+  const HALF_CENT_GAINS = [
+    [24_999_999.6, 13.5, 0.03, false], // 0.405 prints as 0.40499999999999997
+    [24_999_999, 2.01, 0.5, true], // 1.005 rounds up to 1.01
+    [24_999_999, 1.99, 0.5, false], // 0.995 rounds up to 1.00
+    [25_000_000, 0.02, 0.2, false], // 0.004 rounds down to nothing
+  ] as const;
+
   it("caps the year's income with the draw at $25 million, as the API does", () => {
     const tooMuch =
       "We can’t work out a year with more than $25 million of income, counting withdrawals, Roth conversions and the draw. Enter less.";
@@ -1429,6 +1437,13 @@ describe("inputProblem", () => {
     expect(problem({ draw_source: "taxable", draw_amount: 50_000_000 })).toBeNull();
     expect(problem({ draw_source: "taxable", draw_amount: 50_000_000.02 })).toBe(tooMuch);
     expect(problem({ draw_source: "cash", draw_amount: 100_000_000 })).toBeNull();
+    // Gains that fall on half a cent round as in test_drawdown_us.py.
+    for (const [pension_income, draw_amount, taxable_gain_share, refused] of HALF_CENT_GAINS) {
+      const you = { ...base.you, pension_income };
+      expect(problem({ you, draw_source: "taxable", draw_amount, taxable_gain_share })).toBe(
+        refused ? tooMuch : null,
+      );
+    }
     for (const field of [
       "social_security",
       "pension_income",

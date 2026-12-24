@@ -907,6 +907,18 @@ const LARGEST_AMOUNT = 100_000_000;
 const LARGEST_INCOME = 25_000_000;
 
 /**
+ * Whole cents as the API rounds them (money.py): half a cent up, on the decimal
+ * the number prints as. `pennies` multiplies first, so it can round the product
+ * of a sale and its gain the other way.
+ */
+function centsAsApi(value: number): number {
+  if (value < 0.001) return 0; // Such a number can print as 1e-7.
+  const [dollars, decimals = ""] = String(value).split(".");
+  const cents = Number(dollars) * 100 + Number(`${decimals}00`.slice(0, 2));
+  return cents + (Number(decimals[2] ?? 0) >= 5 ? 1 : 0);
+}
+
+/**
  * The year's income as the API's limit counts it, in whole cents: all of a
  * retirement account's draw, the gain on a sale, none of a cash draw
  * (models_us_drawdown.py _income_cents).
@@ -929,7 +941,7 @@ function incomePennies(inputs: USDrawdownYearInput): number {
       person.other_traditional_withdrawals,
       person.roth_conversion,
     ]),
-  ].reduce((sum, amount) => sum + pennies(amount), 0);
+  ].reduce((sum, amount) => sum + centsAsApi(amount), 0);
 }
 
 /** What stops the calculation running, in words someone can act on. */

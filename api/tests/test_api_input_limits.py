@@ -96,6 +96,24 @@ def test_uk_endpoints_say_a_required_age_is_missing(path):
     _assert_refused(_post(path, body), "current_age")
 
 
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/simulate", US),
+        ("/simulate/stream", US),
+        ("/simulate-uk", UK),
+        ("/simulate-uk/stream", UK),
+    ],
+)
+@pytest.mark.parametrize("text", ["\ud800", "\u00a340,000"])
+def test_text_in_place_of_a_number_is_echoed_as_json(path, body, text):
+    # Half of a surrogate pair used to be a plain-text 500: UTF-8 has no form
+    # for it, though JSON can escape it.
+    response = _post(path, {**body, "annual_spending": text})
+    _assert_refused(response, "annual_spending")
+    assert response.json()["detail"][0]["input"] == text
+
+
 BAD_US = [
     ("initial_capital", math.inf),
     ("initial_capital", 1e39),
