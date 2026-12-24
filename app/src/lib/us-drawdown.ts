@@ -1040,10 +1040,11 @@ export const PENSION_LABEL = "Pensions and annuities";
 /**
  * What the government pension field takes in states whose exemption isn't for
  * federal pensions and the state's own. PolicyEngine-US exempts what this field
- * holds, up to any limit, and taxes the ordinary field, so each hint asks for
- * the pensions the state's law exempts:
+ * holds, up to any limit, and taxes the ordinary field (except in Alabama), so
+ * each hint asks for the pensions the state's law exempts:
  * - Alabama: defined benefit plans, private ones too (Ala. Admin. Code
- *   810-3-19-.04(1)).
+ *   810-3-19-.04(1)). PolicyEngine-US exempts the ordinary field as well, which
+ *   the API's caveat says.
  * - Idaho: Idaho Code 63-3022A(1). FERS doesn't qualify, nor a
  *   PERSI pension except a police officer's (subsection (1)(a)(iii)(2), (3)).
  * - Massachusetts: M.G.L. c. 62 s. 2(a)(2)(E), and DOR's page on out-of-state

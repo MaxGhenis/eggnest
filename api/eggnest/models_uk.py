@@ -181,8 +181,8 @@ class UKYearBreakdown(BaseModel):
     portfolio_start: float
     portfolio_end: float
     spending_target: float
-    # Net income plus gross account withdrawals: the cash available before
-    # contributions.
+    # Net income plus gross account withdrawals, less cash_set_aside and plus
+    # cash_used: the cash available before contributions.
     total_income: float
     # Employment income, State Pension and GIA dividends less income tax and
     # employee NI (including tax on SIPP draws). Benefits are not modeled.
@@ -196,11 +196,16 @@ class UKYearBreakdown(BaseModel):
     # £1 of unmet spending (the denominator includes paths that have died).
     shortfall_share: float = 0.0
     # Share of all simulated paths that are alive this year with unmet
-    # spending while their SIPP held money they could not draw before
-    # Minimum Pension Age.
+    # spending while their SIPP held money they were under the Minimum Pension
+    # Age to draw (55, or 57 from 6 April 2028).
     sipp_locked_shortfall_share: float = 0.0
     # GIA dividends not needed for spending, reinvested in the GIA.
     reinvested_dividends: float = 0.0
+    # Part of the SIPP draw at 55, after tax, held as cash for the year at 56,
+    # when the rise in the Minimum Pension Age shuts the SIPP again.
+    cash_set_aside: float = 0.0
+    # That cash, spent this year.
+    cash_used: float = 0.0
     total_tax: float
     inflation_rate: float
     portfolio_return: float
@@ -303,8 +308,9 @@ class UKSimulationResult(BaseModel):
         default=0.0,
         description=(
             "Share of paths with a year, while alive, of unmet spending while "
-            "their SIPP held money they could not draw before Minimum Pension "
-            "Age. These paths also count as failures in success_rate."
+            "their SIPP held money they were under the Minimum Pension Age to "
+            "draw (55, or 57 from 6 April 2028). These paths also count as "
+            "failures in success_rate."
         ),
     )
     median_final_value: float
