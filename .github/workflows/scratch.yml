@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["rules-live--part-a", "rules-live--part-b"]
+        req: ["third-bench--ira", "third-review--after"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
