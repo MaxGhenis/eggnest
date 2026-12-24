@@ -170,10 +170,6 @@ class MonteCarloSimulator:
         if not self.tracker:
             if self.return_paths is not None:
                 price_growth, stock_yields, bond_yields = self.return_paths
-            elif p.total_capital <= 0:
-                # Nothing invested draws nothing, as with a list of empty
-                # holdings, so both see the same deaths.
-                price_growth, stock_yields, bond_yields = np.zeros((3, n_sims, n_years))
             else:
                 price_growth, stock_yields, bond_yields = generate_blended_returns(
                     n_simulations=n_sims,

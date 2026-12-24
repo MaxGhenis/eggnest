@@ -117,10 +117,13 @@ class HoldingsTracker:
         # Each fund's returns are shared by every holding of it. A fund that holds
         # nothing draws none: an empty holding stays empty, so listing one must
         # not change what other funds draw, or who dies when, which is drawn
-        # next. Sorted, because the order decides which random draws each fund
-        # gets, and Python orders a set of strings differently in each process.
+        # next. With nothing invested at all, VT draws, whatever is listed, so
+        # that the deaths are those of a single savings figure of $0. Sorted,
+        # because the order decides which random draws each fund gets, and Python
+        # orders a set of strings differently in each process.
         funds = {fund for _, fund in merged}
         drawn = {fund for (_, fund), total in merged.items() if total > 0}
+        drawn = drawn or {"vt"}
         nothing = np.zeros((n_simulations, n_years))
         self._fund_returns: dict[str, tuple[np.ndarray, np.ndarray]] = dict.fromkeys(
             funds, (nothing, nothing)

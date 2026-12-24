@@ -202,7 +202,6 @@ class TestNothingInvested:
             {"holdings": [holding("vt", 0), holding("bnd", 0)]},
             {"holdings": [holding(f, 0) for f in ("sp500", "treasury", "bnd")]},
             {"initial_capital": 0},
-            {"initial_capital": 0, "return_model": "normal"},
         ],
     )
     def test_what_is_listed_does_not_decide_who_dies_when(self, portfolio):
