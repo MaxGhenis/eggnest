@@ -324,8 +324,9 @@ class UKSimulationResult(BaseModel):
         default=None,
         description=(
             "Median of each path's income tax and National Insurance, added up "
-            "over every year to max_age, in cash terms. Null only in a result "
-            "saved by a release without this field."
+            "over the years that the person is alive, in cash terms. With "
+            "include_mortality off, that is every year to max_age. Null only in "
+            "a result saved by a release without this field."
         ),
     )
     percentiles: dict[str, float]

@@ -204,7 +204,7 @@ export function summarizeUKOutcome(
       {
         label: "Lifetime tax",
         value: result.lifetime_tax_median == null ? "—" : formatGBP(result.lifetime_tax_median),
-        detail: `Income tax & NI · median total to age ${input.max_age}, in cash terms`,
+        detail: `Income tax & NI · median total ${withMortality ? "while alive" : `to age ${input.max_age}`}, in cash terms`,
       },
     ],
     sippLockedNote:

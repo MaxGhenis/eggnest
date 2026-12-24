@@ -112,8 +112,13 @@ describe("summarizeUKOutcome", () => {
     expect(tax).toEqual({
       label: "Lifetime tax",
       value: "£57k",
-      detail: "Income tax & NI · median total to age 90, in cash terms",
+      detail: "Income tax & NI · median total while alive, in cash terms",
     });
+  });
+
+  it("adds up tax to the planning age when nobody dies early", () => {
+    const { metrics } = summarizeUKOutcome({ ...input, include_mortality: false }, resultWithYears(26));
+    expect(metrics.find((metric) => metric.label === "Lifetime tax")?.detail).toBe("Income tax & NI · median total to age 90, in cash terms");
   });
 
   it("shows no lifetime tax when an older API sends none", () => {

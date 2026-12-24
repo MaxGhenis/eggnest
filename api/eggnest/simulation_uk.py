@@ -1029,6 +1029,7 @@ def _assemble_result(
     final_state: _PathState,
     portfolio_over_time: np.ndarray,
     tax_over_time: np.ndarray,
+    tax_while_alive: np.ndarray,
     earnings_over_time: np.ndarray,
     final_price_level: np.ndarray,
     start_years: np.ndarray | None,
@@ -1088,7 +1089,7 @@ def _assemble_result(
         sipp_locked_shortfall_rate=float(np.mean(final_state.sipp_locked_shortfall)),
         median_final_value=float(np.median(final_portfolio)),
         median_final_value_real=float(np.median(final_real)),
-        lifetime_tax_median=float(np.median(tax_over_time.sum(axis=1))),
+        lifetime_tax_median=float(np.median(tax_while_alive)),
         percentiles=percentiles,
         percentiles_real=percentiles_real,
         percentile_paths=_bands(portfolio_over_time),
@@ -1120,6 +1121,7 @@ def run_uk_simulation_with_progress(
 
     portfolio_over_time = np.empty((n_sims, n_years), dtype=np.float64)
     tax_over_time = np.empty((n_sims, n_years), dtype=np.float64)
+    tax_while_alive = np.zeros(n_sims)
     earnings_over_time = np.empty((n_sims, n_years), dtype=np.float64)
 
     year_breakdown: list[UKYearBreakdown] = []
@@ -1140,6 +1142,8 @@ def run_uk_simulation_with_progress(
         year_breakdown.append(breakdown)
         portfolio_over_time[:, year_idx] = flows.portfolio_end
         tax_over_time[:, year_idx] = flows.total_tax
+        # The balances run on to max_age, deaths or not. Nobody pays tax after dying.
+        tax_while_alive += np.where(flows.alive, flows.total_tax, 0.0)
         earnings_over_time[:, year_idx] = flows.employment_income
         final_state = state
         start_years = sy  # stable across yields; we just need the last value
@@ -1156,6 +1160,7 @@ def run_uk_simulation_with_progress(
         final_state,
         portfolio_over_time,
         tax_over_time,
+        tax_while_alive,
         earnings_over_time,
         flows.price_level,
         start_years,

@@ -128,7 +128,7 @@ export interface UKSimulationResult {
   median_final_value: number;
   /** Median of each path's final portfolio at that path's own prices. */
   median_final_value_real: number;
-  /** Median of each path's income tax and NI over the plan. Absent from older APIs. */
+  /** Median of each path's income tax and NI while the person is alive. Absent from older APIs. */
   lifetime_tax_median?: number | null;
   percentiles: Record<string, number>;
   percentiles_real: Record<string, number>;
