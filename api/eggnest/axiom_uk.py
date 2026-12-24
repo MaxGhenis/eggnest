@@ -155,7 +155,7 @@ def available() -> bool:
         return False
     capabilities = _engine_capabilities(binary)
     return (
-        capabilities is not None
+        isinstance(capabilities, dict)
         and capabilities.get("artifact_format_version") == _ARTIFACT_FORMAT_VERSION
         and str(capabilities.get("engine_version", "")).startswith(
             _ENGINE_VERSION_PREFIX

@@ -8,6 +8,7 @@ import json
 import math
 import stat
 from datetime import date, timedelta
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -286,6 +287,66 @@ def test_a_failing_engine_skips_the_screen_not_the_simulation(monkeypatch, error
     )
     assert result.pension_credit is None
     assert 0 <= result.success_rate <= 1
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        None,
+        [],
+        {},
+        {"annual_amount": None},
+        {"annual_amount": np.array(None)},
+        {"annual_amount": np.zeros(3)},  # not one amount for each path
+        {"annual_amount": np.full(100, math.nan)},
+        {"weekly_minimum_guarantee": None},
+        {"weekly_minimum_guarantee": math.inf},
+        {"citations": None},
+        {"citations": [None]},
+    ],
+)
+def test_output_of_the_wrong_shape_skips_the_screen(monkeypatch, output):
+    """A null amount used to be a TypeError, which ended the simulation."""
+
+    def malformed(**kwargs):
+        if not output:
+            return output
+        return {**fake_screen(**kwargs), **output}
+
+    monkeypatch.setattr(axiom_uk, "available", lambda: True)
+    monkeypatch.setattr(axiom_uk, "pension_credit_screen", malformed)
+    result = run_uk_simulation(
+        UKSimulationInput(
+            current_age=70, max_age=70, annual_spending=8_000, n_simulations=100
+        )
+    )
+    assert result.pension_credit is None
+    assert 0 <= result.success_rate <= 1
+
+
+@pytest.mark.parametrize("value", [None, [], "a", {"value": None}])
+def test_a_null_from_the_engine_binary_skips_the_screen(monkeypatch, value):
+    """The same, through the function that reads the engine's own JSON."""
+
+    def engine(*_, **__):
+        output = {"value": {"value": value}}
+        outputs = dict.fromkeys(
+            ["uk:standard_minimum_guarantee", "standard_minimum_guarantee"], output
+        )
+        response = {"results": [{"entity_id": "p0", "outputs": outputs}]}
+        return SimpleNamespace(returncode=0, stdout=json.dumps(response), stderr="")
+
+    monkeypatch.setattr(axiom_uk, "available", lambda: True)
+    monkeypatch.setattr(axiom_uk, "engine_binary", lambda: "engine")
+    monkeypatch.setattr(
+        axiom_uk, "_artifacts", lambda: SimpleNamespace(paths={"spc_regs_6": "a"})
+    )
+    monkeypatch.setitem(axiom_uk._REF_PREFIXES, "spc_regs_6", "uk:")
+    monkeypatch.setattr(axiom_uk.subprocess, "run", engine)
+    monkeypatch.setattr(axiom_uk, "_REG6_SINGLE_CLAIMANT", {})
+    birth = date(1955, 1, 1)
+    years = _years(birth, [71], [100.0], [0.0])
+    assert _pension_credit_screen(years, birth, date(2026, 1, 1)) is None
 
 
 def test_only_living_paths_count(fake_engine):

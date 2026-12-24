@@ -48,7 +48,8 @@ export interface UKYearBreakdown {
   portfolio_start: number;
   portfolio_end: number;
   spending_target: number;
-  /** Net income plus gross account withdrawals. */
+  /** Net income plus gross account withdrawals, less cash_set_aside and plus
+   *  cash_used. */
   total_income: number;
   /** Employment income, State Pension and GIA dividends less income tax and
    *  employee NI (including the tax on SIPP draws). Benefits are not added. */
@@ -61,11 +62,15 @@ export interface UKYearBreakdown {
   /** Share of all simulated paths that are alive this year and have more
    *  than £1 of unmet spending. */
   shortfall_share?: number;
-  /** Share of paths alive this year short of money while their SIPP, not yet
-   *  drawable, still held some. */
+  /** Share of paths alive this year short of money while their SIPP still held
+   *  some, because the person is under the minimum pension age that year. */
   sipp_locked_shortfall_share?: number;
   /** GIA dividends not needed for spending, reinvested in the GIA. */
   reinvested_dividends?: number;
+  /** SIPP money drawn at 55, after tax, for a year at 56 when the SIPP is shut. */
+  cash_set_aside?: number;
+  /** That cash, spent this year. */
+  cash_used?: number;
   /** Income tax (including dividend tax) plus employee NI. */
   total_tax: number;
   inflation_rate: number;
