@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["check-sim--ira-div"]
+        req: ["check-tax--figs", "check-tax--muts", "check-tax--props"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
