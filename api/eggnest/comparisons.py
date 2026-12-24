@@ -28,6 +28,7 @@ from .models import (
     WithdrawalStrategyComparisonResult,
     WithdrawalStrategyResult,
 )
+from .percent import percent
 from .returns import (
     generate_blended_historical_cohort_returns,
     get_historical_stats,
@@ -239,15 +240,15 @@ def _combine_allocations(
 
     if highest_success.stock_allocation == lowest_volatility.stock_allocation:
         comparison_summary = (
-            f"{int(highest_success.stock_allocation * 100)}% stocks has both the "
-            f"highest modeled success rate ({highest_success.success_rate:.0%}) "
+            f"{percent(highest_success.stock_allocation)} stocks has both the "
+            f"highest modeled success rate ({percent(highest_success.success_rate, 1)}) "
             f"and the lowest volatility among {volatility_basis}."
         )
     else:
         comparison_summary = (
-            f"{int(highest_success.stock_allocation * 100)}% stocks has the highest "
-            f"modeled success rate ({highest_success.success_rate:.0%}); "
-            f"{int(lowest_volatility.stock_allocation * 100)}% stocks has the lowest "
+            f"{percent(highest_success.stock_allocation)} stocks has the highest "
+            f"modeled success rate ({percent(highest_success.success_rate, 1)}); "
+            f"{percent(lowest_volatility.stock_allocation)} stocks has the lowest "
             f"volatility among {volatility_basis}."
         )
 
