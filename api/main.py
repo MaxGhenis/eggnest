@@ -466,7 +466,7 @@ def compare_states_endpoint(comparison: StateComparisonInput):
     Runs the same simulation for each state and compares tax impact.
     Useful for comparing state-level tax differences under shared assumptions.
 
-    Takes minutes per state and answers only at the end. Prefer
+    Takes over a minute per state and answers only at the end. Prefer
     /compare-states/jobs, which returns at once and reports progress.
     """
     return _run_comparison(STATE_COMPARISON, comparison)
@@ -480,7 +480,7 @@ def compare_ss_timing_endpoint(timing_input: SSTimingInput):
     Adjusts benefits for early/delayed claiming and runs simulations
     to compare modeled outcomes.
 
-    Takes minutes per age and answers only at the end. Prefer
+    Takes over a minute per age and answers only at the end. Prefer
     /compare-ss-timing/jobs, which returns at once and reports progress.
     """
     return _run_comparison(SS_TIMING_COMPARISON, timing_input)
@@ -495,7 +495,7 @@ def compare_allocations_endpoint(allocation_input: AllocationInput):
     success rates, volatility, and final values. Answers 422 for a list of
     holdings: each has its own fund, so the mix would change nothing.
 
-    Takes minutes per allocation and answers only at the end. Prefer
+    Takes over a minute per allocation and answers only at the end. Prefer
     /compare-allocations/jobs, which returns at once and reports progress.
     """
     return _run_comparison(ALLOCATION_COMPARISON, allocation_input)

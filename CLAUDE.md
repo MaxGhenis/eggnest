@@ -113,7 +113,7 @@ eggnest/
 - `POST /compare-annuity` - Compare portfolio withdrawals vs annuity cash flows
 - `POST /compare-withdrawal-strategies` - Compare holdings withdrawal orders under shared market/tax assumptions
 - `POST /compare-historical-cohorts` - Compare contiguous historical market cohorts under shared tax assumptions
-- `POST /compare-states`, `/compare-ss-timing`, `/compare-allocations` - Run every option inside one request, which takes minutes per option
+- `POST /compare-states`, `/compare-ss-timing`, `/compare-allocations` - Run every option inside one request, which takes over a minute per option
 - `POST` the same three with `/jobs`, then `GET /comparison-jobs/{id}` - The same comparisons as background jobs, one worker per option
 - `POST /simulate/jobs`, `POST /core/jobs`, and `GET` with `/{id}` - Pollable background jobs
 - `POST /simulate-uk` - Run UK simulation
