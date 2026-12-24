@@ -10,23 +10,22 @@ from fastapi.testclient import TestClient
 
 from eggnest.models import AnnuityInput, Holding, SpouseInput
 from eggnest.simulation import run_with_and_without_annuity
-from eggnest.tax import DatasetTaxCalculator, TaxCalculator
+from eggnest.tax import TaxCalculator
 from main import app
 
+from .households import household, taxes
+from .stand_in_taxes import bill
 from .test_surplus_income import BOTH_MODES, closing_balances, make_simulator
 
 
-def tax_2026(state, calculator=TaxCalculator, wages=0.0, pension=0.0):
-    taxes = calculator(state=state).calculate_batch_taxes(
-        capital_gains_array=np.zeros(1),
-        social_security_array=np.array([24_000.0]),
-        ages=np.array([67]),
-        filing_status="single",
-        employment_income_array=np.array([wages]),
-        pension_income_array=np.array([pension]),
-        year=2026,
+def tax_2026(state, wages=0.0, pension=0.0):
+    return taxes(
+        TaxCalculator(state=state),
+        67,
+        social_security=[24_000],
+        wages=[wages],
+        pension=[pension],
     )
-    return {name: float(np.asarray(value)[0]) for name, value in taxes.items()}
 
 
 @pytest.mark.parametrize(
@@ -46,22 +45,14 @@ def tax_2026(state, calculator=TaxCalculator, wages=0.0, pension=0.0):
     ],
 )
 def test_federal_tax_and_taxable_social_security(pension, taxable_income, federal_tax):
-    taxes = tax_2026("TX", pension=pension)
-    assert taxes["taxable_income"] == pytest.approx(taxable_income, abs=1)
-    assert taxes["federal_income_tax"] == pytest.approx(federal_tax, abs=1)
-    assert taxes["state_income_tax"] == 0
-    assert taxes["effective_tax_rate"] == pytest.approx(
-        federal_tax / (24_000 + pension), abs=1e-4
+    retiree = household(67, social_security=[24_000], pension=[pension])
+    sim = TaxCalculator(state="TX").simulation(retiree)
+    assert sim.calculate("taxable_income", 2026)[0] == pytest.approx(
+        taxable_income, abs=1
     )
-
-
-def test_the_debugging_calculator_taxes_pensions_too():
-    # It files a single person jointly, so the figures above don't fit it.
-    # Without a deduction for work, wages and a pension are taxed alike.
-    pension = tax_2026("TX", DatasetTaxCalculator, pension=60_000)
-    wages = tax_2026("TX", DatasetTaxCalculator, wages=60_000)
-    assert pension["taxable_income"] == wages["taxable_income"] > 0
-    assert pension["federal_income_tax"] == wages["federal_income_tax"] > 0
+    paid = tax_2026("TX", pension=pension)
+    assert paid["federal_income_tax"] == pytest.approx(federal_tax, abs=1)
+    assert paid["state_income_tax"] == paid["payroll_tax"] == 0
 
 
 def test_a_state_that_taxes_pensions():
@@ -109,32 +100,43 @@ def plan(income, **overrides):
 
 
 @BOTH_MODES
-@INCOMES
-def test_the_simulation_pays_the_tax(monkeypatch, portfolio, income):
-    # The $30,000 case above. Income exactly covers spending of $54,000, so
-    # the portfolio pays the $1,810.
+@pytest.mark.parametrize(
+    ("income", "total", "tax"),
+    [
+        # The $30,000 case above.
+        ({"pension_annual": 30_000}, 30_000, 1_810),
+        ({"annuity": 2_500}, 30_000, 1_810),
+        ({"pension_annual": 12_000, "annuity": 1_500}, 30_000, 1_810),
+        # A couple files jointly. $60,000 plus half of Social Security is over
+        # $44,000 by enough to tax 85% of it, $20,400. Two people of 67 take
+        # off $32,200 + 2 x $1,650, and $6,000 each, from the $80,400. That
+        # leaves $32,900: 10% of $24,800 and 12% of $8,100.
+        ({"pension_annual": 30_000, "spouse_pension": 30_000}, 60_000, 3_452),
+        ({"spouse_pension": 60_000}, 60_000, 3_452),
+        # $30,000 between them: $5,000 of Social Security is taxable, and the
+        # deductions are more than the $35,000.
+        ({"pension_annual": 18_000, "spouse_pension": 12_000}, 30_000, 0),
+    ],
+)
+def test_the_simulation_pays_the_tax(monkeypatch, portfolio, income, total, tax):
+    # Income exactly covers spending, so the portfolio pays the tax.
     monkeypatch.setattr("eggnest.simulation.START_YEAR", 2026)
     simulator = make_simulator(
-        **plan(income, annual_spending=54_000, social_security_monthly=2_000),
+        **plan(income, annual_spending=24_000 + total, social_security_monthly=2_000),
         **portfolio,
     )
     result = simulator.run()
-    assert result.total_taxes_median == pytest.approx(1_810, abs=1)
-    assert closing_balances(result) == pytest.approx([98_190], abs=1)
+    assert result.total_taxes_median == pytest.approx(tax, abs=1)
+    assert closing_balances(result) == pytest.approx([100_000 - tax], abs=1)
 
 
 def pension_tax(simulator, rate=0.10):
     """Tax only pension income, noting what each year's call was given."""
     seen = []
 
-    def calculate(capital_gains_array, pension_income_array, **others):
-        seen.append(pension_income_array)
-        tax = pension_income_array * rate
-        return {
-            "total_tax": tax,
-            "federal_income_tax": tax,
-            "state_income_tax": np.zeros_like(tax),
-        }
+    def calculate(households):
+        seen.append(households.total("pension"))
+        return bill(seen[-1] * rate)
 
     simulator.tax_calc.calculate_batch_taxes = calculate
     return seen
@@ -206,14 +208,9 @@ def test_the_comparison_taxes_the_annuity_on_the_plans_side_only(monkeypatch):
     """$12,000 of annuity taxed 10%, with $20,000 of spending."""
     calls = []
 
-    def calculate(self, capital_gains_array, pension_income_array, **others):
-        calls.append(sorted(set(pension_income_array)))
-        tax = pension_income_array * 0.10
-        return {
-            "total_tax": tax,
-            "federal_income_tax": tax,
-            "state_income_tax": np.zeros_like(tax),
-        }
+    def calculate(self, households):
+        calls.append(sorted(set(households.total("pension"))))
+        return bill(households.total("pension") * 0.10)
 
     monkeypatch.setattr(TaxCalculator, "calculate_batch_taxes", calculate)
     simulator = make_simulator(
@@ -225,6 +222,7 @@ def test_the_comparison_taxes_the_annuity_on_the_plans_side_only(monkeypatch):
     )
     params = simulator.params
     entered, without, net_withdrawn = run_with_and_without_annuity(params)
+    # Both plans' paths share one call.
     assert calls == [[0, 12_000]]
     # The plan draws the $8,000 gap and the $1,200 of tax.
     assert entered.total_withdrawn_median == pytest.approx(9_200)

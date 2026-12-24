@@ -237,9 +237,12 @@ def medicare_published_year() -> int:
     )
 
 
-def rule_changes(tax_year: int) -> dict:
+def rule_changes(
+    tax_year: int, lists: tuple[str, ...] = tuple(REMOVED_SOURCES)
+) -> dict:
     """The PolicyEngine-US parameter reform the calculator runs: from
     ``tax_year`` on, two lists of income sources without ``REMOVED_SOURCES``.
+    The retirement simulator counts no benefits, and changes only New York's.
 
     SSI's unearned income: the calculator counts every retirement, brokerage
     and cash balance as an SSI resource. It reads a withdrawal from one as the
@@ -256,7 +259,8 @@ def rule_changes(tax_year: int) -> dict:
 
     instant = f"{tax_year}-01-01"
     reform = {}
-    for path, removed in REMOVED_SOURCES.items():
+    for path in lists:
+        removed = REMOVED_SOURCES[path]
         sources = list(system.parameters.get_child(path)(instant))
         missing = [source for source in removed if source not in sources]
         if missing:
@@ -268,16 +272,17 @@ def rule_changes(tax_year: int) -> dict:
     return reform
 
 
-@lru_cache(maxsize=1)
-def tax_benefit_system(tax_year: int):
-    """PolicyEngine-US with ``rule_changes``, built once per process.
+@lru_cache(maxsize=2)
+def tax_benefit_system(tax_year: int, lists: tuple[str, ...] = tuple(REMOVED_SOURCES)):
+    """PolicyEngine-US with ``rule_changes``, built once per process for the
+    drawdown calculator and once for the simulator's New York plans.
 
     Building a system takes several seconds, so every simulation shares this
     one, as PolicyEngine-US's household API shares its own.
     """
     from policyengine_us import CountryTaxBenefitSystem
 
-    return CountryTaxBenefitSystem(reform=rule_changes(tax_year))
+    return CountryTaxBenefitSystem(reform=rule_changes(tax_year, lists))
 
 
 def simulation(inputs: USDrawdownYearInput, draws: np.ndarray):

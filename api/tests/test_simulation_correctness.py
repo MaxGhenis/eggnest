@@ -18,10 +18,12 @@ from eggnest.returns import generate_blended_returns
 from eggnest.simulation import (
     SHORTFALL,
     MonteCarloSimulator,
-    _household_social_security,
+    _social_security_by_person,
     compare_to_annuity,
 )
 from main import app
+
+from .stand_in_taxes import RETIREMENT, bill, flat_tax, no_tax
 
 
 def _flat_market_input(**overrides) -> SimulationInput:
@@ -50,29 +52,10 @@ def _flat_market_input(**overrides) -> SimulationInput:
 def _run_with_gain_taxes(simulator, federal_rate=0.0, state_rate=0.0, wage_rate=0.0):
     """Use flat taxes on gains and on ordinary income, zero by default."""
 
-    def calculate_batch_taxes(
-        capital_gains_array,
-        social_security_array,
-        ages,
-        filing_status="SINGLE",
-        dividend_income_array=None,
-        employment_income_array=None,
-        pension_income_array=None,
-        year=None,
-    ):
-        federal = (
-            capital_gains_array * federal_rate + employment_income_array * wage_rate
-        )
-        state = capital_gains_array * state_rate
-        return {
-            "federal_income_tax": federal,
-            "state_income_tax": state,
-            "taxable_income": capital_gains_array,
-            "total_tax": federal + state,
-            "effective_tax_rate": np.where(
-                capital_gains_array > 0, federal_rate + state_rate, 0.0
-            ),
-        }
+    def calculate_batch_taxes(households):
+        gains = households.total("long_term_gains")
+        ordinary = households.total("wages", *RETIREMENT)
+        return bill(gains * federal_rate + ordinary * wage_rate, gains * state_rate)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(
@@ -139,7 +122,7 @@ class TestFundedWithdrawals:
         growth[60:80, 0] = -0.125
         growth[80:, 0] = 1.0
         simulator = MonteCarloSimulator(
-            params, return_paths=(growth, np.zeros_like(growth))
+            params, return_paths=(growth, *np.zeros((2, *growth.shape)))
         )
         result = _run_with_gain_taxes(simulator, federal_rate=0.10, state_rate=0.05)
 
@@ -175,7 +158,7 @@ class TestPairedMedians:
             initial_capital=10_000, annual_spending=8_000, max_age=66, **overrides
         )
         simulator = MonteCarloSimulator(
-            params, return_paths=(self.PRICE, self.DIVIDEND)
+            params, return_paths=(self.PRICE, self.DIVIDEND, np.zeros_like(self.PRICE))
         )
         result = _run_with_gain_taxes(simulator, federal_rate=0.10, state_rate=0.05)
         return simulator, result
@@ -216,7 +199,7 @@ class TestPairedMedians:
             initial_capital=10_000, annual_spending=8_000, max_age=67
         )
         simulator = MonteCarloSimulator(
-            params, return_paths=(growth, np.zeros_like(growth))
+            params, return_paths=(growth, *np.zeros((2, *growth.shape)))
         )
         second = _run_with_gain_taxes(simulator).year_breakdown[1]
 
@@ -244,7 +227,7 @@ class TestPairedMedians:
             include_mortality=True,
         )
         simulator = MonteCarloSimulator(
-            params, return_paths=(growth, np.zeros_like(growth))
+            params, return_paths=(growth, *np.zeros((2, *growth.shape)))
         )
         second = _run_with_gain_taxes(simulator).year_breakdown[1]
 
@@ -302,7 +285,7 @@ class TestLifetimeTax:
         growth = np.zeros((100, 2))
         growth[:60, 0] = -0.5  # $5,000 can't cover the $8,000 gap.
         growth[60:, 0] = 1.0
-        return growth, np.zeros_like(growth)
+        return growth, *np.zeros((2, 100, 2))
 
     def test_wage_tax_counts_after_the_portfolio_runs_out(self):
         simulator = MonteCarloSimulator(
@@ -459,7 +442,7 @@ class TestEffectiveTaxRate:
             max_age=66,
         )
         simulator = MonteCarloSimulator(
-            params, return_paths=(growth, np.zeros_like(growth))
+            params, return_paths=(growth, *np.zeros((2, *growth.shape)))
         )
         row = _run_with_gain_taxes(
             simulator, federal_rate=0.15, wage_rate=0.10
@@ -744,13 +727,8 @@ class TestAnnuityEndpoint:
     # Withdrawals before tax are $10,000, and less all tax they are $7,600.
     @pytest.mark.parametrize(("monthly", "beats"), [(650, 1.0), (750, 0.0)])
     def test_uses_the_simulators_own_net_withdrawals(self, monkeypatch, monthly, beats):
-        def wage_tax(self, capital_gains_array, employment_income_array, **kwargs):
-            tax = 0.10 * employment_income_array
-            return {
-                "total_tax": tax,
-                "federal_income_tax": tax,
-                "state_income_tax": np.zeros_like(tax),
-            }
+        def wage_tax(self, households):
+            return flat_tax(households, ordinary=0.10)
 
         monkeypatch.setattr("eggnest.tax.TaxCalculator.calculate_batch_taxes", wage_tax)
         params = _flat_market_input(**TestLifetimeTax.WAGES)
@@ -832,15 +810,7 @@ def test_failure_probability_horizon(years, capital, success, failure, monkeypat
     )
     simulator = MonteCarloSimulator(params)
 
-    def zero_taxes(capital_gains_array, **kwargs):
-        zeros = np.zeros_like(capital_gains_array)
-        return {
-            "total_tax": zeros,
-            "federal_income_tax": zeros,
-            "state_income_tax": zeros,
-        }
-
-    monkeypatch.setattr(simulator.tax_calc, "calculate_batch_taxes", zero_taxes)
+    monkeypatch.setattr(simulator.tax_calc, "calculate_batch_taxes", no_tax)
     result = simulator.run()
 
     assert result.success_rate == success
@@ -904,14 +874,14 @@ class TestMortalityAccounting:
         """Both alive -> sum; exactly one alive -> max (survivor); none -> 0."""
         primary_alive = np.array([True, True, False, False])
         spouse_alive = np.array([True, False, True, False])
-        ss = _household_social_security(
-            4, 24_000.0, 12_000.0, primary_alive, spouse_alive
-        )
+        ss = _social_security_by_person(
+            [24_000.0, 12_000.0], np.column_stack([primary_alive, spouse_alive])
+        ).sum(axis=1)
         np.testing.assert_allclose(ss, [36_000.0, 24_000.0, 24_000.0, 0.0])
 
     def test_household_social_security_single(self):
         primary_alive = np.array([True, False])
-        ss = _household_social_security(2, 24_000.0, 0.0, primary_alive, None)
+        ss = _social_security_by_person([24_000.0], primary_alive[:, None]).sum(axis=1)
         np.testing.assert_allclose(ss, [24_000.0, 0.0])
 
 
@@ -1022,13 +992,8 @@ class TestHoldingsModeTaxes:
 
         fixed_tax = 10_000.0
 
-        def fake_taxes(**kwargs):
-            n = len(kwargs["capital_gains_array"])
-            return {
-                "total_tax": np.full(n, fixed_tax),
-                "federal_income_tax": np.full(n, fixed_tax),
-                "state_income_tax": np.zeros(n),
-            }
+        def fake_taxes(households):
+            return bill(np.full(len(households.alive), fixed_tax))
 
         simulator.tax_calc.calculate_batch_taxes = fake_taxes
 
@@ -1047,7 +1012,7 @@ class TestHoldingsModeTaxes:
 
 class TestNormalModelDividendYield:
     def test_dividend_yield_input_is_used(self):
-        _, divs = generate_blended_returns(
+        _, stocks, bonds = generate_blended_returns(
             n_simulations=4,
             n_years=3,
             stock_allocation=1.0,
@@ -1055,10 +1020,11 @@ class TestNormalModelDividendYield:
             dividend_yield=0.05,
             rng=np.random.default_rng(0),
         )
-        np.testing.assert_allclose(divs, 0.05)
+        np.testing.assert_allclose(stocks, 0.05)
+        np.testing.assert_allclose(bonds, 0)
 
     def test_dividend_yield_affects_price_mean(self):
-        price, _ = generate_blended_returns(
+        price, *_ = generate_blended_returns(
             n_simulations=2_000,
             n_years=10,
             stock_allocation=1.0,

@@ -83,14 +83,12 @@ def compare_historical_cohorts(
     """
     base_input = comparison.base_input
     n_years = base_input.max_age - base_input.current_age
-    start_years, price_paths, dividend_paths = (
-        generate_blended_historical_cohort_returns(
-            n_years=n_years,
-            stock_allocation=base_input.stock_allocation,
-            stock_index=comparison.stock_index,
-            bond_index=comparison.bond_index,
-            start_years=comparison.start_years,
-        )
+    start_years, return_paths = generate_blended_historical_cohort_returns(
+        n_years=n_years,
+        stock_allocation=base_input.stock_allocation,
+        stock_index=comparison.stock_index,
+        bond_index=comparison.bond_index,
+        start_years=comparison.start_years,
     )
 
     params = base_input.model_copy(
@@ -102,7 +100,7 @@ def compare_historical_cohorts(
             "include_mortality": comparison.include_mortality,
         }
     )
-    simulator = MonteCarloSimulator(params, return_paths=(price_paths, dividend_paths))
+    simulator = MonteCarloSimulator(params, return_paths=return_paths)
     simulator.run()
 
     rows = [

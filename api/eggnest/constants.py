@@ -55,19 +55,6 @@ STATE_FIPS: dict[str, int] = {
     "WY": 56,
 }
 
-# Filing status mapping for PolicyEngine dataset (numeric codes for Microsimulation)
-FILING_STATUS_PE_DATASET: dict[str, int] = {
-    "SINGLE": 1,
-    "single": 1,
-    "JOINT": 2,
-    "married_filing_jointly": 2,
-    "SEPARATE": 3,
-    "married_filing_separately": 3,
-    "HEAD_OF_HOUSEHOLD": 4,
-    "head_of_household": 4,
-    "WIDOW": 5,
-}
-
 # Filing status mapping for PolicyEngine situation API (string values for Simulation)
 FILING_STATUS_PE_SITUATION: dict[str, str] = {
     "single": "SINGLE",

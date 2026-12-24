@@ -14,26 +14,15 @@ from eggnest.simulation import MonteCarloSimulator
 from eggnest.tax import TaxCalculator
 from main import app
 
+from .stand_in_taxes import flat_tax
+
 client = TestClient(app)
 
 
 @pytest.fixture(autouse=True)
 def flat_taxes(monkeypatch):
-    def calculate(
-        self,
-        capital_gains_array,
-        dividend_income_array,
-        employment_income_array,
-        **others,
-    ):
-        tax = 0.10 * employment_income_array + 0.15 * (
-            capital_gains_array + dividend_income_array
-        )
-        return {
-            "total_tax": tax,
-            "federal_income_tax": tax,
-            "state_income_tax": np.zeros_like(tax),
-        }
+    def calculate(self, households):
+        return flat_tax(households, ordinary=0.10, gains=0.15, dividends=0.15)
 
     monkeypatch.setattr(TaxCalculator, "calculate_batch_taxes", calculate)
 

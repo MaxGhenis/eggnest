@@ -157,7 +157,16 @@ class SimulationInput(BaseModel):
     # Tax settings
     state: str = Field(default="CA", description="Two-letter state code")
     filing_status: Literal["single", "married_filing_jointly", "head_of_household"] = (
-        Field(default="single", description="Tax filing status")
+        Field(
+            default="single",
+            description=(
+                "Tax filing status. Someone with a spouse files jointly through "
+                "the year of the first death, then the survivor files as single, "
+                "so 'single' with a spouse becomes 'married_filing_jointly'. "
+                "Filing jointly needs the spouse's details, and "
+                "'head_of_household' is only for someone without a spouse."
+            ),
+        )
     )
 
     # Spouse (optional)
@@ -260,7 +269,28 @@ class SimulationInput(BaseModel):
             raise ValueError("spouse is required when has_spouse is true")
         if self.has_annuity and self.annuity is None:
             raise ValueError("annuity is required when has_annuity is true")
+        self._match_filing_status_to_spouse()
         return self
+
+    def _match_filing_status_to_spouse(self) -> None:
+        """Refuse a filing status that the household can't use.
+
+        "single" is the default, so with a spouse it means that nobody chose a
+        status, as in the household calculator. The input then says jointly,
+        and so does everything that reports the input back.
+        """
+        if self.has_spouse and self.filing_status == "single":
+            self.filing_status = "married_filing_jointly"
+        if self.has_spouse and self.filing_status == "head_of_household":
+            raise ValueError(
+                "Someone with a spouse can't file as head of household here. Use "
+                "married_filing_jointly, or leave the spouse out"
+            )
+        if not self.has_spouse and self.filing_status == "married_filing_jointly":
+            raise ValueError(
+                "Filing jointly needs a spouse. Set has_spouse to true and give "
+                "the spouse's details, or choose another filing status"
+            )
 
     @property
     def total_capital(self) -> float:
@@ -339,13 +369,34 @@ class YearBreakdown(BaseModel):
             "back into the portfolio. Income and withdrawal count them too."
         ),
     )
-    federal_tax: float = Field(default=0, description="Federal income tax")
-    state_tax: float = Field(default=0, description="State income tax")
-    total_tax: float = Field(..., description="Total taxes paid")
+    federal_tax: float = Field(
+        default=0,
+        description="Federal income tax, below zero when refundable credits exceed it",
+    )
+    state_tax: float = Field(
+        default=0,
+        description="State income tax, below zero when refundable credits exceed it",
+    )
+    payroll_tax: float | None = Field(
+        default=None,
+        description=(
+            "Payroll taxes that employees pay on their own wages: Social "
+            "Security, Medicare and state programs. Null only in a result saved "
+            "by a release that left them out of total_tax."
+        ),
+    )
+    total_tax: float = Field(
+        ...,
+        description=(
+            "Federal and state income tax plus payroll tax, or zero if credits "
+            "exceed them"
+        ),
+    )
     effective_tax_rate: float = Field(
         default=0,
         description=(
-            "Median of each path's total tax as a share of its income plus "
+            "Median of each path's total tax, payroll tax included, as a share "
+            "of its income plus "
             "withdrawals; 0 on a path with neither"
         ),
     )
@@ -380,7 +431,8 @@ class SimulationResult(BaseModel):
     total_taxes_median: float = Field(
         ...,
         description=(
-            "Median total taxes paid while alive, including tax on other income "
+            "Median total income and payroll taxes paid while alive, including "
+            "tax on other income "
             "after the portfolio runs out"
         ),
     )

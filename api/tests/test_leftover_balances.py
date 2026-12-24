@@ -13,6 +13,7 @@ from eggnest.holdings import HALF_CENT, HoldingsTracker
 from eggnest.models import Holding, SimulationInput
 from eggnest.simulation import MonteCarloSimulator
 
+from .stand_in_taxes import bill
 from .test_surplus_income import closing_balances, make_simulator, taxable, traditional
 from .test_surplus_income import run as run_flat_market
 
@@ -37,13 +38,8 @@ def simulate(tax=0.0, **overrides):
     }
     simulator = MonteCarloSimulator(SimulationInput(**inputs))
 
-    def fixed_tax(capital_gains_array, **_):
-        bill = np.full_like(capital_gains_array, tax)
-        return {
-            "total_tax": bill,
-            "federal_income_tax": bill,
-            "state_income_tax": np.zeros_like(bill),
-        }
+    def fixed_tax(households):
+        return bill(np.full(len(households.alive), float(tax)))
 
     simulator.tax_calc.calculate_batch_taxes = fixed_tax
     held = []
@@ -130,7 +126,7 @@ def test_a_market_fall_alone_is_not_a_failure(held):
     if held:
         simulator.tracker.holdings[0].price_growth = fall
     else:
-        simulator.return_paths = (fall, np.zeros((100, 3)))
+        simulator.return_paths = (fall, *np.zeros((2, 100, 3)))
     result = run_flat_market(simulator)
     assert closing_balances(result) == [0, 0, 0]
     assert result.success_rate == 1

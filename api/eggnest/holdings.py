@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .models import Holding, SimulationInput
-from .returns import generate_fund_returns
+from .returns import BOND_FUNDS, generate_fund_returns
 from .rmd import get_rmd_factor
 
 # Less than this is a rounding error, not money: a balance under half a cent is
@@ -19,6 +19,7 @@ HALF_CENT = 0.005
 # Account type categories
 TRADITIONAL_ACCOUNTS = ("traditional_401k", "traditional_ira")
 ROTH_ACCOUNTS = ("roth_401k", "roth_ira")
+IRA_ACCOUNT = "traditional_ira"
 TAXABLE_ACCOUNTS = ("taxable",)
 
 # Withdrawal order for each strategy
@@ -233,6 +234,18 @@ class HoldingsTracker:
             for h in self.holdings
         ]
 
+    def split_dividends(
+        self, paid_by_holding: list[np.ndarray]
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """These dividends as (qualified, ordinary), by what each fund holds."""
+        qualified, ordinary = np.zeros((2, self.n_simulations))
+        for h, paid in zip(self.holdings, paid_by_holding, strict=True):
+            if h.fund in BOND_FUNDS:
+                ordinary += paid
+            else:
+                qualified += paid
+        return qualified, ordinary
+
     def reinvest_dividends(
         self, surplus: np.ndarray, paid_by_holding: list[np.ndarray]
     ) -> None:
@@ -301,8 +314,10 @@ class HoldingsTracker:
 
         Returns:
             Dict with withdrawal amounts by tax category:
-            - 'traditional_rmd': RMD amount (taxed as ordinary income)
-            - 'traditional': Additional traditional withdrawal (ordinary income)
+            - 'traditional_rmd': RMD amount (a retirement distribution)
+            - 'traditional': Additional traditional withdrawal (the same)
+            - 'traditional_ira': the part of those two from IRAs. The rest is
+              from workplace plans, which some states tax differently.
             - 'roth': Roth withdrawal (tax-free)
             - 'taxable': Taxable withdrawal (capital gains)
             - 'total': Total withdrawn, including any RMD then reinvested
@@ -313,6 +328,7 @@ class HoldingsTracker:
         result = {
             "traditional_rmd": np.zeros(self.n_simulations),
             "traditional": np.zeros(self.n_simulations),
+            "traditional_ira": np.zeros(self.n_simulations),
             "roth": np.zeros(self.n_simulations),
             "taxable": np.zeros(self.n_simulations),
             "total": np.zeros(self.n_simulations),
@@ -328,7 +344,9 @@ class HoldingsTracker:
                 rmd_withdrawal = np.where(alive, rmd_withdrawal, 0.0)
         else:
             rmd_withdrawal = np.zeros(self.n_simulations)
-        self._withdraw_from_category(TRADITIONAL_ACCOUNTS, rmd_withdrawal)
+        result["traditional_ira"] += self._withdraw_from_category(
+            TRADITIONAL_ACCOUNTS, rmd_withdrawal
+        )
         result["traditional_rmd"] = rmd_withdrawal
         surplus_rmd = np.maximum(0, rmd_withdrawal - remaining)
         remaining = np.maximum(0, remaining - rmd_withdrawal)
@@ -358,7 +376,9 @@ class HoldingsTracker:
                 )
                 # Use original amount_to_distribute for all categories (not decremented remaining)
                 withdrawal = np.minimum(amount_to_distribute * proportion, cat_balance)
-                self._withdraw_from_category(category, withdrawal)
+                result["traditional_ira"] += self._withdraw_from_category(
+                    category, withdrawal
+                )
                 result[key] += withdrawal
 
             # Update remaining after all pro-rata withdrawals
@@ -382,7 +402,9 @@ class HoldingsTracker:
 
                 cat_balance = self.get_balance_by_account_category(category)
                 withdrawal = np.minimum(remaining, cat_balance)
-                self._withdraw_from_category(category, withdrawal)
+                result["traditional_ira"] += self._withdraw_from_category(
+                    category, withdrawal
+                )
                 result[key] += withdrawal
                 remaining = np.maximum(0, remaining - withdrawal)
 
@@ -398,18 +420,26 @@ class HoldingsTracker:
         self,
         category: tuple[str, ...],
         amount: np.ndarray,
-    ) -> None:
+    ) -> np.ndarray:
         """
         Withdraw amount from holdings in a category (pro-rata within category).
+
+        The household says how much it holds in each account, not which one it
+        draws on first. Taking from each by balance also gives each account
+        its own RMD, because they all share one factor.
 
         Args:
             category: Account types to withdraw from
             amount: Amount to withdraw (n_simulations,)
+
+        Returns:
+            The part that came from traditional IRAs (n_simulations,)
         """
+        from_iras = np.zeros(self.n_simulations)
         # Get holdings in this category
         cat_holdings = [h for h in self.holdings if h.account_type in category]
         if not cat_holdings:
-            return
+            return from_iras
 
         # Calculate total balance in category
         cat_total = sum(h.balance for h in cat_holdings)
@@ -421,11 +451,14 @@ class HoldingsTracker:
                 h.balance, cat_total, out=np.zeros_like(h.balance), where=cat_total > 0
             )
             withdrawal = amount * proportion
+            if h.account_type == IRA_ACCOUNT:
+                from_iras += withdrawal
             # Taking everything leaves exactly zero, not a rounding remainder
             # that would hide a path running out.
             h.balance = np.where(
                 amount >= cat_total, 0.0, np.maximum(0, h.balance - withdrawal)
             )
+        return from_iras
 
 
 def create_holdings_tracker(

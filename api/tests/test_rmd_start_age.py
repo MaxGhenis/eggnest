@@ -21,6 +21,8 @@ from eggnest.models_us_drawdown import USDrawdownPerson
 from eggnest.rmd import calculate_rmd, get_rmd_factor, rmd_start_age
 from eggnest.simulation import MonteCarloSimulator
 
+from .stand_in_taxes import no_tax
+
 START_AGES = [(1951, 73), (1958, 73), (1959, 73), (1960, 75), (1961, 75)]
 
 
@@ -100,10 +102,7 @@ def simulate(monkeypatch, *, start_year, primary_dies_after=None, **inputs):
     for holding in simulator.tracker.holdings:
         holding.price_growth = np.zeros((100, years))
         holding.div_yields = np.zeros((100, years))
-    simulator.tax_calc.calculate_batch_taxes = lambda capital_gains_array, **_: {
-        key: np.zeros_like(capital_gains_array)
-        for key in ("total_tax", "federal_income_tax", "state_income_tax")
-    }
+    simulator.tax_calc.calculate_batch_taxes = no_tax
     withdraw = simulator.tracker.withdraw
     shares = []
 

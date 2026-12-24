@@ -16,30 +16,21 @@ from eggnest.simulation import (
 from eggnest.tax import TaxCalculator
 from main import app
 
+from .stand_in_taxes import flat_tax, no_tax
+
 
 @pytest.fixture
 def tax_calls(monkeypatch):
-    """Flat taxes, noting how many paths each call covers."""
+    """Flat taxes, noting how many households PolicyEngine-US would be sent."""
     calls = []
 
-    def calculate(
-        self,
-        capital_gains_array,
-        dividend_income_array,
-        employment_income_array,
-        **others,
-    ):
-        calls.append(len(capital_gains_array))
-        tax = 0.10 * employment_income_array + 0.15 * (
-            capital_gains_array + dividend_income_array
-        )
-        return {
-            "total_tax": tax,
-            "federal_income_tax": tax,
-            "state_income_tax": np.zeros_like(tax),
-        }
+    def calculate(self, households):
+        calls.append(len(households.alive))
+        taxes = flat_tax(households, ordinary=0.10, gains=0.15, dividends=0.15)
+        del taxes["total_tax"]
+        return taxes
 
-    monkeypatch.setattr(TaxCalculator, "calculate_batch_taxes", calculate)
+    monkeypatch.setattr(TaxCalculator, "_evaluate", calculate)
     return calls
 
 
@@ -80,15 +71,9 @@ def test_the_portfolio_side_leaves_the_annuity_out(monkeypatch):
     """The issue's example. $100,000 pays for $20,000 of spending, with no
     returns and no tax. The annuity pays $12,000 for the year."""
 
-    def no_tax(self, capital_gains_array, **others):
-        zeros = np.zeros_like(capital_gains_array)
-        return {
-            "total_tax": zeros,
-            "federal_income_tax": zeros,
-            "state_income_tax": zeros,
-        }
-
-    monkeypatch.setattr(TaxCalculator, "calculate_batch_taxes", no_tax)
+    monkeypatch.setattr(
+        TaxCalculator, "calculate_batch_taxes", lambda _, year: no_tax(year)
+    )
     params = plan(
         initial_capital=100_000,
         annual_spending=20_000,
@@ -134,8 +119,8 @@ def test_both_sides_match_separate_runs(tax_calls, overrides):
     np.testing.assert_array_equal(net_withdrawn, without._net_withdrawn)
     assert result != portfolio_result
 
-    # One tax call a year covers both plans. Paths with the same income share a
-    # row, so once households die there are fewer rows than the 400 paths.
+    # One tax call a year covers both plans' 400 paths. Each distinct household
+    # goes in once, and one where everyone has died doesn't go in at all.
     assert len(together) <= 15
     assert max(together) <= 400
     assert together[-1] < 400
@@ -165,7 +150,8 @@ def test_a_plan_without_an_annuity_runs_once(tax_calls):
         plan(has_annuity=False, annuity=None)
     )
     assert result is portfolio_result
-    assert set(tax_calls) == {200}
+    assert len(tax_calls) <= 15
+    assert max(tax_calls) <= 200
 
 
 @pytest.mark.parametrize(
@@ -173,8 +159,8 @@ def test_a_plan_without_an_annuity_runs_once(tax_calls):
     [
         ({"state": "CA"}, "state"),
         (
-            {"filing_status": "married_filing_jointly"},
-            "filing_status",
+            {"filing_status": "head_of_household"},
+            "alone_files_as",
         ),
         ({"max_age": 90, "include_mortality": False}, "same years"),
     ],
