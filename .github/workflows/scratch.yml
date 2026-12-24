@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["check-jobs--api", "check-jobs--page", "check-jobs--store-races", "check-jobs--store-sync", "check-sim--couple"]
+        req: ["check-tax--states"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
