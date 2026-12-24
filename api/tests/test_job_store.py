@@ -308,7 +308,13 @@ def test_a_result_is_gone_at_the_deadline_before_any_sweep(jobs, clock):
     jobs.run_worker(job_id)
 
     clock.move(HOUR - 601)
-    assert jobs.a.get(job_id).status == "succeeded"
+    status = jobs.a.get(job_id)
+    assert status.status == "succeeded"
+    # Whole, with the yearly paths that only comparisons leave out.
+    result = status.result.model_dump()
+    if jobs.is_core:
+        result = result["outputs"]["us_simulation_result"]
+    assert result["percentile_paths"] == {"p50": [1.0]}
     clock.move(2)
     assert jobs.a.get(job_id) is None
 

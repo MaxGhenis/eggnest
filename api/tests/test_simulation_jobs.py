@@ -7,8 +7,17 @@ from threading import Lock
 import pytest
 from fastapi.testclient import TestClient
 
+from eggnest.core.us_household_resources import (
+    build_us_household_resources_scenario,
+)
 from eggnest.core.us_retirement import OUTPUT_KEY, build_us_retirement_scenario
-from eggnest.models import SimulationInput, SimulationJobStatus, SimulationResult
+from eggnest.models import (
+    HouseholdInput,
+    PersonInput,
+    SimulationInput,
+    SimulationJobStatus,
+    SimulationResult,
+)
 from eggnest.simulation_jobs import (
     CoreJobManager,
     SimulationJobManager,
@@ -240,6 +249,17 @@ def test_core_job_can_run_with_external_runner():
     assert data.status == "succeeded"
     assert data.result is not None
     assert data.result.outputs[OUTPUT_KEY]["success_rate"] == 1.0
+
+    # The engines that report no yearly progress run the same way.
+    household = build_us_household_resources_scenario(
+        HouseholdInput(
+            state="TX",
+            people=[PersonInput(age=35, employment_income=0, is_tax_unit_head=True)],
+        )
+    )
+    data = reader.get(writer.submit(household).job_id)
+    assert data.status == "succeeded"
+    assert data.result.engine == "us_household_resources"
 
 
 def _iso(moment: datetime) -> str:
