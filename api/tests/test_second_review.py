@@ -16,6 +16,7 @@ from eggnest.core.router import run_core_scenario
 from eggnest.core.us_retirement import build_us_retirement_scenario
 from eggnest.models import (
     AnnuityInput,
+    Holding,
     SimulationInput,
     WithdrawalStrategyComparisonInput,
 )
@@ -206,12 +207,6 @@ class TestNothingInvested:
             [holding("vt", 0), holding("bnd", 0)],
             [holding(f, 0) for f in ("sp500", "treasury", "bnd")],
             [holding("vt", 0, "traditional_ira")],
-            # Each is under half a cent, so each is $0, whatever they add up to.
-            [
-                holding("vt", 0.004),
-                holding("vt", 0.004, "roth_ira"),
-                holding("bnd", 0.004),
-            ],
         ],
     )
     def test_empty_holdings_are_a_single_zero(self, model, listed):
@@ -221,6 +216,22 @@ class TestNothingInvested:
         empty = simulator_for(**plan, holdings=listed)
         assert empty.run() == single.run()
         np.testing.assert_array_equal(empty._failure_year, single._failure_year)
+
+    def test_holdings_under_half_a_cent_are_empty_too(self):
+        """Each is $0, whatever they add up to. The API refuses such amounts, so
+        this goes around its check."""
+        listed = [
+            Holding.model_construct(**holding("vt", 0.004)),
+            Holding.model_construct(**holding("vt", 0.004, "roth_ira")),
+            Holding.model_construct(**holding("bnd", 0.004)),
+        ]
+        single = simulator_for(**self.PLAN, initial_capital=0)
+        dust = MonteCarloSimulator(
+            single.params.model_copy(update={"holdings": listed})
+        )
+        dust.tax_calc.calculate_batch_taxes = no_tax
+        assert dust.tracker is None
+        assert dust.run() == single.run()
 
 
 def one_year(listed, savings, spending, dividend_yield, **inputs):
@@ -244,7 +255,7 @@ def one_year(listed, savings, spending, dividend_yield, **inputs):
         ),
         **inputs,
     )
-    if listed:
+    if simulator.tracker:
         for h in simulator.tracker.holdings:
             h.price_growth = np.zeros_like(h.price_growth)
             h.div_yields = np.full_like(h.div_yields, dividend_yield)

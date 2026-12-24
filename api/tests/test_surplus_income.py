@@ -10,7 +10,7 @@ import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
-from eggnest.holdings import HoldingsTracker
+from eggnest.holdings import HoldingsTracker, holds_money
 from eggnest.models import Holding, SimulationInput, SpouseInput
 from eggnest.simulation import MonteCarloSimulator
 
@@ -38,7 +38,8 @@ def make_simulator(yields=0.0, **overrides) -> MonteCarloSimulator:
     }
     params = SimulationInput(**inputs)
     shape = (params.n_simulations, params.max_age - params.current_age)
-    if not params.holdings:
+    if not holds_money(params):
+        # Holdings with nothing in them run as a single savings figure of $0.
         return MonteCarloSimulator(
             params,
             return_paths=(
@@ -353,7 +354,7 @@ def test_every_year_conserves_cash(
         max_age=age + 4,
         **portfolio,
     )
-    if not single:
+    if simulator.tracker:
         # Dividends inside retirement accounts aren't cash, so leave them out.
         for holding in simulator.tracker.holdings:
             if holding.account_type != "taxable":
