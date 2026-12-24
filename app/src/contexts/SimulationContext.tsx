@@ -10,7 +10,7 @@ import {
   DEFAULT_SPOUSE,
   DEFAULT_ANNUITY,
 } from "../lib/constants";
-import { fileJointlyWithSpouse, parseUrlParams, withParam, type Persona } from "../lib/simulatorUtils";
+import { fileJointlyWithSpouse, parseUrlParams, withParam, withValidStartAge, type Persona } from "../lib/simulatorUtils";
 
 interface SimulationContextValue {
   // Core state
@@ -27,10 +27,6 @@ interface SimulationContextValue {
   setShowWizard: React.Dispatch<React.SetStateAction<boolean>>;
   showPersonaPicker: boolean;
   setShowPersonaPicker: React.Dispatch<React.SetStateAction<boolean>>;
-  isReceivingSS: boolean;
-  setIsReceivingSS: React.Dispatch<React.SetStateAction<boolean>>;
-  isSpouseReceivingSS: boolean;
-  setIsSpouseReceivingSS: React.Dispatch<React.SetStateAction<boolean>>;
 
   // Simulation hook return
   simulation: UseSimulationReturn;
@@ -62,19 +58,17 @@ export function SimulationProvider({ children, portfolioMode, holdings, withdraw
   const hasUrlParams = Object.keys(urlData.params).length > 0;
 
   const [params, setParams] = useState<SimulationInput>(() =>
-    hasUrlParams ? fileJointlyWithSpouse({ ...DEFAULT_PARAMS, ...urlData.params }) : DEFAULT_PARAMS
+    hasUrlParams ? withValidStartAge(fileJointlyWithSpouse({ ...DEFAULT_PARAMS, ...urlData.params })) : DEFAULT_PARAMS
   );
   const [spouse, setSpouse] = useState<SpouseInput>(() =>
     Object.keys(urlData.spouse).length > 0
-      ? { ...DEFAULT_SPOUSE, ...urlData.spouse }
+      ? withValidStartAge({ ...DEFAULT_SPOUSE, ...urlData.spouse })
       : DEFAULT_SPOUSE
   );
   const [annuity, setAnnuity] = useState(DEFAULT_ANNUITY);
 
   const [showWizard, setShowWizard] = useState(true);
   const [showPersonaPicker, setShowPersonaPicker] = useState(!hasUrlParams);
-  const [isReceivingSS, setIsReceivingSS] = useState(false);
-  const [isSpouseReceivingSS, setIsSpouseReceivingSS] = useState(false);
 
   const simulation = useSimulation();
 
@@ -119,8 +113,6 @@ export function SimulationProvider({ children, portfolioMode, holdings, withdraw
       annuity, setAnnuity,
       showWizard, setShowWizard,
       showPersonaPicker, setShowPersonaPicker,
-      isReceivingSS, setIsReceivingSS,
-      isSpouseReceivingSS, setIsSpouseReceivingSS,
       simulation,
       handleSimulate, handleSimulateWithParams, loadPersona, runWhatIfScenario,
     }}>

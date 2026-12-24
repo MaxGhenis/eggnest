@@ -1,6 +1,6 @@
 import { useState, useCallback } from "react";
 import type { SimulationInput, SpouseInput, AnnuityInput, Holding } from "../lib/api";
-import { fileJointlyWithSpouse, type SavedScenario } from "../lib/simulatorUtils";
+import { fileJointlyWithSpouse, withValidStartAge, type SavedScenario } from "../lib/simulatorUtils";
 import { SCENARIOS_STORAGE_KEY, DEFAULT_PARAMS } from "../lib/constants";
 import type { PortfolioMode, WithdrawalStrategy } from "./usePortfolio";
 
@@ -81,10 +81,10 @@ export function useScenarios(deps: ScenarioDeps): UseScenariosReturn {
 
   const loadSavedScenario = useCallback((scenario: SavedScenario) => {
     if (scenario.inputs) {
-      setParams(fileJointlyWithSpouse({ ...DEFAULT_PARAMS, ...scenario.inputs } as SimulationInput));
+      setParams(withValidStartAge(fileJointlyWithSpouse({ ...DEFAULT_PARAMS, ...scenario.inputs } as SimulationInput)));
     }
     if (scenario.spouse) {
-      setSpouse(scenario.spouse);
+      setSpouse(withValidStartAge(scenario.spouse));
     }
     if (scenario.annuity) {
       setAnnuity(scenario.annuity);

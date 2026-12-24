@@ -9,7 +9,7 @@ import {
   SimulationError,
   ApiError,
 } from "./api";
-import { DEFAULT_PARAMS, DEFAULT_SPOUSE, URL_PARAM_MAP, US_STATES } from "./constants";
+import { DEFAULT_PARAMS, DEFAULT_SPOUSE, SS_MAX_CLAIMING_AGE, SS_MIN_CLAIMING_AGE, URL_PARAM_MAP, US_STATES } from "./constants";
 import type { PortfolioMode, WithdrawalStrategy } from "../hooks/usePortfolio";
 
 // ============================================
@@ -307,6 +307,35 @@ export function describeRequiredWithdrawals(age: number, spouseAge?: number, sta
   if (spouseAge === undefined) return own;
   const spouseStart = requiredWithdrawalStartAge(spouseAge, startYear);
   return `${own} If your spouse outlives you, we switch to their age, and theirs ${spouseAge < spouseStart ? `start at ${spouseStart}` : "have already started"}.`;
+}
+
+/**
+ * Whether the simulator pays someone's Social Security from the first year: it
+ * does once they have reached their start age, however long ago that was.
+ */
+export function receivesSocialSecurity(age: number, startAge: number): boolean {
+  return startAge <= age;
+}
+
+/** A start age the API takes (62 to 70) that pays someone of 62 or older from the first year. */
+export function startAgeIfReceiving(age: number): number {
+  return Math.min(SS_MAX_CLAIMING_AGE, Math.max(SS_MIN_CLAIMING_AGE, age));
+}
+
+/** Where to begin for someone who isn't receiving yet: 67, or next year if that has passed. */
+export function startAgeIfNotReceiving(age: number): number {
+  return Math.min(SS_MAX_CLAIMING_AGE, Math.max(DEFAULT_PARAMS.social_security_start_age, age + 1));
+}
+
+/**
+ * Older links and saved scenarios can hold a start age over 70, which the page
+ * used to set for someone older who already received it. The API refuses those,
+ * and 70 pays the same person the same benefit.
+ */
+export function withValidStartAge<T extends { social_security_start_age: number }>(person: T): T {
+  return person.social_security_start_age > SS_MAX_CLAIMING_AGE
+    ? { ...person, social_security_start_age: SS_MAX_CLAIMING_AGE }
+    : person;
 }
 
 /** "first year" or "first 15 years" */

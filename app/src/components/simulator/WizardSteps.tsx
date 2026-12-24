@@ -9,8 +9,8 @@ import type {
   Holding,
 } from "../../lib/api";
 import { HoldingsEditor } from "../HoldingsEditor";
-import { MAX_AGE, MIN_AGE, US_STATES } from "../../lib/constants";
-import { isValidRetirementAge } from "../../lib/validation";
+import { MAX_AGE, MAX_ANNUITY_YEARS, MIN_AGE, SS_MAX_CLAIMING_AGE, SS_MIN_CLAIMING_AGE, US_STATES } from "../../lib/constants";
+import { isValidRetirementAge, minAnnuityYears } from "../../lib/validation";
 import type { PortfolioMode, WithdrawalStrategy } from "../../hooks/usePortfolio";
 import {
   ASSUMED_INFLATION,
@@ -19,6 +19,9 @@ import {
   formatPercent,
   getWithdrawalRateContext,
   getErrorInfo,
+  receivesSocialSecurity,
+  startAgeIfNotReceiving,
+  startAgeIfReceiving,
 } from "../../lib/simulatorUtils";
 
 /* Shared field wrapper classes */
@@ -42,10 +45,6 @@ interface WizardStepsProps {
   setHoldings: React.Dispatch<React.SetStateAction<Holding[]>>;
   withdrawalStrategy: WithdrawalStrategy;
   setWithdrawalStrategy: React.Dispatch<React.SetStateAction<WithdrawalStrategy>>;
-  isReceivingSS: boolean;
-  setIsReceivingSS: React.Dispatch<React.SetStateAction<boolean>>;
-  isSpouseReceivingSS: boolean;
-  setIsSpouseReceivingSS: React.Dispatch<React.SetStateAction<boolean>>;
   error: unknown;
 }
 
@@ -53,7 +52,7 @@ export function useWizardSteps({
   params, updateParam, spouse, setSpouse, annuity, setAnnuity,
   portfolioMode, setPortfolioMode, holdings, setHoldings,
   withdrawalStrategy, setWithdrawalStrategy,
-  isReceivingSS, setIsReceivingSS, isSpouseReceivingSS, setIsSpouseReceivingSS, error,
+  error,
 }: WizardStepsProps): WizardStep[] {
   return useMemo((): WizardStep[] => [
     {
@@ -70,13 +69,12 @@ export function useWizardSteps({
     },
     {
       id: "income", title: "Income sources", subtitle: "What income sources do you have?",
-      content: <IncomeStep params={params} updateParam={updateParam} isReceivingSS={isReceivingSS} setIsReceivingSS={setIsReceivingSS} />,
+      content: <IncomeStep params={params} updateParam={updateParam} />,
     },
     {
       id: "spouse", title: "Spouse", subtitle: "Retiring with a partner? Include their details.", optional: true,
       content: (
-        <SpouseStep params={params} updateParam={updateParam} spouse={spouse} setSpouse={setSpouse}
-          isSpouseReceivingSS={isSpouseReceivingSS} setIsSpouseReceivingSS={setIsSpouseReceivingSS} />
+        <SpouseStep params={params} updateParam={updateParam} spouse={spouse} setSpouse={setSpouse} />
       ),
     },
     {
@@ -88,10 +86,9 @@ export function useWizardSteps({
       content: <ReviewStep params={params} spouse={spouse} annuity={annuity} portfolioMode={portfolioMode} holdings={holdings} error={error} />,
     },
   ], [
-    params, spouse, annuity, portfolioMode, holdings, withdrawalStrategy,
-    isReceivingSS, isSpouseReceivingSS, error,
+    params, spouse, annuity, portfolioMode, holdings, withdrawalStrategy, error,
     updateParam, setSpouse, setAnnuity, setPortfolioMode,
-    setHoldings, setWithdrawalStrategy, setIsReceivingSS, setIsSpouseReceivingSS,
+    setHoldings, setWithdrawalStrategy,
   ]);
 }
 
@@ -274,11 +271,62 @@ export function MoneyStep({ params, updateParam, spouse, portfolioMode, setPortf
   );
 }
 
-function IncomeStep({ params, updateParam, isReceivingSS, setIsReceivingSS }: {
+const CLAIMING_AGES: [age: number, label: string][] = [
+  [62, "62 (reduced ~30%)"],
+  [63, "63 (reduced ~25%)"],
+  [64, "64 (reduced ~20%)"],
+  [65, "65 (reduced ~13%)"],
+  [66, "66 (reduced ~7%)"],
+  [67, "67 (full retirement age)"],
+  [68, "68 (8% bonus)"],
+  [69, "69 (16% bonus)"],
+  [70, "70 (24% bonus)"],
+];
+
+/**
+ * When someone's Social Security starts. The start age is the only fact: the box
+ * shows whether the simulator pays from the first year, so the two can't differ.
+ */
+function SocialSecurityStart({ age, startAge, onChange }: {
+  age: number; startAge: number; onChange: (startAge: number) => void;
+}) {
+  const startAgeId = useId();
+  const receiving = receivesSocialSecurity(age, startAge);
+  // 70 is the latest start age, so everyone of 70 or older is paid from the first year.
+  const pastLastAge = age >= SS_MAX_CLAIMING_AGE;
+  return (
+    <>
+      {age >= SS_MIN_CLAIMING_AGE && (
+        <div>
+          <label className="flex items-center gap-2 cursor-pointer text-sm text-[var(--color-text)]">
+            <input type="checkbox" checked={receiving} disabled={pastLastAge}
+              onChange={(e) => onChange(e.target.checked ? startAgeIfReceiving(age) : startAgeIfNotReceiving(age))}
+              className="h-4 w-4 rounded border-[var(--color-border-strong)] accent-[var(--color-primary)]" />
+            Already receiving Social Security
+          </label>
+          {pastLastAge && (
+            <div className={hintCls}>Benefits start by 70 at the latest here, so we pay this one from the first year.</div>
+          )}
+        </div>
+      )}
+      {!receiving && (
+        <div className={fieldCls}>
+          <label htmlFor={startAgeId} className={labelCls}>Planned start age</label>
+          <select id={startAgeId} value={startAge} onChange={(e) => onChange(Number(e.target.value))} className={selectCls}>
+            {CLAIMING_AGES.filter(([option]) => option > age).map(([option, label]) => (
+              <option key={option} value={option}>{label}</option>
+            ))}
+          </select>
+          <div className={hintCls}>Claiming earlier reduces benefits; waiting increases them</div>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function IncomeStep({ params, updateParam }: {
   params: SimulationInput;
   updateParam: <K extends keyof SimulationInput>(key: K, value: SimulationInput[K]) => void;
-  isReceivingSS: boolean;
-  setIsReceivingSS: React.Dispatch<React.SetStateAction<boolean>>;
 }) {
   return (
     <div className="space-y-5">
@@ -292,35 +340,12 @@ function IncomeStep({ params, updateParam, isReceivingSS, setIsReceivingSS }: {
             className="w-full border-none bg-transparent px-2 py-2.5 text-sm focus:outline-none" />
         </div>
         <div className={hintCls}>
-          {isReceivingSS ? "Your current monthly benefit amount" : "Your estimated PIA at full retirement age (check ssa.gov/myaccount)"}
+          {receivesSocialSecurity(params.current_age, params.social_security_start_age) ? "Your current monthly benefit amount" : "Your estimated PIA at full retirement age (check ssa.gov/myaccount)"}
         </div>
       </div>
-      {params.social_security_monthly > 0 && params.current_age >= 62 && (
-        <label className="flex items-center gap-2 cursor-pointer text-sm text-[var(--color-text)]">
-          <input type="checkbox" checked={isReceivingSS}
-            onChange={(e) => { setIsReceivingSS(e.target.checked); if (e.target.checked) updateParam("social_security_start_age", params.current_age); }}
-            className="h-4 w-4 rounded border-[var(--color-border-strong)] accent-[var(--color-primary)]" />
-          Already receiving Social Security
-        </label>
-      )}
-      {params.social_security_monthly > 0 && !isReceivingSS && (
-        <div className={fieldCls}>
-          <label className={labelCls}>Planned start age</label>
-          <select value={params.social_security_start_age}
-            onChange={(e) => updateParam("social_security_start_age", Number(e.target.value))}
-            className={selectCls}>
-            <option value={62}>62 (reduced ~30%)</option>
-            <option value={63}>63 (reduced ~25%)</option>
-            <option value={64}>64 (reduced ~20%)</option>
-            <option value={65}>65 (reduced ~13%)</option>
-            <option value={66}>66 (reduced ~7%)</option>
-            <option value={67}>67 (full retirement age)</option>
-            <option value={68}>68 (8% bonus)</option>
-            <option value={69}>69 (16% bonus)</option>
-            <option value={70}>70 (24% bonus)</option>
-          </select>
-          <div className={hintCls}>Claiming earlier reduces benefits; waiting increases them</div>
-        </div>
+      {params.social_security_monthly > 0 && (
+        <SocialSecurityStart age={params.current_age} startAge={params.social_security_start_age}
+          onChange={(startAge) => updateParam("social_security_start_age", startAge)} />
       )}
       <div className={fieldCls}>
         <label className={labelCls}>Annual pension</label>
@@ -357,13 +382,11 @@ function IncomeStep({ params, updateParam, isReceivingSS, setIsReceivingSS }: {
   );
 }
 
-export function SpouseStep({ params, updateParam, spouse, setSpouse, isSpouseReceivingSS, setIsSpouseReceivingSS }: {
+export function SpouseStep({ params, updateParam, spouse, setSpouse }: {
   params: SimulationInput;
   updateParam: <K extends keyof SimulationInput>(key: K, value: SimulationInput[K]) => void;
   spouse: SpouseInput;
   setSpouse: React.Dispatch<React.SetStateAction<SpouseInput>>;
-  isSpouseReceivingSS: boolean;
-  setIsSpouseReceivingSS: React.Dispatch<React.SetStateAction<boolean>>;
 }) {
   const employmentIncomeId = useId();
   const retirementAgeId = useId();
@@ -409,25 +432,9 @@ export function SpouseStep({ params, updateParam, spouse, setSpouse, isSpouseRec
                 className="w-full border-none bg-transparent px-2 py-2.5 text-sm focus:outline-none" />
             </div>
           </div>
-          {spouse.social_security_monthly > 0 && spouse.age >= 62 && (
-            <label className="flex items-center gap-2 cursor-pointer text-sm">
-              <input type="checkbox" checked={isSpouseReceivingSS}
-                onChange={(e) => { setIsSpouseReceivingSS(e.target.checked); if (e.target.checked) setSpouse({ ...spouse, social_security_start_age: spouse.age }); }}
-                className="h-4 w-4 rounded border-[var(--color-border-strong)] accent-[var(--color-primary)]" />
-              Already receiving Social Security
-            </label>
-          )}
-          {spouse.social_security_monthly > 0 && !isSpouseReceivingSS && (
-            <div className={fieldCls}>
-              <label className={labelCls}>Planned start age</label>
-              <select value={spouse.social_security_start_age}
-                onChange={(e) => setSpouse({ ...spouse, social_security_start_age: Number(e.target.value) })}
-                className={selectCls}>
-                {[62,63,64,65,66,67,68,69,70].map(a => (
-                  <option key={a} value={a}>{a} {a === 67 ? "(full retirement age)" : a < 67 ? `(reduced ~${Math.round((67-a)*7.14)}%)` : `(${(a-67)*8}% bonus)`}</option>
-                ))}
-              </select>
-            </div>
+          {spouse.social_security_monthly > 0 && (
+            <SocialSecurityStart age={spouse.age} startAge={spouse.social_security_start_age}
+              onChange={(startAge) => setSpouse({ ...spouse, social_security_start_age: startAge })} />
           )}
           <div className={fieldCls}>
             <label className={labelCls}>Spouse annual pension</label>
@@ -513,7 +520,7 @@ export function AnnuityStep({ params, updateParam, annuity, setAnnuity }: {
               <label className={labelCls}>{annuity.annuity_type === "fixed_period" ? "Payment period (years)" : "Guarantee period (years)"}</label>
               <input type="number" value={annuity.guarantee_years}
                 onChange={(e) => setAnnuity({ ...annuity, guarantee_years: Number(e.target.value) })}
-                min={1} max={30} className={inputCls} />
+                min={minAnnuityYears(annuity.annuity_type)} max={MAX_ANNUITY_YEARS} className={inputCls} />
             </div>
           )}
         </div>
@@ -557,7 +564,7 @@ function ReviewStep({ params, spouse, annuity, portfolioMode, holdings, error }:
             <ReviewRow label="Portfolio" value={formatCurrency(params.initial_capital ?? 0)} />
           )}
           <ReviewRow label="Annual spending" value={formatCurrency(params.annual_spending)} />
-          <ReviewRow label="Social Security" value={`$${params.social_security_monthly.toLocaleString()}/mo @ age ${params.social_security_start_age}`} />
+          <ReviewRow label="Social Security" value={`$${params.social_security_monthly.toLocaleString()}/mo ${receivesSocialSecurity(params.current_age, params.social_security_start_age) ? "from the first year" : `@ age ${params.social_security_start_age}`}`} />
           {params.pension_annual > 0 && <ReviewRow label="Pension" value={`${formatCurrency(params.pension_annual)}/yr`} />}
         </div>
         {params.has_spouse && (

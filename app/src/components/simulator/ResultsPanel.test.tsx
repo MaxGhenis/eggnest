@@ -47,6 +47,13 @@ describe("TaxSummary", () => {
     expect(screen.getByText("$120K")).toBeInTheDocument();
   });
 
+  it("says which withdrawals count as gains", () => {
+    render(<TaxSummary result={result} state="CA" />);
+
+    expect(screen.getByText(/from a taxable account to spend counts as a gain in full, which overstates it/)).toBeInTheDocument();
+    expect(screen.getByText(/We don.t tax the extra withdrawal that pays the tax, which understates it/)).toBeInTheDocument();
+  });
+
   it("shows what went back into the portfolio", () => {
     render(<TaxSummary result={{ ...result, total_reinvested_median: 45_000 }} state="CA" />);
 
@@ -78,6 +85,7 @@ describe("Yearly tax rate", () => {
 
     expect(screen.getByText("Tax rate").nextSibling).toHaveTextContent("10.0%");
     expect(screen.getByText("Total tax as a share of income plus withdrawals")).toBeInTheDocument();
+    expect(screen.getByText(/the lines may not add up to the totals or give the tax rate/)).toBeInTheDocument();
   });
 
   it.each([[6_000, 1], [0, 0], [undefined, 0]])("shows %s reinvested in the year's details only when there is some", (reinvested, shown) => {
@@ -105,6 +113,7 @@ describe("Yearly tax rate", () => {
 
     expect(screen.getByText("Tax rate", { selector: "th" })).toBeInTheDocument();
     expect(screen.getByText(/plus payroll tax on wages\. Tax rate is that total as a share of income plus withdrawals\./)).toBeInTheDocument();
+    expect(screen.getByText(/you can.t work out the rate from the others in its row/)).toBeInTheDocument();
   });
 });
 

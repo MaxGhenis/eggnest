@@ -4,13 +4,14 @@
  * before sending to the API.
  */
 
-import type { SimulationInput, SpouseInput, Holding, HouseholdInput } from "./api";
+import type { AnnuityInput, SimulationInput, SpouseInput, Holding, HouseholdInput } from "./api";
 import {
   US_STATES,
   MIN_AGE,
   MAX_AGE,
   SS_MIN_CLAIMING_AGE,
   SS_MAX_CLAIMING_AGE,
+  MAX_ANNUITY_YEARS,
 } from "./constants";
 
 export interface ValidationError {
@@ -30,6 +31,22 @@ export function validateFilingStatus(
   return [{
     field: "filing_status",
     message: "To file jointly, include your spouse on the Spouse step, or choose another filing status",
+  }];
+}
+
+/** The fewest years an annuity can pay or guarantee. A fixed period needs one. */
+export function minAnnuityYears(type: AnnuityInput["annuity_type"]): number {
+  return type === "fixed_period" ? 1 : 0;
+}
+
+/** The annuity's years, as the API takes them. A life-only annuity doesn't use them. */
+export function validateAnnuity(annuity: AnnuityInput): ValidationError[] {
+  const { annuity_type: type, guarantee_years: years } = annuity;
+  const min = minAnnuityYears(type);
+  if (type === "life_only" || (Number.isInteger(years) && years >= min && years <= MAX_ANNUITY_YEARS)) return [];
+  return [{
+    field: "annuity.guarantee_years",
+    message: `${type === "fixed_period" ? "Payment" : "Guarantee"} period must be a whole number of years from ${min} to ${MAX_ANNUITY_YEARS}`,
   }];
 }
 

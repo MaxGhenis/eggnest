@@ -152,7 +152,7 @@ export function StateComparison({
             </table>
           </div>
           <p className="text-xs text-[var(--color-text-muted)]">
-            Tax savings show modeled lifetime tax differences compared to {params.state}. Positive values are lower modeled taxes than the current state.
+            Tax savings show modeled lifetime tax differences compared to {params.state}. Positive values are lower modeled taxes than the current state. We work out the saving on each path and show the middle one, so it can differ from the gap between two states&apos; total taxes.
           </p>
           <button className={btnSecondary} onClick={onResetComparison}>Compare different states</button>
         </div>

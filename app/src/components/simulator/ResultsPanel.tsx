@@ -270,6 +270,7 @@ export function YearDetailPanel({ year, selectedYearIndex, totalYears, onClose, 
           <p className="mt-1 text-xs text-[var(--color-text-light)]">Total tax as a share of income plus withdrawals</p>
         </div>
       </div>
+      <p className="mt-4 text-xs text-[var(--color-text-light)]">Each figure is the middle one across all paths, so the lines may not add up to the totals or give the tax rate.</p>
       <div className="mt-4 flex justify-between">
         <button className="rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-white px-4 py-1.5 text-sm font-medium text-[var(--color-text-muted)] transition-all hover:bg-[var(--color-gray-50)] disabled:opacity-40" disabled={selectedYearIndex === 0} onClick={onPrevious}>
           &larr; Previous
@@ -335,7 +336,7 @@ export function TaxSummary({ result, state }: { result: SimulationResult; state:
         </p>
       )}
       <p className="mt-3 text-xs text-[var(--color-text-light)]">
-        PolicyEngine-US works out federal and {state}{" "}income tax, and the payroll taxes taken from wages. All of a stock fund&apos;s dividends get the lower qualified rates, which understates tax a little. We count every dollar you take from a taxable account as a gain, which overstates it.
+        PolicyEngine-US works out federal and {state}{" "}income tax, and the payroll taxes taken from wages. All of a stock fund&apos;s dividends get the lower qualified rates, which understates tax a little. What you take from a taxable account to spend counts as a gain in full, which overstates it. We don&apos;t tax the extra withdrawal that pays the tax, which understates it.
       </p>
     </div>
   );
@@ -368,7 +369,7 @@ export function YearBreakdownTable({ result }: { result: SimulationResult }) {
           </table>
         </div>
         <p className="mt-3 text-xs text-[var(--color-text-light)]">
-          Taxes are federal and state income tax, plus payroll tax on wages. Tax rate is that total as a share of income plus withdrawals.
+          Taxes are federal and state income tax, plus payroll tax on wages. Tax rate is that total as a share of income plus withdrawals. Each figure is the middle one across all paths, so you can&apos;t work out the rate from the others in its row.
         </p>
       </details>
     </div>
