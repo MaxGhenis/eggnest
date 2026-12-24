@@ -140,7 +140,7 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
         onCompare={comparisons.handleCompareSSTimings} onReset={comparisons.resetSSTiming} />
 
       <AllocationComparison allocationResult={comparisons.allocationResult} isComparingAllocations={comparisons.isComparingAllocations}
-        options={comparisons.allocationOptions} error={comparisons.allocationError}
+        options={comparisons.allocationOptions} error={comparisons.allocationError} hasAccountList={comparisons.hasAccountList}
         onCompare={comparisons.handleCompareAllocations} onReset={comparisons.resetAllocations} />
 
       {result.median_depletion_age && (

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
+  LOST_CONTACT_MESSAGE,
   compareAllocations,
   compareSSTimings,
   compareStates,
@@ -148,6 +149,24 @@ describe('comparisons as background jobs', () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect((await outcome).value).toEqual(rows('CA'));
     expect(submits).toBe(2);
+  });
+
+  it.each([
+    ['the network drops', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['the server stops answering properly', () => json({ detail: 'Internal Server Error' }, 500)],
+  ])('says it lost contact when %s, after passing on what it knew', async (_, poll) => {
+    const failed = [{ option: 'FL', status: 'failed' as const, progress: 1, error: 'It stopped.' }];
+    mockApi(
+      () => json(status('queued'), 202),
+      (n) => n === 1 ? json(status('running', { options: failed, result: rows('CA') })) : poll(),
+    );
+    const seen: ComparisonJobStatus<StateComparisonResult>[] = [];
+    const outcome = settle(compareStates(input, ['FL'], { onUpdate: (update) => seen.push(update) }));
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    expect((await outcome).error).toMatchObject({ message: LOST_CONTACT_MESSAGE });
+    expect(LOST_CONTACT_MESSAGE).toMatch(/may still be running/);
+    expect(seen.at(-1)).toMatchObject({ options: failed, result: rows('CA') });
   });
 
   it('reports a comparison that expired while the page was polling', async () => {

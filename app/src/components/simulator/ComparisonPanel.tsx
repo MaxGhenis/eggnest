@@ -9,6 +9,7 @@ import type {
   AllocationComparisonResult,
 } from "../../lib/api";
 import type { AnnuityComparisonResult } from "../../lib/simulatorUtils";
+import { LOST_CONTACT_MESSAGE } from "../../lib/api";
 import { formatCurrency, formatPercent } from "../../lib/simulatorUtils";
 import { US_STATES, NO_TAX_STATES } from "../../lib/constants";
 
@@ -61,9 +62,10 @@ function ComparisonStatus({ isRunning, options, error, noun, formatOption }: Com
         </div>
       )}
 
-      {!error && failed.length > 0 && (
+      {/* When every option failed, the error already says why. */}
+      {failed.length > 0 && !(error && failed.length === options.length) && (
         <div role="status" className="mt-4 rounded-[var(--radius-md)] bg-[var(--color-danger-light)] p-3 text-sm">
-          <strong>Not in this table:</strong>
+          <strong>These failed:</strong>
           <ul className="mt-1 list-disc pl-5">
             {failed.map(o => (
               <li key={o.option}>{formatOption(o.option)}: {readableReason(o.error)}</li>
@@ -74,7 +76,9 @@ function ComparisonStatus({ isRunning, options, error, noun, formatOption }: Com
 
       {error && (
         <div role="alert" className="mt-4 rounded-[var(--radius-md)] bg-[var(--color-danger-light)] p-3 text-sm">
-          <strong className="text-[var(--color-danger)]">We couldn&apos;t finish this comparison.</strong>{" "}
+          <strong className="text-[var(--color-danger)]">
+            {error === LOST_CONTACT_MESSAGE ? "We lost contact with this comparison." : "We couldn't finish this comparison."}
+          </strong>{" "}
           {readableReason(error)}
         </div>
       )}
@@ -358,6 +362,8 @@ export function SSTimingComparison({
 interface AllocationComparisonProps {
   allocationResult: AllocationComparisonResult | null;
   isComparingAllocations: boolean;
+  /** Each account in a list has its own fund, so a mix would change nothing. */
+  hasAccountList: boolean;
   options: ComparisonOptionStatus[];
   error: string | null;
   onCompare: () => void;
@@ -365,7 +371,7 @@ interface AllocationComparisonProps {
 }
 
 export function AllocationComparison({
-  allocationResult, isComparingAllocations, options, error, onCompare, onReset,
+  allocationResult, isComparingAllocations, hasAccountList, options, error, onCompare, onReset,
 }: AllocationComparisonProps) {
   // Which mix comes out highest is known only once every mix has ended.
   const hasEnded = !isComparingAllocations && !error;
@@ -376,7 +382,13 @@ export function AllocationComparison({
       <h3 className="text-lg font-semibold">How does asset allocation affect your plan?</h3>
       <p className="mt-1 text-sm text-[var(--color-text-muted)]">Compare different stock/bond mixes under the same assumptions.</p>
 
-      {!allocationResult && !isComparingAllocations && (
+      {hasAccountList && (
+        <p className="mt-4 rounded-[var(--radius-md)] bg-[var(--color-bg-alt)] p-3 text-sm">
+          This isn&apos;t available for a list of accounts, because each account already has its own fund. To compare mixes, edit your inputs and enter one portfolio total instead.
+        </p>
+      )}
+
+      {!hasAccountList && !allocationResult && !isComparingAllocations && (
         <button className={`mt-4 ${btnPrimary}`} onClick={onCompare}>
           Compare allocations
         </button>

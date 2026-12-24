@@ -156,6 +156,29 @@ describe("useComparisons", () => {
     });
   });
 
+  it("compares the no-income-tax states even when others are selected", async () => {
+    vi.mocked(compareStates).mockResolvedValue(stateComparison);
+    const { result } = renderUseComparisons({ params: { ...baseParams, state: "TX" } });
+    act(() => { result.current.toggleCompareState("OR"); });
+
+    await act(async () => { await result.current.handleCompareStates(); });
+
+    expect(vi.mocked(compareStates).mock.calls[0][1]).toEqual(["FL", "NV", "WA", "WY", "SD"]);
+  });
+
+  it("doesn't compare mixes for a list of accounts", async () => {
+    const holdings = [{ account_type: "taxable" as const, fund: "vt" as const, balance: 100_000 }];
+    const { result, rerender } = renderUseComparisons({ portfolioMode: "detailed", holdings });
+
+    expect(result.current.hasAccountList).toBe(true);
+    await act(async () => { await result.current.handleCompareAllocations(); });
+    expect(compareAllocations).not.toHaveBeenCalled();
+
+    // The accounts stay in the form, but one total is what gets simulated.
+    rerender({ portfolioMode: "simple", holdings });
+    expect(result.current.hasAccountList).toBe(false);
+  });
+
   it("clears Social Security timing output when its assumptions change", async () => {
     vi.mocked(compareSSTimings).mockResolvedValue(ssTimingComparison);
     const { result } = renderUseComparisons();

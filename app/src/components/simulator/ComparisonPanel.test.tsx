@@ -6,6 +6,7 @@ import type {
   SimulationInput,
   StateComparisonResult,
 } from "../../lib/api";
+import { LOST_CONTACT_MESSAGE } from "../../lib/api";
 import { AllocationComparison, StateComparison } from "./ComparisonPanel";
 
 const stateRow = (state: string, taxes: number) => ({
@@ -82,6 +83,34 @@ describe("StateComparison", () => {
     expect(notice).not.toHaveTextContent("KeyError");
   });
 
+  it("keeps the failed states when it loses contact, and says the rest may still run", () => {
+    const { unmount } = renderStates({
+      error: LOST_CONTACT_MESSAGE,
+      options: [
+        { option: "CA", status: "succeeded", progress: 1 },
+        { option: "TX", status: "running", progress: 0.4 },
+        { option: "FL", status: "failed", progress: 1, error: "The calculation stopped." },
+      ],
+      result: { base_state: "CA", results: [stateRow("CA", 90_000)], tax_savings_vs_base: { CA: 0 } },
+    });
+
+    expect(screen.getByRole("listitem")).toHaveTextContent("FL: The calculation stopped.");
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("We lost contact with this comparison.");
+    expect(alert).toHaveTextContent("may still be running");
+    expect(alert).not.toHaveTextContent("couldn't finish");
+    expect(screen.getByRole("row", { name: /^CA/ })).toBeInTheDocument();
+    unmount();
+
+    // When every state failed, one message gives the reason.
+    renderStates({
+      error: "The calculation stopped.",
+      options: [{ option: "CA", status: "failed", progress: 1, error: "The calculation stopped." }],
+    });
+    expect(screen.getAllByText(/The calculation stopped/)).toHaveLength(1);
+    expect(screen.getByRole("alert")).toHaveTextContent("We couldn't finish this comparison.");
+  });
+
   it("shows an error beside the choices, so the visitor can try again", () => {
     renderStates({ error: "Too many comparisons are running right now." });
 
@@ -107,7 +136,7 @@ describe("AllocationComparison", () => {
     comparison_summary: "60% stocks has the highest modeled success rate.",
   };
   const show = (running: boolean, error: string | null = null) => render(
-    <AllocationComparison allocationResult={result} isComparingAllocations={running}
+    <AllocationComparison allocationResult={result} isComparingAllocations={running} hasAccountList={false}
       options={[]} error={error} onCompare={vi.fn()} onReset={vi.fn()} />,
   );
 
@@ -123,5 +152,13 @@ describe("AllocationComparison", () => {
 
     show(false);
     expect(screen.getAllByText(/highest/i).length).toBeGreaterThan(0);
+  });
+
+  it("says why it can't compare mixes for a list of accounts, instead of the button", () => {
+    render(<AllocationComparison allocationResult={null} isComparingAllocations={false} hasAccountList
+      options={[]} error={null} onCompare={vi.fn()} onReset={vi.fn()} />);
+
+    expect(screen.getByText(/isn't available for a list of accounts.*its own fund/)).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 });

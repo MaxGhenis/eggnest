@@ -30,6 +30,7 @@ export interface UseComparisonsReturn {
   selectedCompareStates: string[];
   setSelectedCompareStates: React.Dispatch<React.SetStateAction<string[]>>;
   resetStateComparison: () => void;
+  /** Compares the states given, or the no-income-tax states. */
   handleCompareStates: (statesToCompare?: string[]) => Promise<void>;
   toggleCompareState: (state: string) => void;
 
@@ -50,6 +51,8 @@ export interface UseComparisonsReturn {
   allocationOptions: ComparisonOptionStatus[];
   allocationError: string | null;
   isComparingAllocations: boolean;
+  /** The portfolio is a list of accounts, each with its own fund, so a mix would change nothing. */
+  hasAccountList: boolean;
   resetAllocations: () => void;
   handleCompareAllocations: () => Promise<void>;
 }
@@ -119,13 +122,11 @@ export function useComparisons(deps: ComparisonDeps): UseComparisonsReturn {
   const handleCompareStates = useCallback(async (statesToCompare?: string[]) => {
     if (!result) return;
 
-    // Use provided states, selected states, or default to no-tax states
-    const compared = statesToCompare ||
-      (selectedCompareStates.length > 0 ? selectedCompareStates :
-        NO_TAX_STATES.filter(s => s !== params.state).slice(0, 5));
+    const compared = statesToCompare ??
+      NO_TAX_STATES.filter(s => s !== params.state).slice(0, 5);
 
     await startStates((options) => compareStates(getFullParams(), compared, options));
-  }, [result, params.state, selectedCompareStates, getFullParams, startStates]);
+  }, [result, params.state, getFullParams, startStates]);
 
   const toggleCompareState = useCallback((state: string) => {
     setSelectedCompareStates(prev =>
@@ -143,11 +144,12 @@ export function useComparisons(deps: ComparisonDeps): UseComparisonsReturn {
   }, [result, birthYear, piaMonthly, getFullParams, startSSTiming]);
 
   const { start: startAllocations } = allocations;
+  const hasAccountList = getFullParams().holdings !== undefined;
   const handleCompareAllocations = useCallback(async () => {
-    if (!result) return;
+    if (!result || hasAccountList) return;
     await startAllocations((options) =>
       compareAllocations(getFullParams(), COMPARED_ALLOCATIONS, options));
-  }, [result, getFullParams, startAllocations]);
+  }, [result, hasAccountList, getFullParams, startAllocations]);
 
   return {
     stateComparisonResult: states.result,
@@ -175,6 +177,7 @@ export function useComparisons(deps: ComparisonDeps): UseComparisonsReturn {
     allocationOptions: allocations.options,
     allocationError: allocations.error,
     isComparingAllocations: allocations.isRunning,
+    hasAccountList,
     resetAllocations: allocations.reset,
     handleCompareAllocations,
   };

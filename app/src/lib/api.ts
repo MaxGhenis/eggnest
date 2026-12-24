@@ -817,6 +817,10 @@ export interface ComparisonRequestOptions<TResult> {
 // itself, so this limit is only a backstop.
 const COMPARISON_MAX_WAIT_MS = 35 * 60_000;
 
+/** The error message when polling stops working. The server knows nothing of it and carries on. */
+export const LOST_CONTACT_MESSAGE =
+  "The comparison may still be running. Check your connection, then run the same comparison again to pick it up.";
+
 async function runComparison<TResult>(
   path: string,
   body: unknown,
@@ -873,7 +877,8 @@ async function runComparison<TResult>(
           error
         );
       }
-      throw error;
+      if (signal?.aborted) throw error;
+      throw new NetworkError(LOST_CONTACT_MESSAGE, error);
     }
     onUpdate?.(status);
   }
