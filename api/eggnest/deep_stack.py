@@ -6,7 +6,8 @@ and frees it as soon as that call returns. PolicyEngine makes millions of small
 calls from a deep stack, so many of them fall on the edge of a block, and each
 of those asks the system for memory and gives it straight back. In Modal's
 sandbox that is slow. Where the edges fall depends on the caller's depth: the
-same simulation took 143 seconds from one address and 442 from another.
+same simulation took 143 seconds from one address and 442 from another. Python
+3.13.13 and 3.14.4 keep a spare block, which cures it.
 
 A call whose own frame is large gets a block of the next power of two, and the
 calls beneath it share what is left. ``deep_stack`` makes one such call.

@@ -11,10 +11,11 @@ from eggnest.tax import DatasetTaxCalculator, TaxCalculator
 from eggnest.us_year_engine import PolicyEngineUSYear
 
 CALLS = 2_000
-DEPTH = 40
-# Python 3.11's blocks hold 2,048 slots. Steps smaller than a frame visit every
-# position that the stack can have within one.
-SHIFTS = range(0, 2_048, 8)
+# The frames below the shifted one take more than half a block, and the steps are
+# smaller than a frame. So wherever pytest starts the test, some shift puts the
+# small calls on the edge of one of Python 3.11's 2,048-slot blocks.
+DEPTH = 80
+SHIFTS = range(0, 3_000, 8)
 
 
 def _leaf():
