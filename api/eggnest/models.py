@@ -66,7 +66,9 @@ class SpouseInput(BaseModel):
         default=67, ge=62, le=70, description="Age when spouse starts Social Security"
     )
     pension_annual: SimulatedAmount = Field(
-        default=0, ge=0, description="Spouse's annual pension"
+        default=0,
+        ge=0,
+        description="Spouse's annual pension, taxed in full as a private pension",
     )
     employment_income: SimulatedAmount = Field(
         default=0, ge=0, description="Spouse's annual employment income"
@@ -88,10 +90,20 @@ class AnnuityInput(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
 
     monthly_payment: SimulatedAmount = Field(
-        ..., gt=0, description="Monthly annuity payment"
+        ...,
+        gt=0,
+        description=(
+            "Monthly annuity payment, before tax. Taxed in full, as if bought "
+            "inside a traditional IRA or 401(k)"
+        ),
     )
-    annuity_type: Literal["life_with_guarantee", "fixed_period", "life_only"] = Field(
-        default="life_with_guarantee", description="Type of annuity"
+    annuity_type: AnnuityType = Field(
+        default="life_with_guarantee",
+        description=(
+            "life_with_guarantee pays while the primary person lives, and until "
+            "its guarantee ends. life_only pays while they live. fixed_period "
+            "pays for a set number of years"
+        ),
     )
     guarantee_years: int = Field(
         default=15,
@@ -157,7 +169,12 @@ class SimulationInput(BaseModel):
         default=67, ge=62, le=70, description="Age when Social Security starts"
     )
     pension_annual: SimulatedAmount = Field(
-        default=0, ge=0, description="Annual pension/other guaranteed income"
+        default=0,
+        ge=0,
+        description=(
+            "Annual pension/other guaranteed income, taxed in full as a private "
+            "pension"
+        ),
     )
     employment_income: SimulatedAmount = Field(
         default=0, ge=0, description="Annual employment income (pre-retirement)"
@@ -561,7 +578,14 @@ class SimulationJobStatus(BaseModel):
 class AnnuityComparison(BaseModel):
     """Input for comparing a portfolio with an annuity."""
 
-    simulation_input: SimulationInput
+    simulation_input: SimulationInput = Field(
+        ...,
+        description=(
+            "The plan, with the annuity to compare. The annuity's side takes its "
+            "payment, type and years from here, and the portfolio's side leaves "
+            "it out."
+        ),
+    )
     annuity_monthly_payment: SimulatedAmount | None = Field(
         default=None,
         gt=0,
