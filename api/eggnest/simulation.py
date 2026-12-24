@@ -241,10 +241,14 @@ class MonteCarloSimulator:
                 spouse_alive[:, year] if spouse_alive is not None else None
             )
             # Holdings have no owner, so the accounts follow the primary while
-            # they live and then the surviving spouse.
+            # they live and then the surviving spouse. We know whole ages, so a
+            # birth year is the start year minus the age. It sets the age at
+            # which required withdrawals start.
             holder_age = np.full(n_sims, current_age)
+            holder_birth_year = np.full(n_sims, START_YEAR - p.current_age)
             if p.has_spouse and p.spouse:
                 holder_age[~primary_alive_col] = p.spouse.age + year
+                holder_birth_year[~primary_alive_col] = START_YEAR - p.spouse.age
             inflation_factor = (1.0 + p.inflation_rate) ** year
 
             # Spending grows with assumed inflation (the engine is nominal)
@@ -376,7 +380,7 @@ class MonteCarloSimulator:
             if self.tracker:
                 # Use tracker to withdraw with proper tax treatment
                 withdrawal_result = self.tracker.withdraw(
-                    net_need, holder_age, alive=alive
+                    net_need, holder_age, holder_birth_year, alive=alive
                 )
                 surplus_rmd = withdrawal_result["reinvested"]
 
@@ -413,7 +417,11 @@ class MonteCarloSimulator:
                 # this second withdrawal is approximated as zero, a standard
                 # one-iteration simplification.
                 tax_withdrawal = self.tracker.withdraw(
-                    estimated_taxes, holder_age, alive=alive, apply_rmd=False
+                    estimated_taxes,
+                    holder_age,
+                    holder_birth_year,
+                    alive=alive,
+                    apply_rmd=False,
                 )
 
                 # Dividends arrive through the year, so the surplus joins after
@@ -424,6 +432,7 @@ class MonteCarloSimulator:
                 late_tax_withdrawal = self.tracker.withdraw(
                     np.maximum(0.0, estimated_taxes - tax_withdrawal["total"]),
                     holder_age,
+                    holder_birth_year,
                     alive=alive,
                     apply_rmd=False,
                 )

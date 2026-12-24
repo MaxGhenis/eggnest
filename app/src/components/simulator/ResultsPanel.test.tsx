@@ -1,11 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { useComparisonContext } from "../../contexts/ComparisonContext";
 import { useScenarioContext } from "../../contexts/ScenarioContext";
 import { useSimulationContext } from "../../contexts/SimulationContext";
 import type { SimulationResult } from "../../lib/api";
 import { DEFAULT_ANNUITY, DEFAULT_PARAMS } from "../../lib/constants";
-import { ResultsPanel, TaxSummary, YearBreakdownTable, YearDetailPanel } from "./ResultsPanel";
+import { balanceAxisRange, ResultsPanel, TaxSummary, YearBreakdownTable, YearDetailPanel } from "./ResultsPanel";
 
 vi.mock("../../contexts/ComparisonContext", () => ({ useComparisonContext: vi.fn() }));
 vi.mock("../../contexts/ScenarioContext", () => ({ useScenarioContext: vi.fn() }));
@@ -17,6 +17,16 @@ const result = {
   total_withdrawn_median: 900_000,
   total_taxes_median: 120_000,
 } as SimulationResult;
+
+describe("Balance axis", () => {
+  it("runs to $1,000 when there is nothing to plot", () => {
+    expect(balanceAxisRange([0, 0, 0])).toEqual({ range: [0, 1_000] });
+  });
+
+  it("is left to Plotly when there is a balance", () => {
+    expect(balanceAxisRange([500_000, 0])).toEqual({});
+  });
+});
 
 describe("TaxSummary", () => {
   it("shows the median of each path's own withdrawals after tax", () => {
@@ -88,7 +98,7 @@ describe("Yearly tax rate", () => {
 });
 
 describe("Withdrawal rate", () => {
-  function renderPanel(balance: number, rate: number) {
+  function renderPanel(balance: number, rate: number, params = DEFAULT_PARAMS) {
     const path = [balance, 0];
     const panelResult = {
       ...result,
@@ -100,7 +110,7 @@ describe("Withdrawal rate", () => {
       year_breakdown: [],
     };
     vi.mocked(useSimulationContext).mockReturnValue({
-      params: DEFAULT_PARAMS,
+      params,
       annuity: DEFAULT_ANNUITY,
       simulation: { result: panelResult, annuityResult: null, selectedYearIndex: null, setSelectedYearIndex: vi.fn() },
     } as unknown as ReturnType<typeof useSimulationContext>);
@@ -116,6 +126,15 @@ describe("Withdrawal rate", () => {
     expect(renderPanel(0, 0)).toHaveTextContent(/^—$/);
     expect(screen.getByText("No starting portfolio")).toBeInTheDocument();
     expect(screen.queryByText("From portfolio in year 1")).not.toBeInTheDocument();
+  });
+
+  it("offers 10% more savings only when there are some", () => {
+    renderPanel(500_000, 4.2);
+    expect(screen.getByText("10% more savings").nextSibling).toHaveTextContent("$550K");
+    cleanup();
+    renderPanel(0, 0, { ...DEFAULT_PARAMS, initial_capital: 0 });
+    expect(screen.queryByText("10% more savings")).not.toBeInTheDocument();
+    expect(screen.getByText("Spend 10% less")).toBeInTheDocument();
   });
 
   it.each([[0.01, 0, "0.0%"], [500_000, 4.2, "4.2%"]])("shows the rate for a balance of %s", (balance, rate, text) => {

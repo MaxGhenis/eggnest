@@ -179,7 +179,7 @@ def compute_results() -> Results:
     try:
         from eggnest.models import SimulationInput, Holding
         from eggnest.simulation import MonteCarloSimulator
-        from eggnest.rmd import RMD_START_AGE, get_rmd_divisor
+        from eggnest.rmd import get_rmd_divisor
         from policyengine_us import Simulation
 
         ref = r.reference

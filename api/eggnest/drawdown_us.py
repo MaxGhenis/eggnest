@@ -65,7 +65,7 @@ from .models_us_drawdown import (
     source_balance,
 )
 from .money import cents, to_the_cent
-from .rmd import RMD_START_AGE, UNIFORM_LIFETIME_TABLE
+from .rmd import UNIFORM_LIFETIME_TABLE
 from .us_year_engine import (
     CENT,
     FEDERAL_TAX_PARTS,
@@ -610,6 +610,7 @@ def _ends(draws: np.ndarray, values: np.ndarray, first_zero: int) -> float:
 class _RequiredMinimum:
     person: str
     age: int
+    start_age: int
     balance: float
     divisor: float
     amount: float
@@ -621,7 +622,7 @@ class _RequiredMinimum:
         """Whether this is the person's first distribution calendar year: the
         year they reach the applicable age, 73 for anyone it reaches in 2026
         (26 USC 401(a)(9)(C)(v)). Anyone older reached it in an earlier year."""
-        return self.age == RMD_START_AGE
+        return self.age == self.start_age
 
 
 def _due_by(minimum: _RequiredMinimum, tax_year: int) -> date:
@@ -645,6 +646,7 @@ def required_minimums(inputs: USDrawdownYearInput) -> list[_RequiredMinimum]:
             _RequiredMinimum(
                 person=who,
                 age=person.age,
+                start_age=person.rmd_start_age,
                 balance=person.traditional_balance,
                 divisor=UNIFORM_LIFETIME_TABLE.get(
                     person.age, UNIFORM_LIFETIME_TABLE[120]

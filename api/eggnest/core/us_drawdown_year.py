@@ -18,7 +18,6 @@ from eggnest.models_us_drawdown import (
     source_balance,
 )
 from eggnest.money import cents
-from eggnest.rmd import RMD_START_AGE
 from eggnest.us_year_engine import medicare_published_year, own_savings
 
 from .schemas import (
@@ -670,15 +669,15 @@ def caveats_for(
             caveat += " Where withdrawals fall short of the minimum, we count that much of the conversion as the minimum."
         caveats.append(caveat)
     for who, person in inputs.people:
-        # Someone who turned 73 last year could wait until April 1 of this one,
+        # Someone who reached their starting age last year could wait until April 1 of this one,
         # and then owes both years' minimums in it.
-        if person.age != RMD_START_AGE + 1 or minimum_cents(person) <= 0:
+        if person.age != person.rmd_start_age + 1 or minimum_cents(person) <= 0:
             continue
         last_year = inputs.tax_year - 1
         if who == "spouse":
-            caveat = f"Your spouse turned 73 in {last_year}. If they hadn’t taken their {last_year} minimum by the end of {last_year}, they owed it by April 1, {inputs.tax_year}, on top of the {inputs.tax_year} minimum (26 CFR 54.4974-1(f)). We leave it out, so they can owe more than we show, and any excise tax can be higher."
+            caveat = f"Your spouse turned {person.rmd_start_age} in {last_year}. If they hadn’t taken their {last_year} minimum by the end of {last_year}, they owed it by April 1, {inputs.tax_year}, on top of the {inputs.tax_year} minimum (26 CFR 54.4974-1(f)). We leave it out, so they can owe more than we show, and any excise tax can be higher."
         else:
-            caveat = f"You turned 73 in {last_year}. If you hadn’t taken your {last_year} minimum by the end of {last_year}, you owed it by April 1, {inputs.tax_year}, on top of the {inputs.tax_year} minimum (26 CFR 54.4974-1(f)). We leave it out, so you can owe more than we show, and any excise tax can be higher."
+            caveat = f"You turned {person.rmd_start_age} in {last_year}. If you hadn’t taken your {last_year} minimum by the end of {last_year}, you owed it by April 1, {inputs.tax_year}, on top of the {inputs.tax_year} minimum (26 CFR 54.4974-1(f)). We leave it out, so you can owe more than we show, and any excise tax can be higher."
         if person.roth_conversion > 0:
             they, theirs = ("they", "their") if who == "spouse" else ("you", "your")
             caveat += f" Both minimums have to come out before {they} convert (26 CFR 1.402(c)-2(f)(1)), so {theirs} conversion limit can be lower than we allow."
@@ -718,7 +717,7 @@ def caveats_for(
         )
         first_years = [minimum for minimum in minimums if minimum.first_year]
         if first_years:
-            caveat = f"In the first year you owe a minimum, the year you turn 73, you can wait until April 1, {inputs.tax_year + 1}, to take it, and you then take your {inputs.tax_year + 1} minimum by the end of {inputs.tax_year + 1} as well (26 USC 401(a)(9)(C)). We count only what you take in {inputs.tax_year}."
+            caveat = f"In the first year you owe a minimum, the year you turn {first_years[0].age}, you can wait until April 1, {inputs.tax_year + 1}, to take it, and you then take your {inputs.tax_year + 1} minimum by the end of {inputs.tax_year + 1} as well (26 USC 401(a)(9)(C)). We count only what you take in {inputs.tax_year}."
             if any(minimum.roth_conversion > 0 for minimum in first_years):
                 caveat += f" To convert to a Roth IRA in {inputs.tax_year}, you need to take the minimum first, with no wait (26 CFR 1.408A-4 Q&A-6)."
             caveats.append(caveat)

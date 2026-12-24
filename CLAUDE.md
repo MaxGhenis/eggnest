@@ -97,6 +97,9 @@ eggnest/
   `after = before - withdrawn + reinvested`, apart from growth. Surplus wages,
   Social Security, pensions and annuities stay outside the portfolio
 - RMDs and tax use the primary's age while they live, then the survivor's
+- RMDs start at 73, or 75 for anyone born in 1960 or later, with birth year as
+  `START_YEAR` minus age, per person. `rmd_start_age` in `api/eggnest/rmd.py`
+  is the one rule; its 73 for people born in 1959 rests on a proposed regulation
 
 ### Tax Integration (`api/eggnest/tax.py`)
 - Uses `policyengine_us.Microsimulation` with custom `MonteCarloDataset`

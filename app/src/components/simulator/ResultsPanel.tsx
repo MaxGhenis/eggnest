@@ -161,6 +161,14 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
 /* Sub-components                               */
 /* ============================================ */
 
+/**
+ * The balance axis. With nothing to show, Plotly picks $0 to $1 and labels
+ * 80 cents "$800m", which reads as $800 million, so give it a $1,000 axis.
+ */
+export function balanceAxisRange(highest: number[]): { range?: [number, number] } {
+  return Math.max(0, ...highest) < 1 ? { range: [0, 1_000] } : {};
+}
+
 function PortfolioChart({ result, ages, selectedYearIndex, setSelectedYearIndex }: {
   result: SimulationResult; ages: number[]; selectedYearIndex: number | null; setSelectedYearIndex: (index: number | null) => void;
 }) {
@@ -186,12 +194,12 @@ function PortfolioChart({ result, ages, selectedYearIndex, setSelectedYearIndex 
     autosize: true, height: 420, margin: { l: 80, r: 40, t: 40, b: 60 },
     font: { family: "DM Sans, system-ui, sans-serif", size: 12 },
     xaxis: { title: { text: "Age", font: { family: "DM Sans, system-ui, sans-serif", size: 14 } }, gridcolor: colors.gray200, tickfont: { family: "DM Sans, system-ui, sans-serif", size: 12 }, showgrid: true, zeroline: false },
-    yaxis: { title: { text: "Portfolio value", font: { family: "DM Sans, system-ui, sans-serif", size: 14 } }, gridcolor: colors.gray200, tickformat: "$~s", tickfont: { family: "DM Sans, system-ui, sans-serif", size: 12 }, rangemode: "tozero" as const, showgrid: true, zeroline: true, zerolinecolor: colors.gray300 },
+    yaxis: { title: { text: "Portfolio value", font: { family: "DM Sans, system-ui, sans-serif", size: 14 } }, gridcolor: colors.gray200, tickformat: "$~s", tickfont: { family: "DM Sans, system-ui, sans-serif", size: 12 }, rangemode: "tozero" as const, ...balanceAxisRange(result.percentile_paths.p95), showgrid: true, zeroline: true, zerolinecolor: colors.gray300 },
     legend: { x: 0.5, y: 1.15, xanchor: "center" as const, orientation: "h" as const, font: { family: "DM Sans, system-ui, sans-serif", size: 11 }, bgcolor: "rgba(255,255,255,0.9)", bordercolor: colors.gray200, borderwidth: 1, itemclick: "toggle" as const, itemdoubleclick: "toggleothers" as const },
     paper_bgcolor: "transparent", plot_bgcolor: "transparent", hovermode: "x unified" as const,
     hoverlabel: { bgcolor: "white", bordercolor: colors.gray300, font: { family: "DM Sans, system-ui, sans-serif", size: 13, color: colors.gray800 }, align: "left" as const },
     shapes: selectedYearIndex !== null ? [{ type: "line" as const, x0: ages[selectedYearIndex], x1: ages[selectedYearIndex], y0: 0, y1: 1, yref: "paper" as const, line: { color: chartColors.primary, width: 2, dash: "dash" as const } }] : [],
-  }), [ages, selectedYearIndex]);
+  }), [ages, selectedYearIndex, result.percentile_paths]);
 
   return (
     <div className={sectionCls}>
@@ -379,7 +387,8 @@ function WhatIfScenarios({ params, onWhatIf }: { params: SimulationInput; onWhat
         {[
           { label: "Spend 10% less", value: `${formatCurrency(Math.round(params.annual_spending * 0.9))}/yr`, icon: IconArrowDown, mod: { annual_spending: Math.round(params.annual_spending * 0.9) } },
           { label: "Spend 10% more", value: `${formatCurrency(Math.round(params.annual_spending * 1.1))}/yr`, icon: IconArrowUp, mod: { annual_spending: Math.round(params.annual_spending * 1.1) } },
-          { label: "10% more savings", value: formatCurrency(Math.round((params.initial_capital ?? 0) * 1.1)), icon: IconPigMoney, mod: { initial_capital: Math.round((params.initial_capital ?? 0) * 1.1) } },
+          // 10% more than nothing is nothing.
+          ...(params.initial_capital === 0 ? [] : [{ label: "10% more savings", value: formatCurrency(Math.round((params.initial_capital ?? 0) * 1.1)), icon: IconPigMoney, mod: { initial_capital: Math.round((params.initial_capital ?? 0) * 1.1) } }]),
           ...(params.social_security_start_age < 70 ? [{ label: "Delay SS to 70", value: "+24% benefit", icon: IconClock, mod: { social_security_start_age: 70 } }] : []),
         ].map(({ label, value, icon, mod }) => (
           <button key={label}

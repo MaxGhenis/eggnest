@@ -1,0 +1,36 @@
+import { render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SimulationInput } from "../../lib/api";
+import { DEFAULT_PARAMS, DEFAULT_SPOUSE } from "../../lib/constants";
+import { MoneyStep } from "./WizardSteps";
+
+describe("Required withdrawals note", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 5, 15));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  function renderStep(params: Partial<SimulationInput>, spouseAge = DEFAULT_SPOUSE.age) {
+    render(
+      <MoneyStep params={{ ...DEFAULT_PARAMS, ...params }} updateParam={vi.fn()}
+        spouse={{ ...DEFAULT_SPOUSE, age: spouseAge }}
+        portfolioMode="detailed" setPortfolioMode={vi.fn()} holdings={[]} setHoldings={vi.fn()}
+        withdrawalStrategy="taxable_first" setWithdrawalStrategy={vi.fn()} />,
+    );
+    return screen.getByText(/required withdrawals \(RMDs\)/);
+  }
+
+  it("gives the person's own starting age", () => {
+    expect(renderStep({ current_age: 65 })).toHaveTextContent(
+      "Yours start at age 75, for someone born in 1961 (this year minus your age).",
+    );
+    expect(screen.queryByText(/your spouse/)).not.toBeInTheDocument();
+  });
+
+  it("gives the spouse's too, when there is one", () => {
+    const note = renderStep({ current_age: 65, has_spouse: true }, 67);
+    expect(note).toHaveTextContent("Yours start at age 75");
+    expect(note).toHaveTextContent("If your spouse outlives you, we switch to their age, and theirs start at 73.");
+  });
+});

@@ -98,8 +98,11 @@ class SimulationInput(BaseModel):
     # Legacy: simple portfolio (for backward compatibility)
     initial_capital: float | None = Field(
         default=None,
-        gt=0,
-        description="Starting investment amount (legacy, use holdings instead)",
+        ge=0,
+        description=(
+            "Starting investment amount, 0 for no savings (legacy, use holdings "
+            "instead)"
+        ),
     )
     annual_spending: float = Field(
         ..., gt=0, description="Desired annual spending need (in today's dollars)"

@@ -275,6 +275,26 @@ export function getSuccessRateInterpretation(rate: number): { label: string; des
   }
 }
 
+/**
+ * The age at which someone's required withdrawals (RMDs) start: 73, or 75 for
+ * people born in 1960 or later. The API's rmd.py applies this rule and cites
+ * the law. Like the API, this takes birth year as the start year minus age.
+ */
+export function requiredWithdrawalStartAge(age: number, startYear = new Date().getFullYear()): number {
+  return startYear - age >= 1960 ? 75 : 73;
+}
+
+/** When required withdrawals start, for the people being simulated. */
+export function describeRequiredWithdrawals(age: number, spouseAge?: number, startYear = new Date().getFullYear()): string {
+  const start = requiredWithdrawalStartAge(age, startYear);
+  const own =
+    `We work out required withdrawals (RMDs) from traditional accounts. Yours ${age < start ? "start" : "started"} at age ${start}, ` +
+    `for someone born in ${startYear - age} (this year minus your age).`;
+  if (spouseAge === undefined) return own;
+  const spouseStart = requiredWithdrawalStartAge(spouseAge, startYear);
+  return `${own} If your spouse outlives you, we switch to their age, and theirs ${spouseAge < spouseStart ? "start" : "started"} at ${spouseStart}.`;
+}
+
 export function getWithdrawalRateContext(rate: number): { warning: boolean; message: string } {
   if (rate <= 3) {
     return { warning: false, message: "Low relative to common historical withdrawal-rate benchmarks" };

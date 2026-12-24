@@ -258,7 +258,7 @@ class TestSurplusRequiredWithdrawals:
         )
         for holding in tracker.holdings[1:]:
             holding.balance[1] = 0
-        result = tracker.withdraw(np.full(2, 20.0), 73)
+        result = tracker.withdraw(np.full(2, 20.0), 73, 1953)
         np.testing.assert_allclose(result["reinvested"], 80)
         np.testing.assert_allclose(tracker.holdings[1].balance, [360, 80])
         np.testing.assert_allclose(tracker.holdings[2].balance, [120, 0])
@@ -367,9 +367,9 @@ class TestSurvivorAge:
         rates, seen = [], []
         withdraw = simulator.tracker.withdraw
 
-        def spy(amount, age, alive=None, apply_rmd=True):
+        def spy(amount, age, birth_year, alive=None, apply_rmd=True):
             opening = simulator.tracker.traditional_balance.copy()
-            result = withdraw(amount, age, alive=alive, apply_rmd=apply_rmd)
+            result = withdraw(amount, age, birth_year, alive=alive, apply_rmd=apply_rmd)
             if apply_rmd:
                 rates.append(result["traditional_rmd"] / opening)
             return result
