@@ -38,6 +38,7 @@ from eggnest.citations import (
     household_resource_output_citations,
 )
 from eggnest.constants import FILING_STATUS_PE_SITUATION, STATE_FIPS
+from eggnest.deep_stack import deep_stack
 from eggnest.earnings_grid import earnings_grid_values
 from eggnest.models import (
     EarningsGridCliff,
@@ -395,6 +396,7 @@ class HouseholdCalculator:
         """
         return self._calculate_holding(household)[0]
 
+    @deep_stack
     def _calculate_holding(
         self, household: HouseholdInput, past_medicare_income: float | None = None
     ) -> tuple[HouseholdResult, float]:
@@ -428,6 +430,7 @@ class HouseholdCalculator:
             _set_calworks_countable_income(sim, household, household.year)
         return sim
 
+    @deep_stack
     def _calculate_resources(
         self, household: HouseholdInput, past_medicare_income: float | None = None
     ) -> HouseholdResult:
@@ -690,6 +693,7 @@ def validate_household_payload(data: dict) -> HouseholdValidationResult:
     )
 
 
+@deep_stack
 def compare_earnings_grid(
     grid_input: EarningsGridInput,
 ) -> EarningsGridComparisonResult:

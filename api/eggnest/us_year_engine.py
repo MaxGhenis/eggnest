@@ -96,6 +96,7 @@ import numpy as np
 import yaml
 
 from .constants import STATE_FIPS
+from .deep_stack import deep_stack
 from .models_us_drawdown import (
     MEDICARE_PREMIUM_LAG_YEARS,
     USDrawdownPerson,
@@ -475,6 +476,7 @@ class PolicyEngineUSYear:
     def label(self) -> str:
         return engine_label()
 
+    @deep_stack
     def evaluate(self, inputs: USDrawdownYearInput, draws: np.ndarray) -> USYearArrays:
         draws = np.asarray(draws, dtype=float)
         sim = simulation(inputs, draws)
