@@ -126,6 +126,22 @@ def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
             "estates freeze at their value at death and depletion only "
             "counts while the household is alive."
         ),
+        "filing_policy": (
+            "Someone with a spouse files jointly through the year of the first "
+            "death, and the survivor files as single from the next year, the "
+            "first without the dead person's income. Anyone else files as "
+            "entered."
+        ),
+        "taxes_counted": (
+            "Federal and state income tax after refundable credits, plus the "
+            "payroll taxes employees pay on their own wages. Credits beyond the "
+            "year's total are not paid out."
+        ),
+        "income_owner_policy": (
+            "Wages, pensions and Social Security belong to each person. "
+            "Withdrawals, dividends, gains and annuity payments count as the "
+            "primary's while alive, then the survivor's."
+        ),
         "tax_year_policy": (
             "Each simulated year is passed to PolicyEngine-US as a calendar year; "
             "availability and extrapolation are governed by the installed "
@@ -133,7 +149,8 @@ def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
         ),
         "account_rules": {
             "traditional_accounts": (
-                "Withdrawals and RMDs are modeled as ordinary income; "
+                "Withdrawals and RMDs are modeled as IRA or workplace plan "
+                "distributions, by each account's balance; "
                 f"{_rmd_age_rule(inputs)} "
                 "dividends reinvest untaxed inside the account."
             ),
@@ -143,7 +160,8 @@ def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
             ),
             "taxable_accounts": (
                 "Realized taxable-account withdrawals are modeled as capital "
-                "gains; dividends are distributed as taxable cash income."
+                "gains; dividends are distributed as taxable cash income, "
+                "qualified from stock funds and ordinary from bond funds."
             ),
             "unspent_portfolio_income": (
                 "Taxable dividends and RMDs beyond spending are taxed and put "
@@ -189,7 +207,7 @@ def _sources() -> list[ModelSource]:
             name="PolicyEngine US",
             url="https://github.com/PolicyEngine/policyengine-us",
             version=package_version("policyengine-us"),
-            notes="Computes federal and state income tax liabilities.",
+            notes="Computes federal and state income tax and employee payroll taxes.",
         ),
         ModelSource(
             name="PolicyEngine Core",
@@ -241,16 +259,14 @@ def _sources() -> list[ModelSource]:
 def _caveats(inputs: SimulationInput) -> list[str]:
     caveats = [
         "Educational calculator output only; not financial, tax, or legal advice.",
-        "Federal and state income taxes are modeled, but Medicare premiums, IRMAA, SNAP, SSI, and other benefits are not yet included in the US retirement simulator.",
+        "Federal and state income taxes and employee payroll taxes are modeled, but Medicare premiums, IRMAA, SNAP, SSI, and other benefits are not yet included in the US retirement simulator.",
         "Future tax years are limited by the installed PolicyEngine-US package behavior.",
     ]
     if inputs.include_mortality:
         caveats.append(
             "success_rate is mortality-adjusted: paths that avoid depletion before death or horizon count as successful."
         )
-        caveats.append(
-            "Filing status does not change after a spouse's death, and pensions are modeled without survivor continuation options."
-        )
+        caveats.append("Pensions are modeled without survivor continuation options.")
     if not inputs.holdings:
         caveats.append(
             "Legacy single-portfolio mode treats withdrawals as taxable capital gains; holdings mode is required for account-specific traditional, Roth, and taxable treatment."

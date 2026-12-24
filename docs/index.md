@@ -85,7 +85,7 @@ Current retirement calculators fall into several categories:
 
 Eggnest addresses these limitations through three innovations:
 
-1. **Real tax microsimulation**: Integration with PolicyEngine {cite:p}`policyengine2024` provides accurate federal and state income tax calculations, including all deductions, credits, and phase-outs.
+1. **Real tax microsimulation**: Integration with PolicyEngine {cite:p}`policyengine2024` works out federal and state income tax, with their deductions, credits and phase-outs, and the payroll taxes that employees pay.
 
 2. **Holdings-aware withdrawals**: The framework models individual holdings by account type (traditional 401k, Roth IRA, taxable) and fund type, applying correct tax treatment to each withdrawal.
 
@@ -226,21 +226,47 @@ plt.show()
 
 PolicyEngine is an open-source microsimulation model that computes accurate federal and state taxes {cite:p}`policyengine2024`. For each simulation year, Eggnest:
 
-1. Constructs a tax unit with age, filing status, and state
-2. Assigns income by type:
-   - Traditional withdrawals → Ordinary income (employment_income)
-   - Taxable withdrawals → Long-term capital gains
-   - Roth withdrawals → Not reported (tax-free)
-   - Social Security → Social Security income
-   - Dividends → Dividend income
-3. Computes federal and state income tax
-4. Returns total tax liability
+1. Describes each path's household: who is alive, their ages, and how they file
+2. Gives each person their own income, by type:
+
+   | Income | PolicyEngine-US input |
+   |--------|-----------------------|
+   | Wages | `employment_income` |
+   | Social Security | `social_security_retirement` |
+   | Pensions and annuity payments | `taxable_private_pension_income` |
+   | Withdrawals from traditional IRAs, required ones included | `taxable_ira_distributions` |
+   | Withdrawals from traditional workplace plans, required ones included | `taxable_401k_distributions` |
+   | Stock funds' dividends | `qualified_dividend_income` |
+   | Bond funds' and Treasury interest | `non_qualified_dividend_income` |
+   | Withdrawals from taxable accounts | `long_term_capital_gains` |
+   | Withdrawals from Roth accounts | Not reported, since they're tax-free |
+
+3. Computes federal and state income tax, and the payroll taxes that employees pay
+4. Returns their total, or zero if credits are larger
+
+`api/eggnest/household_year.py` holds this description, and nothing else in the simulator says who is in a household or what its income is. The one-year US drawdown calculator uses the same inputs for wages, Social Security, pensions and withdrawals from traditional accounts.
+
+**Withdrawals from traditional accounts are retirement income, not wages.** They carry no payroll tax and earn no credits for work, and many states tax them less than wages or not at all. A few states tell IRAs from workplace plans. PolicyEngine-US's rules for Maryland give relief to a workplace plan but not an IRA. New York's exclusion of up to $20,000 covers an IRA withdrawal, but one from an employer's plan only if it is one of a series. The inputs don't ask, so the simulator gives workplace withdrawals none of it, as the drawdown calculator does. When a portfolio has both kinds of account, each withdrawal comes from both in proportion to their balances. The inputs don't say which one the household would draw on first, and this split also takes each account's own required withdrawal, because they all use the same factor.
+
+**Bond income is taxed at ordinary rates.** A stock fund's dividends get the lower rates for qualified dividends. A bond fund passes on interest, which doesn't. A single savings figure blends the two, so the simulator splits its income by what the stock part and the bond part pay.
+
+**Wages carry payroll tax**: Social Security, Medicare and state programs such as California's disability insurance, as in the household calculator. The simulator works it out for each earner alone, because the wage limit for Social Security tax is per person. Refundable credits can take income tax below zero. They then offset payroll tax, but the simulator doesn't pay out a refund beyond that.
+
+#### Couples
+
+While both live, a couple is two people on a joint return, each with their own age, wages, pension and Social Security. Accounts have no owner here, so the primary person receives the withdrawals, dividends, gains and annuity payments while alive, and then the survivor does.
+
+A couple files jointly for the year in which one of them dies, and the survivor files as single from the next year. The simulator draws deaths once a year and marks someone dead from the start of the year after they die. So in the year of a death they still have a full year's income, and it goes on a joint return. Their income stops in the same year that the survivor starts to file alone. The simulator has no children, so the survivor never files as a surviving spouse.
+
+Someone with a spouse always files jointly. The API changes "single" with a spouse to "married filing jointly", and says so in the result's assumptions. It refuses a joint return without a spouse, because the spouse's age and income decide the tax, and it refuses "head of household" with one. A head of household without a spouse keeps that status.
 
 The results report tax in three ways, each a median across paths:
 
-- **Total taxes**: Every living year's tax, including tax on wages after the portfolio runs out
+- **Total taxes**: Every living year's income and payroll tax, including tax on wages after the portfolio runs out
 - **Withdrawals after tax**: Each year's withdrawals less that year's tax and any RMD put back, or zero if those are larger. Income left after spending pays tax first, then withdrawals. Other income pays any tax the withdrawals can't
-- **Tax rate**: The year's tax as a share of income plus withdrawals
+- **Tax rate**: The year's total tax, payroll tax included, as a share of income plus withdrawals
+
+The yearly table also gives federal, state and payroll tax apart.
 
 Critically, we use the **calendar year** for each simulation year. If a simulation starts in 2025 and runs 30 years, year 20 uses 2045 tax brackets. PolicyEngine automatically inflates brackets for future years, so the same nominal income faces lower effective tax rates.
 
@@ -387,7 +413,7 @@ plt.tight_layout()
 plt.show()
 ```
 
-A $50,000 withdrawal from traditional accounts might incur $11,000 in federal tax (22% bracket), while the same withdrawal from taxable accounts might incur $7,500 (15% LTCG rate), and from Roth accounts: $0.
+For someone whose other income already puts them in the 22% bracket, $50,000 more from a traditional account can add $11,000 of federal tax. The same amount of long-term gains at 15% adds $7,500, and a Roth withdrawal adds nothing. At lower incomes, all three can add less.
 
 ### Sensitivity to Spending Rate
 
@@ -417,7 +443,7 @@ This aligns with the "4% rule" literature {cite:p}`bengen1994,finke2013`, though
 
 ### Limitations
 
-1. **Tax law assumptions**: The model assumes current tax law persists, though significant changes are possible (e.g., expiration of TCJA provisions in 2026).
+1. **Tax law assumptions**: The model follows current law as PolicyEngine-US projects it. Congress and the states can change it.
 
 2. **No dynamic strategy adjustment**: The model uses fixed withdrawal strategies rather than dynamic optimization based on portfolio state.
 
@@ -431,7 +457,17 @@ This aligns with the "4% rule" literature {cite:p}`bengen1994,finke2013`, though
 
 7. **Pensions**: Every pension is taxed as a private one, so a government pension misses the extra relief some states give. Any part that returns after-tax contributions is taxed too.
 
-8. **Couples share one tax record**: The simulator adds up a couple's income as one person's on a joint return. State relief with a limit for each person, such as New York's $20,000 pension exclusion, is therefore given once, which overstates tax when both have a pension.
+8. **Stock dividends**: The simulator treats all of a stock fund's dividends as qualified. Part of what a world stock fund pays isn't, so this understates tax a little.
+
+9. **Treasury interest**: States generally don't tax interest on US government debt. The simulator doesn't tell PolicyEngine-US which interest that is, so states tax it here, which overstates tax.
+
+10. **Whose income it is**: Withdrawals, dividends, gains and annuities all go to the primary person while alive. Where a state gives each person their own relief, a couple whose savings belong to both can pay less than this shows.
+
+11. **Workplace plans in New York**: Someone who takes regular payments from a plan can get an exclusion that the simulator leaves out.
+
+12. **Taxable withdrawals**: The simulator has no cost basis, and taxes everything taken from a taxable account as a long-term gain. This overstates tax. It also doesn't tax the extra withdrawal that pays each year's tax, which understates it.
+
+13. **Taxes left out**: The totals don't include self-employment tax, local income tax or state use tax. Wages are taxed as an employee's.
 
 ### Future Work
 
@@ -439,7 +475,6 @@ This aligns with the "4% rule" literature {cite:p}`bengen1994,finke2013`, though
 - **Dynamic withdrawal strategies**: Implement guardrails or variable percentage withdrawal
 - **Medicare/healthcare integration**: Model healthcare costs and IRMAA surcharges
 - **State comparison**: Compare outcomes across different states given varying tax treatment
-- **Couple modeling**: Full joint filing with separate mortality
 
 ## Conclusion
 

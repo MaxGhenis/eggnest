@@ -104,6 +104,10 @@ PROGRAMS: list[ProgramSpec] = [
         ],
         caveats=[
             "Educational calculator output only; not financial advice.",
+            "Counts federal and state income tax and employee payroll taxes, but not Medicare premiums, benefits, self-employment tax or local taxes.",
+            "A couple files jointly through the year of the first death, and the survivor then files as single. Withdrawals, dividends, gains and annuity payments count as the primary person's while alive, then the survivor's.",
+            "Treats all of a stock fund's dividends as qualified, which understates tax a little.",
+            "Taxes everything taken from a taxable account as a long-term gain, and lets states tax Treasury interest. Both overstate tax.",
             "Taxes pensions and annuity payments in full, as private pension income. An annuity bought with after-tax money is partly a return of that money, so its tax is overstated.",
         ],
     ),

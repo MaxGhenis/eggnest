@@ -61,40 +61,52 @@ For a person alive at the listed age, Eggnest assumes the following probabilitie
 
 ### PolicyEngine Integration
 
-Eggnest's US simulator uses the PolicyEngine-US `Simulation` API to calculate taxes.
-The legacy `DatasetTaxCalculator` uses `Microsimulation` with a custom `Dataset` class:
+Eggnest's US simulator uses the PolicyEngine-US `Simulation` API. For each year it builds a `HouseholdYear` (`api/eggnest/household_year.py`), with an array for each fact and a row for each path. `TaxCalculator` (`api/eggnest/tax.py`) then sends each distinct household once:
 
 ```python
-class MonteCarloDataset(Dataset):
-    """Custom dataset for batch tax calculations."""
-
-    def generate(self) -> None:
-        data = {
-            "age": {self.year: self.ages},
-            "long_term_capital_gains": {self.year: self.capital_gains},
-            "social_security": {self.year: self.social_security},
-            "employment_income": {self.year: self.employment_income},
-            "filing_status": {self.year: filing_status_values},
-            "household_state_fips": {self.year: state_codes},
-            # ... entity relationships
-        }
-        self.save_dataset(data)
+HouseholdYear(
+    year=2026,
+    alone_files_as="single",      # how one person files; two file jointly
+    alive=...,                    # (paths, people)
+    age=...,
+    wages=...,
+    social_security=...,
+    pension=...,                  # pensions and annuity payments
+    ira_withdrawals=...,
+    workplace_withdrawals=...,
+    qualified_dividends=...,
+    ordinary_dividends=...,
+    long_term_gains=...,
+)
 ```
+
+A household where everyone has died isn't sent, and pays no tax. The simulator runs PolicyEngine-US's rules unchanged, except in New York, where it takes workplace plan withdrawals out of the pension exclusion, as the drawdown calculator does.
 
 ### Income Classification
 
 | Source | PolicyEngine Variable | Tax Treatment |
 |--------|----------------------|---------------|
-| Traditional withdrawal | employment_income | Ordinary rates |
-| Taxable withdrawal | long_term_capital_gains | LTCG rates |
+| Wages | employment_income | Ordinary rates, plus payroll tax |
+| Traditional IRA withdrawal | taxable_ira_distributions | Ordinary rates, less any state relief for IRAs |
+| Traditional workplace plan withdrawal | taxable_401k_distributions | Ordinary rates, less any state relief for plans |
+| Taxable withdrawal | long_term_capital_gains | Long-term gains rates, on the whole amount |
 | Roth withdrawal | (not reported) | Tax-free |
-| Social Security | social_security | Partially taxable |
+| Social Security | social_security_retirement | Partially taxable |
 | Pensions and annuity payments | taxable_private_pension_income | Ordinary rates, less any state relief for private pensions |
-| Dividends | dividend_income | Qualified rates |
+| Stock funds' dividends | qualified_dividend_income | Qualified rates |
+| Bond funds' and Treasury interest | non_qualified_dividend_income | Ordinary rates |
+
+### Taxes Counted
+
+| Figure | PolicyEngine Variable |
+|--------|----------------------|
+| Federal tax | income_tax (after refundable credits) |
+| State tax | state_income_tax (after refundable credits) |
+| Payroll tax | employee_payroll_tax (Social Security, Medicare and state programs) |
 
 ### Supported States
 
-All 50 US states plus DC are supported via PolicyEngine's state tax modules. States without income tax (FL, TX, WA, NV, etc.) correctly return zero state tax.
+All 50 US states plus DC are supported via PolicyEngine's state tax modules. States with no income tax, such as Florida, Texas and Nevada, return zero. Washington taxes large long-term gains and pays a credit to low earners, so its state tax can be above or below zero.
 
 ## E. Simulation Algorithm
 
@@ -131,17 +143,26 @@ function simulate(params, n_simulations):
             surplus_rmd = max(0, rmd - net_need)
 
             # Calculate taxes using PolicyEngine
+            # Wages, Social Security and pensions belong to each person. The
+            # rest goes to the primary while alive, then to the survivor.
+            # Two people file jointly. A survivor files as single.
             taxes = calculate_taxes(
-                traditional=withdrawals.traditional + rmd,
-                taxable=withdrawals.taxable,
-                dividends=dividends,
+                people=living_members(sim, year),
+                wages=wages,
                 social_security=ss_income,
                 private_pension=pension + annuity,
+                ira=withdrawals.from_iras,             # RMD included
+                workplace_plan=withdrawals.from_plans,  # RMD included
+                long_term_gains=withdrawals.taxable,
+                qualified_dividends=stock_fund_dividends,
+                ordinary_dividends=bond_fund_income,
                 year=calendar_year
             )
 
-            # Total withdrawal including taxes
-            gross_withdrawal = withdrawals.total + taxes
+            # Other income left after spending pays tax first
+            tax_from_portfolio = max(
+                0, taxes - max(0, other_income - spending_need))
+            gross_withdrawal = withdrawals.total + tax_from_portfolio
 
             # Apply returns
             returns = sample_returns(year)
@@ -162,10 +183,7 @@ function simulate(params, n_simulations):
 
 ### Tax Calculation Validation
 
-We validated PolicyEngine tax calculations against:
-1. IRS Tax Tables (exact match for simple cases)
-2. TurboTax calculations (within rounding error)
-3. Manual calculations for edge cases
+Tests check 2026 figures from PolicyEngine-US against amounts worked out outside the code: federal tax on wages, pensions, IRA withdrawals and both kinds of dividend, payroll tax for one and two earners, and state tax in several states. They also check that sending every path together gives exactly what sending one household at a time gives.
 
 ### Withdrawal Logic Validation
 

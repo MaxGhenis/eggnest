@@ -54,6 +54,7 @@ eggnest/
 │       ├── core/            # Versioned scenario/result engine boundary
 │       ├── simulation.py    # US MonteCarloSimulator (vectorized NumPy)
 │       ├── simulation_uk.py # UK Monte Carlo simulator
+│       ├── household_year.py # Who is in each path's household, and their income by type
 │       ├── tax.py           # PolicyEngine-US integration
 │       ├── tax_uk.py        # PolicyEngine UK compiled integration
 │       ├── axiom_uk.py      # UK tax and Pension Credit via the Axiom rules engine
@@ -102,9 +103,9 @@ eggnest/
   is the one rule; its 73 for people born in 1959 rests on a proposed regulation
 
 ### Tax Integration (`api/eggnest/tax.py`)
-- Uses `policyengine_us.Microsimulation` with custom `MonteCarloDataset`
-- Batches all scenarios into a single PolicyEngine run per simulation year
-- Calculates federal + state income tax on capital gains, SS, dividends, employment income
+- `household_year.py` holds `HouseholdYear`, the only description of each path's household: who is alive, ages, each person's income by type, and filing status. New income types go there, not in the simulator's own tax logic
+- `TaxCalculator` sends each distinct household to one `policyengine_us.Simulation` per simulated year, as one list per variable, then groups couples
+- Calculates federal and state income tax and employee payroll tax
 
 ### API Endpoints
 - `GET /programs` - List agent-callable programs, primary outputs, caveats, and CLI entry points
