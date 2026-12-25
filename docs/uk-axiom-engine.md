@@ -95,17 +95,25 @@ guarantee credit:
   regular drawdown as income); earnings less half of pension
   contributions (reg 17A(4A)) and £5 a week (Sch VI para 5(a)); less the
   income tax and NI payable (reg 17(10)); plus reg 15(6) deemed income on
-  ISA and GIA balances at the start of the year.
+  ISA and GIA balances at the start of the year. A pension pot counts as the
+  annuity it could buy, less what is drawn from it (reg 18(2)-(3); DMG 85460), at
+  the Government Actuary's Department rate that the drawdown calculator uses, for
+  the person's age that year and the calculator's default gilt yield. No tax comes
+  off that assumed income.
 - **Not counted:** actual dividends and interest on savings, which Sch IV
   para 18 disregards (the savings count as capital instead), and the SIPP
   pot, which is not capital (Sch V para 22).
-- **Not modeled:** notional income from an undrawn pension pot (reg 18),
-  savings credit, housing costs, couples. The screen can overstate
-  entitlement where a SIPP sits undrawn.
+- **Not modeled:** savings credit, housing costs, couples. Each year is valued as if
+  the person claimed then. DWP values a pot again only after a withdrawal of
+  capital, income above the assumed amount, or a request (DMG 85458), so for an
+  untouched pot it can keep an earlier, lower figure.
 
-Every simulated year is compared with today's minimum guarantee (reg 6
-in rulespec-uk has a single, current rate), using that year's nominal
-income and capital.
+Each simulated year's nominal income and capital are compared with today's
+minimum guarantee (reg 6 in rulespec-uk has a single, current rate) raised by
+that path's prices since the first year. Social Security Administration Act 1992
+s.150A(1)(d) uprates the guarantee by the same rule as the State Pension, so the
+two keep their places. The £10,000 and £500 of reg 15(6) stay as they are. The
+credit is then put back in today's money.
 
 The result reports the share of screened paths with credit indicated
 (overall and by age), the median credit by age where indicated, the
@@ -148,18 +156,42 @@ For £9,360 of pension, £3,000 of interest and £3,210 of dividends in 2025/26,
 tax falls from £218.75 to nothing. For £50,000 of pension and £5,000 of
 dividends, it rises from £8,937.25 to £8,967.62.
 
+6. From 2026/27 its limits and dividend rates are out of date. It has the 2025/26
+   Scottish bands for 2026/27 and projects them with prices for 2027/28. It raises
+   the income tax and National Insurance limits from 2028/29, though Finance Act
+   2026 s.10 holds the Personal Allowance at £12,570 and the basic rate limit at
+   £37,700 through 2030/31, which holds the higher rate limit at £125,140 (ITA 2007
+   s.10(5A)), and announced policy holds the National Insurance limits until April
+   2031. It has the 2025/26 dividend rates too. `tax_uk.py` puts the figures in
+   `api/eggnest/data/uk_tax_years.yaml` in place of all of these. That file cites
+   each one and says whether it is law, announced, proposed or assumed.
+7. It has one set of limits for every household in a run, and none after 2029/30.
+   From 2031/32 the law raises the Personal Allowance and the basic rate limit with
+   prices (ITA 2007 ss.57 and 21), holds the £100,000 where the allowance starts to
+   go, and sets the higher rate limit at twice the allowance plus that £100,000
+   (s.10(5A)). Prices differ on each simulated path. So `tax_uk.py` puts each path's
+   income at 2030/31 prices, charges it at 2030/31 limits with the fixed sums
+   shrunk to match, and puts the tax back at that year's prices. National Insurance
+   limits rise with prices too, by announced policy (explanatory memorandum to SI
+   2026/231, para 5.1), and Scottish limits by assumption. The rounding up to £10 and
+   £100 in ss.57 and 21 is left out.
+
 Differences that remain:
 
 - The Axiom backend ignores region, so it has no Scottish or Welsh rates.
+- After 2030/31 the Axiom backend raises every limit with prices, including the
+  £100,000, the £500 of dividends and the savings allowance, which the Act holds.
 - policyengine-uk-compiled leaves out s.35(3)'s rounding of a tapered allowance
   up to a pound, worth up to 65p, or 67p at Scottish rates.
-- Its parameters for 2026/27 and later still have the 2025/26 dividend rates.
-- Its savings rates stay at 20%, 40% and 45%. Finance Act 2026 s.5 sets 22%, 42%
-  and 47% for 2027/28. The simulator passes no interest, so this affects only
-  code that calls `calculate_uk_tax` with some.
-- It raises the Personal Allowance and basic rate limit from 2028/29, to £13,076
-  and £39,218 by 2029/30. Finance Act 2026 s.10 keeps them at £12,570 and £37,700
-  through 2030/31.
+- Its savings rates stay at 20%, 40% and 45%. Finance Act 2026 s.5 set 22%, 42%
+  and 47% for 2027/28, and Budget 2026 then announced 24%, 44% and 49% from 6 April
+  2027, to be enacted in Finance Bill 2026-27. The simulator passes no interest, so
+  this affects only code that calls `calculate_uk_tax` with some.
+- The simulator doesn't tax interest on gilts held outside an ISA or a pension,
+  though the law does (ITTOIA 2005 s.369). Its gilt returns are total returns, with
+  no split between interest and price changes.
+- Neither backend has the Pension Tax Allowance that Budget 2026 announced for
+  people over State Pension age in 2027/28 to 2029/30, which isn't law yet.
 
 Upstream issue to track: rulespec-uk's ITA s.8 encoding dates the Finance
 Act 2026 dividend rates (10.75%/35.75%) from 2024-04-06, while Finance Act

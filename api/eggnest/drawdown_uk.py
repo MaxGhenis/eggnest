@@ -164,6 +164,13 @@ _DMG_CHAPTER_86 = (
 )
 _GAD_TABLES = "https://www.gov.uk/government/publications/drawdown-pension-tables"
 
+# The UK simulator's Pension Credit screen cites these two as well.
+NOTIONAL_INCOME_CITATION = Citation(
+    id="SI 2002/1792 reg 18: notional income from an undrawn pot",
+    url=f"{_SPC_REGS}/regulation/18",
+)
+GAD_CITATION = Citation(id="GAD drawdown pension tables", url=_GAD_TABLES)
+
 # Provisions this module applies by hand before the engine runs, so the
 # engine's own traces don't list them.
 _PENSION_CREDIT_CITATIONS = (
@@ -175,10 +182,7 @@ _PENSION_CREDIT_CITATIONS = (
         id="SI 2002/1792 reg 17(10): income counted after its tax and NI",
         url=f"{_SPC_REGS}/regulation/17",
     ),
-    Citation(
-        id="SI 2002/1792 reg 18: notional income from an undrawn pot",
-        url=f"{_SPC_REGS}/regulation/18",
-    ),
+    NOTIONAL_INCOME_CITATION,
     Citation(
         id="SI 2002/1792 Sch IV para 18: actual income from capital disregarded",
         url=f"{_SPC_REGS}/schedule/IV/paragraph/18",
@@ -206,7 +210,7 @@ _PENSION_CREDIT_CITATIONS = (
         ),
         url=_DMG_CHAPTER_86,
     ),
-    Citation(id="GAD drawdown pension tables", url=_GAD_TABLES),
+    GAD_CITATION,
 )
 
 UKTaxCalculator = Callable[[UKYearInputs], UKYearResults]

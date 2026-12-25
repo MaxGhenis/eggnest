@@ -27,7 +27,7 @@ import os
 import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
@@ -655,6 +655,37 @@ def _income_tax_by_kind(
     return non_savings_tax, savings_tax, dividend_tax
 
 
+def _tax_at_later_limits(inputs: UKYearInputs) -> UKYearResults:
+    """Tax for a year whose limits have grown: the tax on incomes at the prices of
+    the year the encoded limits are for, put back at this year's. The engine takes
+    one set of limits a run, so this raises them all, even the £100,000 of s.35(2)
+    and the dividend and savings allowances, which the Act holds still."""
+    growth = inputs.limit_growth
+    tax = calculate_uk_tax_axiom(
+        replace(
+            inputs,
+            limit_growth=None,
+            **{
+                name: getattr(inputs, name) / growth
+                for name in (
+                    "state_pension",
+                    "private_pension_income",
+                    "savings_interest",
+                    "dividend_income",
+                    "employment_income",
+                )
+            },
+        )
+    )
+    return UKYearResults(
+        net_income=tax.net_income * growth,
+        total_tax=tax.total_tax * growth,
+        income_tax=tax.income_tax * growth,
+        employee_ni=tax.employee_ni * growth,
+        non_savings_income_tax=tax.non_savings_income_tax * growth,
+    )
+
+
 def calculate_uk_tax_axiom(inputs: UKYearInputs) -> UKYearResults:
     """UK tax for one simulated year via the Axiom rules engine.
 
@@ -662,6 +693,8 @@ def calculate_uk_tax_axiom(inputs: UKYearInputs) -> UKYearResults:
     delegated to the statute encodings; only income classification and the
     choice of split for the allowance (s.25(2)) live here.
     """
+    if inputs.limit_growth is not None:
+        return _tax_at_later_limits(inputs)
     year = inputs.year
     ni = _statutory_inputs()["national_insurance"]
 
@@ -807,6 +840,7 @@ def pension_credit_screen(
     year: int,
     weekly_income: np.ndarray,
     capital: np.ndarray,
+    guarantee_growth: np.ndarray | float = 1.0,
 ) -> dict:
     """Guarantee credit for a batch of claimant-years, one entity each.
 
@@ -816,7 +850,10 @@ def pension_credit_screen(
     on them (reg 17(10)). ``capital`` is the capital reg 15(6) deems to
     yield income: savings such as ISAs and GIAs, not pension pots (Sch V
     para 22). Actual income from that capital is disregarded (Sch IV para
-    18), so it must not be in ``weekly_income``.
+    18), so it must not be in ``weekly_income``. ``guarantee_growth`` is how much
+    higher the minimum guarantee stands in each claimant-year than in ``year``:
+    it is uprated by the same rule as the State Pension (Social Security
+    Administration Act 1992 s.150A(1)(d)). The amounts in reg 15(6) are not.
 
     Evaluates, through the rules engine: reg 6 (single claimant's standard
     minimum guarantee), reg 15(6) (deemed weekly income from capital) and
@@ -856,8 +893,17 @@ def pension_credit_screen(
     s2 = _execute(
         "spca_s2",
         year=year,
-        per_entity_inputs={"claimant_income": (weekly_income + tariff) * 52.0},
-        shared_inputs=s2_inputs,
+        per_entity_inputs={
+            "claimant_income": (weekly_income + tariff) * 52.0,
+            "standard_minimum_guarantee": np.broadcast_to(
+                weekly_guarantee * 52.0 * guarantee_growth, weekly_income.shape
+            ),
+        },
+        shared_inputs={
+            name: value
+            for name, value in s2_inputs.items()
+            if name != "standard_minimum_guarantee"
+        },
         outputs=["guarantee_credit"],
     )
 

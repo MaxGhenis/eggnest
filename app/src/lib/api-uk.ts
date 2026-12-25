@@ -20,8 +20,14 @@ export interface UKSimulationInput {
   gia_balance: number;
   annual_spending: number;
   spending_mode?: "real" | "nominal";
+  /** In today's money. The API raises it with prices each year. */
   state_pension_annual?: number;
+  /** Left out, the API pays it from the person's State Pension age. */
   state_pension_start_age?: number;
+  /** Another pension already in payment, before tax, a year. */
+  other_pension_income?: number;
+  /** Whether it rises with prices. Left out, it does. */
+  other_pension_rises?: boolean;
   employment_income?: number;
   retirement_age?: number;
   return_source?: UKReturnSource;
@@ -51,8 +57,8 @@ export interface UKYearBreakdown {
   /** Net income plus gross account withdrawals, less cash_set_aside and plus
    *  cash_used. */
   total_income: number;
-  /** Employment income, State Pension and GIA dividends less income tax and
-   *  employee NI (including the tax on SIPP draws). Benefits are not added. */
+  /** Employment income, pensions in payment and GIA dividends less income tax
+   *  and employee NI (including the tax on SIPP draws). Benefits are not added. */
   net_income?: number;
   withdrawal: number;
   /** Pension and ISA contributions paid out of earnings. */
@@ -77,6 +83,8 @@ export interface UKYearBreakdown {
   portfolio_return: number;
   effective_tax_rate: number;
   state_pension: number;
+  /** Absent from an API that can't take one. */
+  other_pension_income?: number;
   employment_income: number;
   sipp_withdrawal: number;
   /** Taxable portion of the SIPP draw (gross minus tax-free cash). */
@@ -141,6 +149,8 @@ export interface UKSimulationResult {
    *  ten simulated years. */
   prob_10_year_failure: number;
   pension_credit?: UKPensionCreditScreen | null;
+  /** What the run leaves out or assumes, from the envelope around it. */
+  caveats?: string[];
 }
 
 interface UKCoreScenario {
@@ -159,6 +169,7 @@ interface UKCoreResult {
   outputs: {
     uk_simulation_result: UKSimulationResult;
   };
+  caveats?: string[];
 }
 
 function buildUKRetirementScenario(input: UKSimulationInput): UKCoreScenario {
@@ -182,5 +193,5 @@ export async function runUKSimulation(
     signal,
     timeoutMs: LONG_TIMEOUT_MS,
   });
-  return coreResult.outputs.uk_simulation_result;
+  return { ...coreResult.outputs.uk_simulation_result, caveats: coreResult.caveats };
 }

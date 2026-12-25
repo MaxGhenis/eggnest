@@ -18,6 +18,8 @@ import {
   sippGapHint,
   summarizeUKOutcome,
 } from "../../lib/uk-outcome";
+import { contributionLimitNote } from "../../lib/uk-contributions";
+import { claimAgeHint, formatAge, statePensionAge } from "../../lib/uk-state-pension";
 
 const Plot = dynamic(() => import("react-plotly.js"), { ssr: false });
 
@@ -31,8 +33,8 @@ const DEFAULT_INPUT: UKSimulationInput = {
   gia_balance: 50000,
   annual_spending: 30000,
   spending_mode: "real",
+  // No state_pension_start_age: the API then pays it from State Pension age.
   state_pension_annual: 12547.6,
-  state_pension_start_age: 67,
   employment_income: 0,
   retirement_age: 67,
   return_source: "historical_block_bootstrap",
@@ -52,6 +54,9 @@ const DEFAULT_INPUT: UKSimulationInput = {
   include_mortality: true,
 };
 
+/** The most the API takes. */
+const LATEST_RETIREMENT_AGE = 80;
+
 const EARNINGS_MODEL_OPTIONS: {
   value: NonNullable<UKSimulationInput["earnings_model"]>;
   label: string;
@@ -60,6 +65,11 @@ const EARNINGS_MODEL_OPTIONS: {
   { value: "flat", label: "Flat", detail: "Constant until retirement" },
   { value: "deterministic", label: "Age-wage hump", detail: "UK profile, peaks ~52" },
   { value: "stochastic", label: "Stochastic", detail: "Hump + permanent + transitory shocks (UK calibration)" },
+];
+
+const OTHER_PENSION_OPTIONS: { value: "rises" | "level"; label: string; detail: string }[] = [
+  { value: "rises", label: "Rises with prices", detail: "Goes up each year as prices do" },
+  { value: "level", label: "Stays the same", detail: "Pays the same cash amount every year" },
 ];
 
 const RETURN_SOURCE_OPTIONS: {
@@ -168,6 +178,15 @@ export default function UKSimulatorPage() {
   const totalPortfolio = input.isa_balance + input.sipp_balance + input.gia_balance;
   const withdrawalRate = totalPortfolio > 0 ? (input.annual_spending / totalPortfolio) * 100 : 0;
 
+  const canDelayPension =
+    (input.state_pension_annual ?? 0) > 0 &&
+    input.current_age < 70 &&
+    (input.state_pension_start_age ?? 0) < 70;
+  const retirementAge = input.retirement_age ?? 67;
+  const canRetireLater =
+    (input.employment_income ?? 0) > 0 &&
+    input.current_age < retirementAge &&
+    retirementAge + 2 <= LATEST_RETIREMENT_AGE;
   const probes: ScenarioProbe[] = useMemo(
     () => [
       {
@@ -178,16 +197,14 @@ export default function UKSimulatorPage() {
         label: "Spend 10% more",
         delta: { annual_spending: Math.round(input.annual_spending * 1.1) },
       },
-      {
-        label: "Delay State Pension to 70",
-        delta: { state_pension_start_age: 70 },
-      },
-      {
-        label: "Retire 2 years later",
-        delta: { current_age: input.current_age + 2 },
-      },
+      ...(canDelayPension
+        ? [{ label: "Delay State Pension to 70", delta: { state_pension_start_age: 70 } }]
+        : []),
+      ...(canRetireLater
+        ? [{ label: "Retire 2 years later", delta: { retirement_age: retirementAge + 2 } }]
+        : []),
     ],
-    [input.annual_spending, input.current_age],
+    [input.annual_spending, canDelayPension, canRetireLater, retirementAge],
   );
 
   return (
@@ -286,8 +303,28 @@ export default function UKSimulatorPage() {
             updateField={updateField}
             totalPortfolio={totalPortfolio}
             withdrawalRate={withdrawalRate}
+            // An older API would ignore the field without saying so.
+            takesOtherPension={
+              result?.year_breakdown?.[0]?.other_pension_income !== undefined
+            }
           />
         </div>
+
+        {result?.caveats && result.caveats.length > 0 && (
+          <section
+            aria-labelledby="limits-heading"
+            className="section-card order-3 min-w-0 lg:col-start-2"
+          >
+            <h2 id="limits-heading" className="text-lg font-semibold">
+              What we leave out
+            </h2>
+            <ul className="mt-3 max-w-[70ch] list-disc space-y-2 pl-5 text-sm leading-relaxed text-[var(--color-text-muted)]">
+              {result.caveats.map((caveat) => (
+                <li key={caveat}>{caveat}</li>
+              ))}
+            </ul>
+          </section>
+        )}
       </main>
     </div>
   );
@@ -302,14 +339,22 @@ function InputsPanel({
   updateField,
   totalPortfolio,
   withdrawalRate,
+  takesOtherPension,
 }: {
   input: UKSimulationInput;
   updateField: <K extends keyof UKSimulationInput>(key: K, value: UKSimulationInput[K]) => void;
   totalPortfolio: number;
   withdrawalRate: number;
+  takesOtherPension: boolean;
 }) {
   const employmentIncome = input.employment_income ?? 0;
+  const limitNote = contributionLimitNote(
+    employmentIncome,
+    input.savings_rate ?? 0.08,
+    input.sipp_contribution_share ?? 1.0,
+  );
   const [today] = useState(() => new Date());
+  const pensionAge = statePensionAge(input.current_age, today);
   return (
     <div className="space-y-5">
       <Section title="You">
@@ -374,6 +419,12 @@ function InputsPanel({
           max={2_000_000}
           format={formatGBP}
         />
+        {input.sipp_balance > 0 && (
+          <p className="-mt-1 text-[0.7rem] text-[var(--color-text-light)]">
+            We treat it as untouched, so a quarter of each withdrawal is tax free. If you’ve
+            already taken tax-free cash from it, you’d pay more tax than we show.
+          </p>
+        )}
         <LogRangeField
           label="General investment account"
           hint="Taxable outside wrappers"
@@ -465,22 +516,47 @@ function InputsPanel({
         )}
         <RangeField
           label="State Pension (annual)"
-          hint="Full new 2026/27 = £12,548 (£241.30/week)"
+          hint="In today’s money. It then rises with prices. The full new State Pension is £12,548 in 2026/27 (£241.30/week)"
           value={input.state_pension_annual ?? 0}
           onChange={(v) => updateField("state_pension_annual", v)}
           min={0}
-          max={15_000}
+          max={25_000}
           step={100}
           format={formatGBP}
         />
         <RangeField
           label="State Pension claim age"
-          value={input.state_pension_start_age ?? 67}
-          onChange={(v) => updateField("state_pension_start_age", v)}
-          min={55}
+          hint={claimAgeHint(input.current_age, input.state_pension_start_age, pensionAge)}
+          value={Math.max(input.state_pension_start_age ?? 0, pensionAge.years)}
+          onChange={(v) =>
+            // The lowest age means State Pension age itself, months and all.
+            updateField("state_pension_start_age", v > pensionAge.years ? v : undefined)
+          }
+          min={pensionAge.years}
           max={75}
-          format={(v) => String(v)}
+          format={(v) => (v > pensionAge.years ? String(v) : formatAge(pensionAge))}
         />
+        {takesOtherPension && (
+          <>
+            <RangeField
+              label="Other pensions already in payment (annual)"
+              hint="Before tax, such as a final salary pension or an annuity"
+              value={input.other_pension_income ?? 0}
+              onChange={(v) => updateField("other_pension_income", v)}
+              min={0}
+              max={100_000}
+              step={500}
+              format={formatGBP}
+            />
+            {(input.other_pension_income ?? 0) > 0 && (
+              <OptionToggle
+                options={OTHER_PENSION_OPTIONS}
+                value={(input.other_pension_rises ?? true) ? "rises" : "level"}
+                onChange={(v) => updateField("other_pension_rises", v === "rises")}
+              />
+            )}
+          </>
+        )}
       </Section>
 
       {input.current_age < (input.retirement_age ?? 67) && (
@@ -500,7 +576,7 @@ function InputsPanel({
             value={input.retirement_age ?? 67}
             onChange={(v) => updateField("retirement_age", v)}
             min={input.current_age + 1}
-            max={80}
+            max={LATEST_RETIREMENT_AGE}
             format={(v) => String(v)}
           />
           <OptionToggle
@@ -512,7 +588,7 @@ function InputsPanel({
           />
           <RangeField
             label="Savings rate"
-            hint="Fraction of gross earnings saved each year (auto-enrolment = 8%)"
+            hint="What you save from your own pay. Leave out what your employer pays in. We don’t add that, or tax relief"
             value={Math.round((input.savings_rate ?? 0.08) * 100)}
             onChange={(v) => updateField("savings_rate", v / 100)}
             min={0}
@@ -530,6 +606,11 @@ function InputsPanel({
             step={5}
             format={(v) => `${v}% SIPP / ${100 - v}% ISA`}
           />
+          {limitNote && (
+            <p role="note" className="text-xs leading-relaxed text-[var(--color-warning-text)]">
+              {limitNote}
+            </p>
+          )}
         </Section>
       )}
     </div>
