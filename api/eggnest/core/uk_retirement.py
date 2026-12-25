@@ -247,47 +247,77 @@ def _sources(
 
 
 def _caveats(inputs: UKSimulationInput, *, axiom_tax: bool = False) -> list[str]:
+    """What this result leaves out or assumes, for these inputs where it can be.
+    The simulator page shows them as they are."""
+    works = inputs.employment_income > 0 and inputs.current_age < inputs.retirement_age
+    saves = works and inputs.savings_rate > 0
+    has_pot = inputs.sipp_balance > 0 or (saves and inputs.sipp_contribution_share > 0)
     caveats = [
-        "Educational calculator output only; not financial, tax, or legal advice.",
-        "Single-person UK simulator; couples, annuities, and means-tested benefits are not yet modeled.",
-        (
-            "Future tax years beyond the encoded rulespec-uk parameter versions use the latest encoded version, with every limit raised by each path's prices after 2030/31."
-            if axiom_tax
-            else "Income tax limits follow the law to 2030/31. National Insurance limits follow the law for 2026/27 and the announced freeze to April 2031. After that the Personal Allowance and the basic rate limit rise with each path's prices, as Income Tax Act 2007 ss.21 and 57 have them do, and so do the National Insurance limits, as announced. The £100,000 at which the allowance starts to go stays where it is."
-        ),
-        "Net income is income less income tax and employee National Insurance; benefits such as Pension Credit and Universal Credit are not added.",
-        "The amounts you enter are in today's money, and the first year uses them as they are. The State Pension then rises each year with that path's prices, and never falls. The law makes it rise by at least the growth in average earnings (Social Security Administration Act 1992 s.150A), and government policy is the highest of earnings, prices and 2.5% to April 2029, and a rule tied to earnings over several years after that. The simulator has no earnings series, so it can understate the pension.",
-        "Nobody gets the State Pension before their State Pension age. Claiming it later adds one-ninth of 1% for each week of the wait, once that comes to 1% (Pensions Act 2014 s.17; SI 2015/173 regs 10 and 12). Those rules cover people who reached State Pension age from 6 April 2016. A pension claimed before today is taken to be the amount entered.",
-        "Earnings follow the chosen earnings model in cash terms, and do not rise with prices.",
-        "GIA sales are modeled without Capital Gains Tax, and pension contributions without tax relief.",
-        "The income tax cut announced for people over State Pension age in 2027/28 to 2029/30, the Pension Tax Allowance, is not yet law and is left out. In 2027/28 it would save up to £94 a year for someone with an income between £12,570 and £13,319.",
-        "State Pension age follows Pensions Act 1995 Sch 4 for a birth date one current_age before the run date; employee National Insurance stops on earnings after it.",
-        "SIPP money cannot be drawn before the minimum pension age: 55, and 57 from 6 April 2028 (Finance Act 2004 s.279(1)). Each year's draw leaves on the birthday that starts it, taking the birthday to be the run date, so anyone who turns 55 from 6 April 2028 waits until 57, and anyone who turns 55 before that day and 56 from it draws at 55, not at 56, and again from 57, because each draw is modeled as a new lump sum (Sch 29 para 4A(1)(c)); drawdown started before the rise is not modeled. That person draws enough at 55 to cover what the year at 56 will lack, knowing that year's prices, pay and returns, and holds it as cash without interest. Spending the locked SIPP could have covered counts as unmet (sipp_locked_shortfall_rate).",
-        "The minimum pension age here leaves out protected pension ages (Finance Act 2004 Sch 36 paras 21-23ZC), ill health (s.165 pension rule 1), and armed forces, police and fire service schemes, where it stays 55 (s.279(1), (4)).",
+        "We give educational estimates, not financial, tax or legal advice.",
+        "We cover one person, not couples, and leave out buying an annuity. We never add benefits, such as Pension Credit or Universal Credit, to what you can spend.",
+        "The amounts you enter are in today’s money, and the first year uses them as they are. The State Pension then rises each year with that path’s prices, and never falls. The law makes it rise by at least the growth in average earnings (Social Security Administration Act 1992 s.150A). Government policy is the highest of earnings, prices and 2.5% up to April 2029. From April 2030 it is the highest of prices, 2.5% and what keeps the pension’s value against earnings where it was in April 2029. We have no figures for earnings, so your pension could rise faster than we show.",
+        "We take today as your birthday to work out your State Pension age (Pensions Act 1995 Sch 4), and pay no State Pension before it. Claiming later adds one-ninth of 1% for each week you wait, once that comes to 1% (Pensions Act 2014 s.17; SI 2015/173 regs 10 and 12). That rule covers people who reached State Pension age from 6 April 2016. If you claimed before today, we take the amount you enter as what you’re paid.",
     ]
+    if inputs.other_pension_income > 0:
+        caveats.append(
+            "We pay your other pensions for life from today, and raise them with prices each year. If your scheme caps its rises, yours will grow more slowly."
+            if inputs.other_pension_rises
+            else "We pay your other pensions for life from today, at the same amount in cash terms each year."
+        )
+    if works:
+        caveats.append(
+            "Your pay follows the earnings model you pick, in cash terms, and doesn’t rise with prices. National Insurance stops when you reach State Pension age."
+        )
+    if saves:
+        caveats.append(
+            "What you save comes out of your own pay. We add no tax relief on pension contributions, and nothing from your employer."
+        )
+        caveats.append(
+            "We don’t cap what you pay in. Pension saving of more than £60,000 a year can bear a tax charge, as can more than £10,000 a year once you’ve drawn flexibly from a pot. You can put £20,000 a year into ISAs. Those are the 2026/27 limits."
+        )
+    if has_pot:
+        caveats.append(
+            f"We treat your pension pot as untouched. A quarter of each withdrawal is tax free, up to £{LSA_CAP:,.0f} in all (the Lump Sum Allowance). If you’ve already taken tax-free cash from it, more of each withdrawal is taxable, and you’d pay more tax than we show (Finance Act 2004 Sch 29 para 4A(1)(f))."
+        )
+    if has_pot and inputs.current_age < LATER_MINIMUM_PENSION_AGE:
+        caveats.append(
+            "You can’t draw your pension pot before the minimum pension age: 55, and 57 from 6 April 2028 (Finance Act 2004 s.279(1)). We take each year’s draw on your birthday, and today as your birthday. So if you turn 55 on or after 6 April 2028, you wait until 57. If you turn 55 before that day and 56 on or after it, you draw at 55, not at 56, and again from 57, because we treat each draw as a new lump sum (Sch 29 para 4A(1)(c)) and leave out drawdown started before the rise. The model then draws enough at 55 to cover what the year at 56 will lack, knowing that year’s prices, pay and returns, and holds it as cash without interest. Spending that a locked pot could have covered counts as unmet."
+        )
+        caveats.append(
+            "We leave out protected pension ages (Finance Act 2004 Sch 36 paras 21-23ZC), ill health (s.165 pension rule 1), and armed forces, police and fire service schemes, where the minimum stays 55 (s.279(1), (4))."
+        )
+    historical = inputs.return_source.startswith("historical")
+    if inputs.gia_balance > 0:
+        caveats.append(
+            "We leave out Capital Gains Tax on selling investments outside ISAs."
+        )
+        if historical and inputs.equity_weight < 1:
+            caveats.append(
+                "Interest on gilts in your general investment account goes untaxed. Our gilt returns don’t split interest from price changes, so we count all of the return as price growth. By law the interest is taxable savings income (Income Tax (Trading and Other Income) Act 2005 s.369). If yours is more than your savings allowance, you’d pay more tax than we show."
+            )
     caveats.append(
-        "pension_credit, when present, is a guarantee credit screen (State Pension Credit Act 2002 s.2; SI 2002/1792 regs 6 and 15(6)) of up to 500 simulated paths, not a benefits decision. It counts the State Pension from the qualifying age even when its claim is deferred (reg 18(1)). It raises today's minimum guarantee with each path's prices, because the law uprates it as it does the State Pension (Social Security Administration Act 1992 s.150A(1)(d)), and gives the credit in today's money. A pension pot counts as the income of the annuity it could buy, less what is drawn from it (reg 18(2)-(3); DWP's Decision Makers' Guide para 85460), at the Government Actuary's Department rate for the person's age and a 15-year gilt yield of 5.25%. Each year is valued as if the claim were made then, though DWP can keep an earlier value for a pot nobody has touched. It omits savings credit and housing costs, and is never added to spendable income."
+        "Future tax years beyond the encoded rulespec-uk parameter versions use the latest encoded version, with every limit raised by each path’s prices after 2030/31."
+        if axiom_tax
+        else "Income tax limits follow the law to 2030/31. National Insurance limits follow the law for 2026/27 and the announced freeze to April 2031. After that the Personal Allowance and the basic rate limit rise with each path’s prices, as Income Tax Act 2007 ss.21 and 57 have them do, and so do the National Insurance limits, as announced. The £100,000 at which the allowance starts to go stays where it is."
     )
     if inputs.region == "Scotland":
         caveats.append(
             "This tax engine has no Scottish bands, so income tax here is what someone in England would pay."
             if axiom_tax
-            else "Scottish income tax bands for 2027/28 are the ones the Scottish Government proposed on 3 December 2026, which the Scottish Parliament has not voted on. Nobody has set later years' bands, so those years keep the same ones to 2030/31 and then raise them with prices."
+            else "Scottish income tax bands for 2027/28 are the ones the Scottish Government proposed on 3 December 2026, which the Scottish Parliament has not voted on. Nobody has set later years’ bands, so those years keep the same ones to 2030/31 and then raise them with prices."
         )
-    if (
-        inputs.return_source.startswith("historical")
-        and inputs.gia_balance > 0
-        and inputs.equity_weight < 1
-    ):
-        caveats.append(
-            "Interest on gilts in the general investment account goes untaxed. The gilt returns here do not split interest from price changes, so all of the return counts as price growth. By law the interest is taxable savings income (Income Tax (Trading and Other Income) Act 2005 s.369), so someone whose gilts pay more than their savings allowance would owe more tax than shown."
-        )
+    caveats.append(
+        "We leave out the income tax cut announced for people over State Pension age in 2027/28 to 2029/30, the Pension Tax Allowance, which isn’t law yet. In 2027/28 it would save up to £94 a year for someone with an income between £12,570 and £13,319."
+    )
+    caveats.append(
+        "The Pension Credit check, when we show one, is a screen of up to 500 simulated paths for guarantee credit (State Pension Credit Act 2002 s.2; SI 2002/1792 regs 6, 15(6) and 18), not a benefits decision. It counts your State Pension from the qualifying age even if you put off claiming it (reg 18(1)). It counts a pension pot as the income of the annuity it could buy, less what you draw (reg 18(2)-(3); DWP’s Decision Makers’ Guide para 85460), at the Government Actuary’s Department rate for your age and a 15-year gilt yield of 5.25%. It values each year as if you claimed then, though DWP can keep an earlier value for a pot nobody has touched. It raises today’s minimum guarantee with prices, because the law uprates it as it does the State Pension (Social Security Administration Act 1992 s.150A(1)(d)), and gives the credit in today’s money. It leaves out savings credit and housing costs."
+    )
     if inputs.include_mortality:
         caveats.append(
-            "success_rate is mortality-adjusted: a path succeeds if spending is met in every simulated year the person is alive."
+            "On each path, only the years you’re alive count towards whether your spending is covered."
         )
-    if inputs.return_source.startswith("historical"):
+    if historical:
         caveats.append(
-            "Historical return paths use available UK historical market data and do not forecast structural regime changes."
+            "Our returns reuse UK market history from 1871 to 2020. The future can differ from all of it."
         )
     return caveats
