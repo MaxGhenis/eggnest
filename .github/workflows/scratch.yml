@@ -1,0 +1,30 @@
+name: Scratch run
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        req: ["third-review--words-tests-2"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Install
+        working-directory: req/${{ matrix.req }}/src/api
+        run: uv sync --frozen --all-extras --python 3.14
+      - name: Run
+        working-directory: req/${{ matrix.req }}/src
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/out"; export OUT="$GITHUB_WORKSPACE/out" RUN="$GITHUB_WORKSPACE/req/${{ matrix.req }}/run" PATH="$PWD/api/.venv/bin:$PATH" PYTHONPATH="$PWD/api"
+          set +e; timeout 3300 bash "$RUN/run.sh" > "$OUT/log.txt" 2>&1; echo $? > "$OUT/EXIT"; tail -c 3000 "$OUT/log.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.req }}
+          path: out
+          retention-days: 3
