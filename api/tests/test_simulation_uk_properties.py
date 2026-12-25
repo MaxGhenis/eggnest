@@ -110,6 +110,8 @@ def uk_inputs(draw, max_years: int = 25) -> UKSimulationInput:
         spending_mode=draw(st.sampled_from(["real", "nominal"])),
         state_pension_annual=draw(pounds(15_000.0)),
         state_pension_start_age=draw(st.integers(min_value=60, max_value=75)),
+        other_pension_income=draw(pounds(30_000.0)),
+        other_pension_rises=draw(st.booleans()),
         employment_income=draw(pounds(200_000.0)),
         retirement_age=draw(st.integers(min_value=30, max_value=80)),
         earnings_model=draw(st.sampled_from(["flat", "deterministic", "stochastic"])),
@@ -286,7 +288,11 @@ def test_spending_identity_holds_every_year(run):
         # Net income is income less the tax the engine reported.
         assert _close(
             f.net_income,
-            f.employment_income + f.state_pension + f.gia_dividends - f.total_tax,
+            f.employment_income
+            + f.state_pension
+            + f.other_pension
+            + f.gia_dividends
+            - f.total_tax,
         )
         # Unmet spending means the accessible accounts were emptied.
         gia_left = f.gia_start - f.withdrawal_gia

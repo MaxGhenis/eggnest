@@ -10,7 +10,8 @@ Each simulated year, per path:
 1. Pension and ISA contributions (``savings_rate`` of gross earnings) move
    from pay into the SIPP and ISA.
 2. Income tax and employee NI are computed on employment income, State
-   Pension, GIA dividends and the taxable part of any SIPP draw.
+   Pension, any other pension in payment, GIA dividends and the taxable part of
+   any SIPP draw.
 3. Any shortfall between that net income (less contributions) and the
    spending target is withdrawn from the GIA, then the ISA, then (from
    Minimum Pension Age) the SIPP. SIPP draws are sized against the actual tax
@@ -143,8 +144,8 @@ class UKYearFlows:
             == spending_target
 
     where ``withdrawals`` is the gross total taken from all three accounts,
-    ``net_income`` is employment income, State Pension and GIA dividends less
-    all income tax and employee NI (including the tax on SIPP draws), and
+    ``net_income`` is employment income, pensions in payment and GIA dividends
+    less all income tax and employee NI (including the tax on SIPP draws), and
     ``excess_income`` is income above the spending target and contributions
     that is not GIA dividends. Excess income is treated as spent, matching
     the US simulator. ``cash_set_aside`` is SIPP money drawn, and taxed, at 55
@@ -163,6 +164,7 @@ class UKYearFlows:
     # A year of the State Pension the person has, or could have by claiming when
     # the year starts, whether or not they are old enough yet.
     state_pension_claimable: np.ndarray
+    other_pension: np.ndarray
     gia_dividends: np.ndarray
     gia_start: np.ndarray
     isa_start: np.ndarray
@@ -326,6 +328,7 @@ class _YearTax:
     year: int
     region: str
     state_pension: np.ndarray
+    other_pension: np.ndarray
     dividends: np.ndarray
     employment: np.ndarray
     birth_date: date | None = None
@@ -340,7 +343,7 @@ class _YearTax:
                 age=self.age,
                 year=self.year,
                 state_pension=self.state_pension[sel],
-                private_pension_income=taxable_sipp,
+                private_pension_income=self.other_pension[sel] + taxable_sipp,
                 savings_interest=np.zeros(len(taxable_sipp)),
                 dividend_income=self.dividends[sel],
                 employment_income=self.employment[sel],
@@ -371,6 +374,7 @@ class _YearBudget:
     employment: np.ndarray
     state_pension: np.ndarray
     state_pension_claimable: np.ndarray
+    other_pension: np.ndarray
     gia_dividends: np.ndarray
     contributions: np.ndarray  # SIPP and ISA together
     contribution_sipp: np.ndarray
@@ -383,7 +387,12 @@ class _YearBudget:
 
     @property
     def non_wrapper_income(self) -> np.ndarray:
-        return self.employment + self.state_pension + self.gia_dividends
+        return (
+            self.employment
+            + self.state_pension
+            + self.other_pension
+            + self.gia_dividends
+        )
 
     @property
     def cash_gap(self) -> np.ndarray:
@@ -637,6 +646,9 @@ def _iterate_years(
         state_pension_claimable = uprating[:, year_idx] * state_pension_rate(
             min(claim_date, max(year_start, pension_age_date))
         )
+        other_pension = inputs.other_pension_income * (
+            uprating[:, year_idx] if inputs.other_pension_rises else np.ones(n_sims)
+        )
         # GIA dividends are paid out as taxable cash on the opening balance.
         gia_dividends = gia * div_yield[:, year_idx]
         # Contributions: savings_rate of gross pay goes into the SIPP and
@@ -650,6 +662,7 @@ def _iterate_years(
             year=year,
             region=inputs.region,
             state_pension=state_pension,
+            other_pension=other_pension,
             dividends=gia_dividends,
             employment=employment,
             birth_date=birth_date,
@@ -664,6 +677,7 @@ def _iterate_years(
             employment=employment,
             state_pension=state_pension,
             state_pension_claimable=state_pension_claimable,
+            other_pension=other_pension,
             gia_dividends=gia_dividends,
             contributions=contributions,
             contribution_sipp=contributions * inputs.sipp_contribution_share,
@@ -805,6 +819,7 @@ def _iterate_years(
             employment_income=budget.employment,
             state_pension=budget.state_pension,
             state_pension_claimable=budget.state_pension_claimable,
+            other_pension=budget.other_pension,
             gia_dividends=gia_dividends,
             gia_start=gia_start,
             isa_start=isa_start,
@@ -868,6 +883,7 @@ def _iterate_years(
                 )
             ),
             state_pension=float(np.median(budget.state_pension)),
+            other_pension_income=float(np.median(budget.other_pension)),
             employment_income=float(np.median(budget.employment)),
             sipp_withdrawal=float(np.median(sipp_draw)),
             sipp_taxable_withdrawal=float(np.median(sipp_draw - tax_free_cash)),
@@ -962,7 +978,7 @@ def _pension_credit_year(flows: UKYearFlows, sample: np.ndarray) -> _PensionCred
     Income (SPC Act 2002 ss.15-16; SI 2002/1792): State Pension in full,
     including a State Pension not yet claimed, which reg 18(1) treats as
     possessed once the person reaches the qualifying age (only those years
-    are screened); pension drawdown in full, tax-free cash included
+    are screened); any other pension, and pension drawdown, tax-free cash included
     (s.16(1)(f); DWP's DMG 85456 and 85476 count regular drawdown as
     income); the annuity the pot could buy, less that drawdown (reg 18(2)-(3);
     DMG 85460), as if the person claimed that year; earnings less
@@ -985,6 +1001,7 @@ def _pension_credit_year(flows: UKYearFlows, sample: np.ndarray) -> _PensionCred
     )
     counted = (
         np.maximum(flows.state_pension[sample], flows.state_pension_claimable[sample])
+        + flows.other_pension[sample]
         + np.maximum(flows.withdrawal_sipp[sample], annuity)
         + earnings
         - flows.total_tax[sample]

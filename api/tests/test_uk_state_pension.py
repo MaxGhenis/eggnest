@@ -409,3 +409,51 @@ class TestAPotInThePensionCreditCheck:
         prices(0.0)
         counted = self._counted(monkeypatch, isa_balance=50_000, annual_spending=15_000)
         assert counted == pytest.approx([10_000, 10_000])
+
+
+class TestAnotherPensionInPayment:
+    """£20,000 a year beside the full State Pension, with nothing else, at 70."""
+
+    def _run(self, **changes):
+        return _flows(
+            current_age=70,
+            max_age=71,
+            annual_spending=25_000,
+            other_pension_income=20_000,
+            **changes,
+        )
+
+    @pytest.mark.parametrize(
+        ("rises", "pension", "income_tax"),
+        [
+            # 20% of £33,361.29 - £12,570.
+            (True, 20_500, 4_158.26),
+            # 20% of £32,861.29 - £12,570.
+            (False, 20_000, 4_058.26),
+        ],
+    )
+    def test_it_is_taxed_income_that_can_rise(self, prices, rises, pension, income_tax):
+        first, second = self._run(other_pension_rises=rises)
+        # 20% of £32,547.60 - £12,570, and no National Insurance.
+        assert first.other_pension == pytest.approx(20_000)
+        assert first.total_tax == pytest.approx(3_995.52, abs=0.005)
+        assert first.net_income == pytest.approx(28_552.08, abs=0.005)
+        assert np.all(first.unmet_spending == 0)
+        assert second.other_pension == pytest.approx(pension)
+        assert second.total_tax == pytest.approx(income_tax, abs=0.005)
+
+    def test_the_year_table_shows_it(self, prices):
+        result = run_uk_simulation(
+            _inputs(current_age=70, max_age=71, other_pension_income=20_000),
+            today=IN_2026,
+        )
+        assert [year.other_pension_income for year in result.year_breakdown] == (
+            pytest.approx([20_000, 20_500])
+        )
+
+    def test_pension_credit_counts_it_in_full(self, prices, monkeypatch):
+        """State Pension Credit Act 2002 s.16(1)."""
+        counted = TestAPotInThePensionCreditCheck()._counted(
+            monkeypatch, other_pension_income=1_000, annual_spending=10_000
+        )
+        assert counted[0] == pytest.approx(11_000)

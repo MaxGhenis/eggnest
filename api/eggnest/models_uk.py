@@ -73,6 +73,21 @@ class UKSimulationInput(BaseModel):
             "the pension for life."
         ),
     )
+    other_pension_income: SimulatedAmount = Field(
+        default=0.0,
+        description=(
+            "Annual pension already in payment, before tax, apart from the State "
+            "Pension: a final salary pension or an annuity, say. It is paid from "
+            "the first year for life."
+        ),
+    )
+    other_pension_rises: bool = Field(
+        default=True,
+        description=(
+            "Whether other_pension_income rises with prices each year. If not, it "
+            "stays the same in cash terms."
+        ),
+    )
     employment_income: SimulatedAmount = Field(
         default=0.0,
         description=(
@@ -129,8 +144,9 @@ class UKSimulationInput(BaseModel):
         le=1.0,
         default=0.08,
         description=(
-            "Fraction of gross pre-retirement earnings saved each year "
-            "(auto-enrolment floor = 0.08)."
+            "Fraction of gross pre-retirement earnings that the person saves from "
+            "their own pay each year. Nothing is added for an employer's "
+            "contributions or tax relief."
         ),
     )
     sipp_contribution_share: float = Field(
@@ -138,8 +154,7 @@ class UKSimulationInput(BaseModel):
         le=1.0,
         default=1.0,
         description=(
-            "Share of annual savings routed to SIPP (rest → ISA). "
-            "1.0 = all pension (matches workplace auto-enrolment)."
+            "Share of annual savings routed to SIPP (rest → ISA). " "1.0 = all pension."
         ),
     )
 
@@ -196,8 +211,8 @@ class UKYearBreakdown(BaseModel):
     # Net income plus gross account withdrawals, less cash_set_aside and plus
     # cash_used: the cash available before contributions.
     total_income: float
-    # Employment income, State Pension and GIA dividends less income tax and
-    # employee NI (including tax on SIPP draws). Benefits are not modeled.
+    # Employment income, pensions in payment and GIA dividends less income tax
+    # and employee NI (including tax on SIPP draws). Benefits are not modeled.
     net_income: float = 0.0
     withdrawal: float
     # Pension and ISA contributions paid out of earnings.
@@ -223,6 +238,7 @@ class UKYearBreakdown(BaseModel):
     portfolio_return: float
     effective_tax_rate: float
     state_pension: float
+    other_pension_income: float = 0.0
     employment_income: float
     sipp_withdrawal: float
     # Taxable portion of the SIPP draw (gross minus tax-free cash); the
