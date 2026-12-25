@@ -405,6 +405,15 @@ class TestAPotInThePensionCreditCheck:
         # £85 x 20 is £1,700, and £88 x 18 is £1,584. Both are under the £2,000 drawn.
         assert counted == pytest.approx([12_000, 12_000], abs=1.0)
 
+    @pytest.mark.parametrize(("current_age", "max_age"), [(18, 25), (100, 120)])
+    def test_every_age_can_have_a_pot(self, prices, current_age, max_age):
+        """GAD's table runs from 23 to 85 or over, and the simulator from 18 to 120."""
+        result = run_uk_simulation(
+            _inputs(current_age=current_age, max_age=max_age, sipp_balance=1_000),
+            today=IN_2026,
+        )
+        assert len(result.year_breakdown) == max_age - current_age + 1
+
     def test_nobody_with_no_pot_is_affected(self, prices, monkeypatch):
         prices(0.0)
         counted = self._counted(monkeypatch, isa_balance=50_000, annual_spending=15_000)

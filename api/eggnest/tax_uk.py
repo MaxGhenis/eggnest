@@ -184,11 +184,22 @@ def gross_income(inputs: UKYearInputs) -> np.ndarray:
 
 
 @cache
+def _engine_income_tax(year: int) -> dict:
+    """The engine's own income tax parameters for a tax year it has."""
+    return Simulation(year=year).get_baseline_params()["income_tax"]
+
+
+@cache
+def _tax_years() -> dict:
+    return yaml.safe_load(_TAX_YEARS_PATH.read_text())
+
+
+@cache
 def _tax_year_figures(year: int) -> dict[str, dict]:
     """The cited figures for a tax year from data/uk_tax_years.yaml, by group and
     name. A figure whose first year is later is left out: the engine's stands."""
     figures: dict[str, dict] = {}
-    for group, entries_by_name in yaml.safe_load(_TAX_YEARS_PATH.read_text()).items():
+    for group, entries_by_name in _tax_years().items():
         for name, entries in entries_by_name.items():
             started = [entry for entry in entries if entry["from"] <= year]
             if started:
@@ -201,8 +212,7 @@ def _tax_year_figures(year: int) -> dict[str, dict]:
 def _income_tax_parameters(year: int) -> dict:
     """The income tax parameters for a tax year: the engine's, with the cited
     limits in place of its own."""
-    engine = Simulation(year=min(year, LATEST_PARAMETER_YEAR)).get_baseline_params()
-    params = dict(engine["income_tax"])
+    params = dict(_engine_income_tax(min(year, LATEST_PARAMETER_YEAR)))
     for name, value in _tax_year_figures(year).get("income_tax", {}).items():
         if name.endswith("_limits"):
             # A band starts where the one below it ends, and the first at £0.

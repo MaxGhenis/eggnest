@@ -996,8 +996,9 @@ def _pension_credit_year(flows: UKYearFlows, sample: np.ndarray) -> _PensionCred
         - _PENSION_CREDIT_EARNINGS_DISREGARD_WEEKLY * 52.0,
         0.0,
     )
+    # Years before the qualifying age aren't screened, and the table starts at 23.
     annuity = flows.sipp_start[sample] * (
-        gad_annuity_income_per_1000(flows.age, _GILT_YIELD_PERCENT) / 1_000.0
+        gad_annuity_income_per_1000(max(flows.age, 23), _GILT_YIELD_PERCENT) / 1_000.0
     )
     counted = (
         np.maximum(flows.state_pension[sample], flows.state_pension_claimable[sample])
