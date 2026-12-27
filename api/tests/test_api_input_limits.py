@@ -24,7 +24,8 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import TypeAdapter, ValidationError
 
-from eggnest.models import SimulationInput
+from eggnest.comparisons import SS_TIMING_COMPARISON
+from eggnest.models import SimulationInput, SSTimingInput
 from eggnest.models_uk import UKSimulationInput
 from eggnest.money import MAX_SIMULATED_AMOUNT, SimulatedAmount
 from eggnest.simulation import MonteCarloSimulator
@@ -234,6 +235,28 @@ def test_us_simulation_refuses_a_holding_it_cannot_work_with(path, balance):
 def test_comparisons_refuse_the_same(path, input_field, base, rest, field, value):
     body = {input_field: {**base, field: value}, **rest}
     _assert_refused(_post(path, body), field)
+
+
+@pytest.mark.parametrize("path", ["/compare-ss-timing", "/compare-ss-timing/jobs"])
+@pytest.mark.parametrize("benefit", [0, 0.005, 0.01, 10_001, math.nan])
+def test_a_refused_benefit_at_full_retirement_age_is_named(path, benefit):
+    """One cent at full retirement age is less than a cent at 62."""
+    body = {"base_input": US, "birth_year": 1960, "pia_monthly": benefit}
+    _assert_refused(_post(path, body), "pia_monthly")
+
+
+# Every full retirement age there is, from 65 to 67.
+@pytest.mark.parametrize("birth_year", [1900, *range(1937, 1961), 2010])
+@pytest.mark.parametrize("benefit", [0.02, 10_000])
+def test_an_accepted_benefit_can_be_claimed_at_every_age(birth_year, benefit):
+    comparison = SSTimingInput(
+        base_input=US, birth_year=birth_year, pia_monthly=benefit
+    )
+    for age, params in SS_TIMING_COMPARISON.options(comparison):
+        # As a submission does, before any worker starts.
+        claimed = SimulationInput.model_validate(params.model_dump())
+        assert claimed.social_security_start_age == age
+        assert claimed.social_security_monthly >= 0.01
 
 
 @pytest.mark.parametrize("payment", [math.inf, math.nan, 1e39, 1e-310, 0])

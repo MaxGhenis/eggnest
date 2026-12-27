@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo } from "react";
+import { useState, useCallback, useMemo } from "react";
 import {
   compareStates,
   compareSSTimings,
@@ -6,6 +6,7 @@ import {
   type SimulationInput,
   type SpouseInput,
   type AnnuityInput,
+  type ComparisonOptionStatus,
   type Holding,
   type StateComparisonResult,
   type SSTimingComparisonResult,
@@ -13,32 +14,48 @@ import {
 } from "../lib/api";
 import { NO_TAX_STATES } from "../lib/constants";
 import { buildFullParams } from "../lib/simulatorUtils";
+import { useComparisonRun, type ComparisonRunDetails } from "./useComparisonRun";
 import type { PortfolioMode, WithdrawalStrategy } from "./usePortfolio";
 
+const COMPARED_ALLOCATIONS = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0];
+
 export interface UseComparisonsReturn {
+  // Each result holds the rows finished so far while its comparison runs.
+
   // State comparison
   stateComparisonResult: StateComparisonResult | null;
+  stateComparisonOptions: ComparisonOptionStatus[];
+  stateComparisonError: string | null;
+  stateComparisonRun: ComparisonRunDetails;
   isComparingStates: boolean;
   selectedCompareStates: string[];
-  setSelectedCompareStates: React.Dispatch<React.SetStateAction<string[]>>;
-  setStateComparisonResult: React.Dispatch<React.SetStateAction<StateComparisonResult | null>>;
+  resetStateComparison: () => void;
+  /** Compares the states given, or the no-income-tax states. */
   handleCompareStates: (statesToCompare?: string[]) => Promise<void>;
   toggleCompareState: (state: string) => void;
 
   // SS timing comparison
   ssTimingResult: SSTimingComparisonResult | null;
+  ssTimingOptions: ComparisonOptionStatus[];
+  ssTimingError: string | null;
+  ssTimingRun: ComparisonRunDetails;
   isComparingSSTiming: boolean;
   birthYear: number;
   setBirthYear: React.Dispatch<React.SetStateAction<number>>;
   piaMonthly: number;
   setPiaMonthly: React.Dispatch<React.SetStateAction<number>>;
-  setSSTimingResult: React.Dispatch<React.SetStateAction<SSTimingComparisonResult | null>>;
+  resetSSTiming: () => void;
   handleCompareSSTimings: () => Promise<void>;
 
   // Allocation comparison
   allocationResult: AllocationComparisonResult | null;
+  allocationOptions: ComparisonOptionStatus[];
+  allocationError: string | null;
+  allocationRun: ComparisonRunDetails;
   isComparingAllocations: boolean;
-  setAllocationResult: React.Dispatch<React.SetStateAction<AllocationComparisonResult | null>>;
+  /** The portfolio is a list of accounts, each with its own fund, so a mix would change nothing. */
+  hasAccountList: boolean;
+  resetAllocations: () => void;
   handleCompareAllocations: () => Promise<void>;
 }
 
@@ -50,7 +67,6 @@ interface ComparisonDeps {
   holdings: Holding[];
   withdrawalStrategy: WithdrawalStrategy;
   result: unknown;
-  setError: (err: unknown) => void;
 }
 
 const resultIdentityTokens = new WeakMap<object, number>();
@@ -75,26 +91,15 @@ function getResultIdentityToken(result: unknown): string {
 }
 
 export function useComparisons(deps: ComparisonDeps): UseComparisonsReturn {
-  const { params, spouse, annuity, portfolioMode, holdings, withdrawalStrategy, result, setError } = deps;
+  const { params, spouse, annuity, portfolioMode, holdings, withdrawalStrategy, result } = deps;
 
-  // State comparison
-  const [stateComparisonResult, setStateComparisonResult] = useState<StateComparisonResult | null>(null);
-  const [stateComparisonFingerprint, setStateComparisonFingerprint] = useState<string | null>(null);
-  const [stateComparisonStates, setStateComparisonStates] = useState<string[] | null>(null);
-  const [isComparingStates, setIsComparingStates] = useState(false);
-  const [selectedCompareStates, setSelectedCompareStates] = useState<string[]>([]);
-
-  // SS timing comparison
-  const [ssTimingResult, setSSTimingResult] = useState<SSTimingComparisonResult | null>(null);
-  const [ssTimingFingerprint, setSSTimingFingerprint] = useState<string | null>(null);
-  const [isComparingSSTiming, setIsComparingSSTiming] = useState(false);
+  const [pickedStates, setPickedStates] = useState<string[]>([]);
+  // A state picked for an earlier plan can be this plan's own.
+  const selectedCompareStates = useMemo(
+    () => pickedStates.filter(s => s !== params.state), [pickedStates, params.state],
+  );
   const [birthYear, setBirthYear] = useState<number>(1960);
   const [piaMonthly, setPiaMonthly] = useState<number>(2000);
-
-  // Allocation comparison
-  const [allocationResult, setAllocationResult] = useState<AllocationComparisonResult | null>(null);
-  const [allocationFingerprint, setAllocationFingerprint] = useState<string | null>(null);
-  const [isComparingAllocations, setIsComparingAllocations] = useState(false);
 
   const getFullParams = useCallback(
     () => buildFullParams(params, params.has_spouse ? spouse : undefined, annuity, portfolioMode, holdings, withdrawalStrategy),
@@ -109,150 +114,79 @@ export function useComparisons(deps: ComparisonDeps): UseComparisonsReturn {
     [getFullParams, result],
   );
 
-  const getStateComparisonFingerprint = useCallback((states: string[]) => JSON.stringify({
-    base: baseComparisonFingerprint,
-    states,
-  }), [baseComparisonFingerprint]);
-
   const ssTimingComparisonFingerprint = useMemo(() => JSON.stringify({
     base: baseComparisonFingerprint,
     birthYear,
     piaMonthly,
   }), [baseComparisonFingerprint, birthYear, piaMonthly]);
 
-  const allocationComparisonFingerprint = useMemo(() => JSON.stringify({
-    base: baseComparisonFingerprint,
-    allocations: [0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
-  }), [baseComparisonFingerprint]);
+  const states = useComparisonRun<StateComparisonResult>(baseComparisonFingerprint);
+  const ssTiming = useComparisonRun<SSTimingComparisonResult>(ssTimingComparisonFingerprint);
+  const allocations = useComparisonRun<AllocationComparisonResult>(baseComparisonFingerprint);
 
-  useEffect(() => {
-    if (
-      stateComparisonResult &&
-      stateComparisonFingerprint !== getStateComparisonFingerprint(stateComparisonStates ?? [])
-    ) {
-      setStateComparisonResult(null);
-      setStateComparisonFingerprint(null);
-      setStateComparisonStates(null);
-    }
-  }, [stateComparisonResult, stateComparisonFingerprint, stateComparisonStates, getStateComparisonFingerprint]);
-
-  useEffect(() => {
-    if (ssTimingResult && ssTimingFingerprint !== ssTimingComparisonFingerprint) {
-      setSSTimingResult(null);
-      setSSTimingFingerprint(null);
-    }
-  }, [ssTimingResult, ssTimingFingerprint, ssTimingComparisonFingerprint]);
-
-  useEffect(() => {
-    if (allocationResult && allocationFingerprint !== allocationComparisonFingerprint) {
-      setAllocationResult(null);
-      setAllocationFingerprint(null);
-    }
-  }, [allocationResult, allocationFingerprint, allocationComparisonFingerprint]);
-
+  const { start: startStates } = states;
   const handleCompareStates = useCallback(async (statesToCompare?: string[]) => {
     if (!result) return;
 
-    setIsComparingStates(true);
-    setStateComparisonResult(null);
-    setStateComparisonFingerprint(null);
-    setStateComparisonStates(null);
+    const compared = statesToCompare ??
+      NO_TAX_STATES.filter(s => s !== params.state).slice(0, 5);
 
-    try {
-      const fullParams = getFullParams();
-
-      // Use provided states, selected states, or default to no-tax states
-      const states = statesToCompare ||
-        (selectedCompareStates.length > 0 ? selectedCompareStates :
-          NO_TAX_STATES.filter(s => s !== params.state).slice(0, 5));
-
-      const comparison = await compareStates(fullParams, states);
-      setStateComparisonFingerprint(getStateComparisonFingerprint(states));
-      setStateComparisonStates(states);
-      setStateComparisonResult(comparison);
-    } catch (err) {
-      setError(err);
-    } finally {
-      setIsComparingStates(false);
-    }
-  }, [result, params.state, selectedCompareStates, getFullParams, getStateComparisonFingerprint, setError]);
+    await startStates((options) => compareStates(getFullParams(), compared, options));
+  }, [result, params.state, getFullParams, startStates]);
 
   const toggleCompareState = useCallback((state: string) => {
-    setSelectedCompareStates(prev =>
-      prev.includes(state)
-        ? prev.filter(s => s !== state)
-        : prev.length < 5 ? [...prev, state] : prev
+    setPickedStates(
+      selectedCompareStates.includes(state)
+        ? selectedCompareStates.filter(s => s !== state)
+        : selectedCompareStates.length < 5 ? [...selectedCompareStates, state] : selectedCompareStates
     );
-  }, []);
+  }, [selectedCompareStates]);
 
+  const { start: startSSTiming } = ssTiming;
   const handleCompareSSTimings = useCallback(async () => {
     if (!result) return;
+    await startSSTiming((options) =>
+      compareSSTimings(getFullParams(), birthYear, piaMonthly, undefined, options));
+  }, [result, birthYear, piaMonthly, getFullParams, startSSTiming]);
 
-    setIsComparingSSTiming(true);
-    setSSTimingResult(null);
-    setSSTimingFingerprint(null);
-
-    try {
-      const fullParams = getFullParams();
-
-      const comparison = await compareSSTimings(
-        fullParams,
-        birthYear,
-        piaMonthly
-      );
-      setSSTimingFingerprint(ssTimingComparisonFingerprint);
-      setSSTimingResult(comparison);
-    } catch (err) {
-      setError(err);
-    } finally {
-      setIsComparingSSTiming(false);
-    }
-  }, [result, birthYear, piaMonthly, getFullParams, ssTimingComparisonFingerprint, setError]);
-
+  const { start: startAllocations } = allocations;
+  const hasAccountList = getFullParams().holdings !== undefined;
   const handleCompareAllocations = useCallback(async () => {
-    if (!result) return;
-
-    setIsComparingAllocations(true);
-    setAllocationResult(null);
-    setAllocationFingerprint(null);
-
-    try {
-      const fullParams = getFullParams();
-
-      const comparison = await compareAllocations(
-        fullParams,
-        [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
-      );
-      setAllocationFingerprint(allocationComparisonFingerprint);
-      setAllocationResult(comparison);
-    } catch (err) {
-      setError(err);
-    } finally {
-      setIsComparingAllocations(false);
-    }
-  }, [result, getFullParams, allocationComparisonFingerprint, setError]);
+    if (!result || hasAccountList) return;
+    await startAllocations((options) =>
+      compareAllocations(getFullParams(), COMPARED_ALLOCATIONS, options));
+  }, [result, hasAccountList, getFullParams, startAllocations]);
 
   return {
-    stateComparisonResult,
-    isComparingStates,
+    stateComparisonResult: states.result,
+    stateComparisonOptions: states.options,
+    stateComparisonError: states.error,
+    stateComparisonRun: states.details,
+    isComparingStates: states.isRunning,
     selectedCompareStates,
-    setSelectedCompareStates,
-    setStateComparisonResult,
+    resetStateComparison: states.reset,
     handleCompareStates,
     toggleCompareState,
 
-    ssTimingResult,
-    isComparingSSTiming,
+    ssTimingResult: ssTiming.result,
+    ssTimingOptions: ssTiming.options,
+    ssTimingError: ssTiming.error,
+    ssTimingRun: ssTiming.details,
+    isComparingSSTiming: ssTiming.isRunning,
     birthYear,
     setBirthYear,
     piaMonthly,
     setPiaMonthly,
-    setSSTimingResult,
+    resetSSTiming: ssTiming.reset,
     handleCompareSSTimings,
 
-    allocationResult,
-    isComparingAllocations,
-    setAllocationResult,
+    allocationResult: allocations.result,
+    allocationOptions: allocations.options,
+    allocationError: allocations.error,
+    allocationRun: allocations.details,
+    isComparingAllocations: allocations.isRunning,
+    hasAccountList,
+    resetAllocations: allocations.reset,
     handleCompareAllocations,
   };
 }
