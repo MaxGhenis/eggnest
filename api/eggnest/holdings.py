@@ -31,6 +31,7 @@ class HoldingState:
 
     account_type: str
     fund: str
+    opening_balance: float
     balance: np.ndarray  # (n_simulations,) current balance across all sims
     price_growth: np.ndarray  # (n_simulations, n_years) pre-generated returns
     div_yields: np.ndarray  # (n_simulations, n_years) pre-generated dividends
@@ -90,11 +91,17 @@ class HoldingsTracker:
                 HoldingState(
                     account_type=h.account_type,
                     fund=h.fund,
+                    opening_balance=h.balance,
                     balance=np.full(n_simulations, h.balance, dtype=float),
                     price_growth=price_growth,
                     div_yields=div_yields,
                 )
             )
+
+    def reset(self) -> None:
+        """Return every holding to its opening balance, keeping its returns."""
+        for h in self.holdings:
+            h.balance = np.full(self.n_simulations, h.opening_balance, dtype=float)
 
     @property
     def total_balance(self) -> np.ndarray:

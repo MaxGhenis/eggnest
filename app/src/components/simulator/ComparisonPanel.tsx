@@ -38,7 +38,7 @@ export function AnnuityComparison({ annuityResult, guaranteeYears }: AnnuityComp
         <div className="rounded-[var(--radius-md)] bg-[var(--color-gray-50)] p-4">
           <div className="text-xs font-medium text-[var(--color-text-light)] uppercase tracking-wider">Portfolio median total</div>
           <div className="mt-1 text-xl font-bold text-[var(--color-text)]">{formatCurrency(annuityResult.simulation_median_total_income)}</div>
-          <div className="mt-1 text-xs text-[var(--color-text-muted)]">Median total income from portfolio</div>
+          <div className="mt-1 text-xs text-[var(--color-text-muted)]">Median withdrawals after tax</div>
         </div>
         <div className="rounded-[var(--radius-md)] bg-[var(--color-primary-50)] p-4 border border-[var(--color-primary-200)]">
           <div className="text-xs font-medium text-[var(--color-text-light)] uppercase tracking-wider">Portfolio beats annuity</div>

@@ -392,6 +392,7 @@ export interface YearBreakdown {
   federal_tax: number;
   state_tax: number;
   total_tax: number;
+  /** Tax as a share of income plus withdrawals. */
   effective_tax_rate: number;
   net_income: number;
 }
@@ -413,7 +414,7 @@ export interface SimulationResult {
   median_depletion_year: number | null;
   total_withdrawn_median: number;
   total_taxes_median: number;
-  /** Median of each path's withdrawals minus its taxes. Absent from older APIs, null in results they saved. */
+  /** Median of each path's withdrawals after the tax paid out of them. Absent from older APIs, null in results they saved. */
   net_withdrawn_median?: number | null;
   percentile_paths: PercentileBands;
   year_breakdown: YearBreakdown[];

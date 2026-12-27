@@ -229,6 +229,7 @@ class SimulationResult(BaseModel):
     mean_final_value: float
     total_withdrawn_median: float
     total_taxes_median: float
+    net_withdrawn_median: float | None
     median_depletion_age: int | None
     percentile_paths: PercentilePaths
     yearly_breakdown: list[YearBreakdown]

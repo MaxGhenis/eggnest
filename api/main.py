@@ -309,8 +309,7 @@ def compare_annuity_endpoint(comparison: AnnuityComparison):
         annuity_monthly_payment=comparison.annuity_monthly_payment,
         annuity_guarantee_years=comparison.annuity_guarantee_years,
         n_years=n_years,
-        total_withdrawn=simulator._total_withdrawn,
-        total_taxes=simulator._total_taxes,
+        net_withdrawn=simulator._net_withdrawn,
     )
 
     return AnnuityComparisonResult(
