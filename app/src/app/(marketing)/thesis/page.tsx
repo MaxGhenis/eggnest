@@ -1143,7 +1143,7 @@ export default function ThesisPage() {
                         rel="noopener noreferrer"
                         className="mt-3 inline-block text-sm font-medium text-[var(--color-primary)] hover:underline"
                       >
-                        Visit {comp.name} &rarr;
+                        Visit {comp.name}{" "}&rarr;
                       </a>
                     )}
                   </div>

@@ -1,3 +1,5 @@
+import type { AnnuityComparisonResult } from "./simulatorUtils";
+
 export function normalizeApiUrl(url: string): string {
   return url.trim().replace(/\/+$/, "");
 }
@@ -393,8 +395,10 @@ export interface YearBreakdown {
   reinvested?: number;
   federal_tax: number;
   state_tax: number;
+  /** Payroll taxes on wages, part of total_tax. Null or absent in results from older APIs, whose totals left them out. */
+  payroll_tax?: number | null;
   total_tax: number;
-  /** Tax as a share of income plus withdrawals. */
+  /** Total tax, payroll tax included, as a share of income plus withdrawals. */
   effective_tax_rate: number;
   net_income: number;
 }
@@ -408,6 +412,8 @@ export interface PercentileBands {
 }
 
 export interface SimulationResult {
+  /** The return model this ran, which can differ from the one asked for. Absent from older APIs, null in results they saved. */
+  return_model?: string | null;
   success_rate: number;
   median_final_value: number;
   mean_final_value: number;
@@ -757,26 +763,15 @@ export async function getMortalityRates(
   );
 }
 
+/** Compare the plan's portfolio with its annuity. The plan says which annuity. */
 export async function compareAnnuity(
   simulationInput: SimulationInput,
-  annuityMonthlyPayment: number,
-  annuityGuaranteeYears: number,
   token?: string,
   signal?: AbortSignal
-): Promise<{
-  simulation_result: SimulationResult;
-  annuity_total_guaranteed: number;
-  probability_simulation_beats_annuity: number;
-  simulation_median_total_income: number;
-  comparison_summary: string;
-}> {
+): Promise<AnnuityComparisonResult> {
   return apiFetch("/compare-annuity", {
     method: "POST",
-    body: {
-      simulation_input: simulationInput,
-      annuity_monthly_payment: annuityMonthlyPayment,
-      annuity_guarantee_years: annuityGuaranteeYears,
-    },
+    body: { simulation_input: simulationInput },
     token,
     signal,
     timeoutMs: LONG_TIMEOUT_MS,

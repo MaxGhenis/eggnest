@@ -95,7 +95,7 @@ function chosenColumn(table: HTMLElement): Map<string, number> {
 const SHOWN = { ignore: "script, style, [role=status]" };
 
 const HEADLINE =
-  "Draw $30,000 from your traditional IRA in 2026 and you’ll have $51,474 to spend.";
+  "Draw $30,000 from your traditional IRA in 2026 and you’ll have $51,490 to spend.";
 const BANNER = /These figures describe an example person/;
 
 async function openPage() {
@@ -225,13 +225,13 @@ describe("USDrawdownPage", () => {
     expect(screen.getByText(BANNER)).toBeInTheDocument();
     expect(
       screen.getByText(
-        "You’d have $27,184 more to spend than if you drew nothing, after losing $291 of SNAP and paying $2,525 more in tax.",
+        "You’d have $27,199 more to spend than if you drew nothing, after losing $291 of SNAP and paying $2,510 more in tax.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Your next $1,000" })).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Draw another $1,000 and you keep $737: you pay $263 in tax. It also makes $850 more of your Social Security taxable.",
+        "Draw another $1,000 and you keep $738: you pay $262 in tax. It also makes $850 more of your Social Security taxable.",
       ),
     ).toBeInTheDocument();
   });
@@ -249,8 +249,8 @@ describe("USDrawdownPage", () => {
     expect(rowText(table, "SNAP")).toBe("$291$0");
     expect(rowText(table, "Federal income tax")).toBe("$0−$1,810");
     expect(rowText(table, "State income tax")).toBe("$0−$688");
-    expect(rowText(table, "Other taxes")).toBe("−$1−$28");
-    expect(rowText(table, "Money to spend")).toBe("$24,290$51,474");
+    expect(rowText(table, "Other taxes")).toBe("$0−$12");
+    expect(rowText(table, "Money to spend")).toBe("$24,291$51,490");
     expect(
       screen.getByText(
         "$220,000 stays in your traditional IRAs and 401(k)s after your draw, before any growth.",
@@ -284,7 +284,7 @@ describe("USDrawdownPage", () => {
     expect(screen.getByRole("heading", { name: "Medicare premiums in 2028" })).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Your 2028 premiums rise once it reaches $115,001, which a draw of about $94,601 would do, adding $1,273 a year.",
+        "Your 2028 premiums rise once it reaches $115,001, which a draw of about $94,601 would do, adding $1,272 a year.",
       ),
     ).toBeInTheDocument();
     expect(
@@ -548,7 +548,7 @@ describe("USDrawdownPage", () => {
   it("shows where a low-income household loses SNAP and CSFP food boxes but keeps its coverage", async () => {
     await openScenario(
       "low_income",
-      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,019 to spend.",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,040 to spend.",
     );
     expect(
       screen.getByText(
@@ -556,9 +556,9 @@ describe("USDrawdownPage", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Draw another $1,000 and you keep $922: you lose $78 of SNAP."),
+      screen.getByText("Draw another $1,000 and you keep $901: you lose $99 of SNAP."),
     ).toBeInTheDocument();
-    expect(rowText(ledger(), "SNAP")).toBe("$1,716$369");
+    expect(rowText(ledger(), "SNAP")).toBe("$1,737$390");
     expect(rowText(ledger(), "CSFP food boxes")).toBe("$651$651");
     // California calls Medicaid Medi-Cal.
     expect(rowText(coverage(), "Medi-Cal")).toBe("YesYes");
@@ -595,7 +595,7 @@ describe("USDrawdownPage", () => {
     });
     await openScenario(
       "low_income",
-      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,019 to spend.",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,040 to spend.",
     );
     expect(
       screen.getByText(
@@ -627,7 +627,7 @@ describe("USDrawdownPage", () => {
     });
     await openScenario(
       "low_income",
-      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,019 to spend.",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,040 to spend.",
     );
     for (const name of ["Medi-Cal", "Medicare Savings Program"]) {
       const heading = within(coverage()).getByRole("rowheader", { name });
@@ -647,7 +647,7 @@ describe("USDrawdownPage", () => {
     expect(caveats).toContain(note.caveat);
     await openScenario(
       "low_income",
-      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,019 to spend.",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,040 to spend.",
     );
     expect(document.body.textContent?.split(note.caveat)).toHaveLength(2);
     for (const caveat of caveats.filter((text) => text !== note.caveat)) {
@@ -657,12 +657,12 @@ describe("USDrawdownPage", () => {
 
   it("marks SNAP and money to spend when California's note reaches them", async () => {
     // A4: a wrong Medicare Savings Program answer changes who pays the Part B
-    // premium, and so SNAP's medical deduction and money to spend: $912 a year
-    // in the reviewer's run, beside figures the page didn't mark.
+    // premium, and so SNAP's medical deduction and money to spend: $909 a year
+    // for one person, beside figures the page didn't mark.
     mockChanged("low_income", { coverage_notes: [CALIFORNIA_NOTE] });
     await openScenario(
       "low_income",
-      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,019 to spend.",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,040 to spend.",
     );
     const headings = within(ledger()).getAllByRole("rowheader");
     expect(headings.filter((cell) => cell.textContent?.endsWith("*")).map((cell) => cell.textContent)).toEqual([
@@ -681,7 +681,7 @@ describe("USDrawdownPage", () => {
     mockChanged("low_income", { coverage_notes: [older, MASSACHUSETTS_NOTE] });
     await openScenario(
       "low_income",
-      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,019 to spend.",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,040 to spend.",
     );
     for (const heading of within(ledger()).getAllByRole("rowheader")) {
       expect(heading.textContent).not.toMatch(/[*†]/);
@@ -705,7 +705,7 @@ describe("USDrawdownPage", () => {
     });
     await openScenario(
       "low_income",
-      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,019 to spend.",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,040 to spend.",
     );
     const heading = within(coverage()).getByRole("rowheader", {
       name: "Medicare Savings Program",
@@ -719,7 +719,7 @@ describe("USDrawdownPage", () => {
   it("warns that a Roth draw leaves the required minimum unmet", async () => {
     await openScenario(
       "roth",
-      "Draw $20,000 from your Roth IRA in 2026 and you’ll have $43,999 to spend.",
+      "Draw $20,000 from your Roth IRA in 2026 and you’ll have $44,000 to spend.",
     );
     expect(
       screen.getByText(
@@ -780,7 +780,7 @@ describe("USDrawdownPage", () => {
     );
     expect(
       screen.getByText(
-        "That reaches the $230,001 income line, so your 2028 Part B and Part D premiums rise by $2,546 for the year between the two of you.",
+        "That reaches the $230,001 income line, so your 2028 Part B and Part D premiums rise by $2,544 for the year between the two of you.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText(/, after paying \$32,812 more in tax\.$/)).toBeInTheDocument();

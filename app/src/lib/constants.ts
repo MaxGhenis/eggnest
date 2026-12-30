@@ -24,6 +24,9 @@ export const MAX_AGE = 100;
 export const SS_MIN_CLAIMING_AGE = 62;
 export const SS_MAX_CLAIMING_AGE = 70;
 
+// The longest annuity guarantee or fixed period the API takes
+export const MAX_ANNUITY_YEARS = 30;
+
 // Allocation constraints
 export const MIN_ALLOCATION = 0;
 export const MAX_ALLOCATION = 100;

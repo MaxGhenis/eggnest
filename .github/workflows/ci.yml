@@ -54,9 +54,10 @@ jobs:
 
       # PolicyEngine memory accumulates over a pytest session and one full
       # run exhausts the 16GB runner (see the [mem] probe history). The
-      # US simulator files are the heavy ones: on policyengine-us 2.145.6 the
-      # runner uses 11 to 12.5GB with one of them running, so two at once
-      # overflow it. They each run alone, one process per file; the rest run
+      # US simulator files were the heavy ones on older releases. On
+      # policyengine-us 2.239.25 with core 3.49.43 the runner uses about 2.5GB
+      # with one of them running, and 4.7GB for two workers on the other files.
+      # They still each run alone, one process per file; the rest run
       # as two sequential shards (memory resets between shards) with two
       # xdist workers inside each.
       - name: Run tests
@@ -124,6 +125,7 @@ jobs:
           tests/test_modal_app.py
           tests/test_modal_image.py
           tests/test_simulation_jobs.py
+          tests/test_deep_stack.py
           tests/test_drawdown_bands.py
           tests/test_drawdown_uk.py
           tests/test_drawdown_us.py

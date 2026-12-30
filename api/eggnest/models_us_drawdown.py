@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .citations import Citation
 from .constants import STATE_FIPS
+from .models import MAX_ANNUAL_AMOUNT
 from .money import Money, cents
 from .rmd import calculate_rmd, rmd_start_age
 
@@ -40,12 +41,22 @@ MEDICARE_PREMIUM_LAG_YEARS = 2
 # (26 CFR 1.401(a)(9)-5(c)(2), -9; IRS Publication 590-B).
 JOINT_TABLE_AGE_GAP = 10
 
+# The most for a balance or the draw. MAX_ANNUAL_AMOUNT caps each kind of
+# income, and the year's income in total with the draw: PolicyEngine's 32-bit
+# floats are $4 or more apart above $33.5 million, which the bands took for
+# changes of rate. The sweep reaches 125% of the draw, so PolicyEngine sees
+# $31.25 million at most.
 _MAX_DOLLARS = 100_000_000.0
 
 
-def _dollars(description: str | None = None) -> float:
+def _dollars(description: str, most: float = _MAX_DOLLARS) -> float:
     """An amount of money, rounded to the cent as it comes in (money.py)."""
-    return Field(default=0.0, ge=0.0, le=_MAX_DOLLARS, description=description)
+    return Field(default=0.0, ge=0.0, le=most, description=description)
+
+
+def _income(description: str) -> float:
+    """An amount that counts toward the year's income."""
+    return _dollars(description, most=MAX_ANNUAL_AMOUNT)
 
 
 class USDrawdownPerson(BaseModel):
@@ -60,10 +71,10 @@ class USDrawdownPerson(BaseModel):
             "minimum distributions. Everyone must be 65 or older by then."
         ),
     )
-    social_security: Money = _dollars(
+    social_security: Money = _income(
         "Social Security benefits for 2026, before Medicare premiums come out."
     )
-    pension_income: Money = _dollars(
+    pension_income: Money = _income(
         "Taxable pension and annuity income for 2026 that "
         "government_pension_income doesn't take: annuities, private pensions "
         "(defined benefit ones in Alabama aside), other states' government "
@@ -74,7 +85,7 @@ class USDrawdownPerson(BaseModel):
     # gives the pensions it favors (us_year_engine.build_situation), so this
     # field takes the pensions that state's law favors, and pension_income the
     # rest.
-    government_pension_income: Money = _dollars(
+    government_pension_income: Money = _income(
         "Taxable pension income for 2026 from the federal government, or from the "
         "household's state and its local governments. A pension from another "
         "state's government goes in pension_income. Seven states differ. Alabama: "
@@ -97,14 +108,14 @@ class USDrawdownPerson(BaseModel):
         "77-2716(15), (20)). New York: also a pension from the District of "
         "Columbia or a US territory (N.Y. Tax Law 612(c)(3))."
     )
-    earnings: Money = _dollars("Wages for 2026.")
+    earnings: Money = _income("Wages for 2026.")
     traditional_balance: Money = _dollars(
         "Traditional IRA and 401(k) balances on December 31, 2025, which also "
         "set the 2026 required minimum distribution. We leave the minimum out "
         "when the draw or other withdrawals come from a workplace plan."
     )
     roth_balance: Money = _dollars("Roth IRA balances at the start of 2026.")
-    other_traditional_withdrawals: Money = _dollars(
+    other_traditional_withdrawals: Money = _income(
         "Withdrawals from traditional IRAs and workplace plans in 2026 besides the "
         "draw being tested, such as a required minimum distribution already planned."
     )
@@ -117,7 +128,7 @@ class USDrawdownPerson(BaseModel):
             "cover workplace plans but not IRAs."
         ),
     )
-    roth_conversion: Money = _dollars(
+    roth_conversion: Money = _income(
         "Amount converted from traditional accounts to a Roth IRA in 2026. It "
         "is taxable income but not money to spend."
     )
@@ -157,12 +168,12 @@ class USDrawdownYearInput(BaseModel):
     )
 
     # Household income for 2026 before any draw, $
-    taxable_interest: Money = _dollars("Taxable interest.")
-    tax_exempt_interest: Money = _dollars(
+    taxable_interest: Money = _income("Taxable interest.")
+    tax_exempt_interest: Money = _income(
         "Tax-exempt interest, such as from municipal bonds. It adds to the income "
         "that decides how much Social Security is taxed and Medicare premiums."
     )
-    dividends: Money = _dollars("Dividends, all treated as qualified dividends.")
+    dividends: Money = _income("Dividends, all treated as qualified dividends.")
 
     # Balances at the start of 2026, $
     taxable_balance: Money = _dollars(
@@ -254,7 +265,35 @@ class USDrawdownYearInput(BaseModel):
                 f"draw_amount (${self.draw_amount:,.2f}) exceeds the "
                 f"{self.draw_source} balance{after} (${balance:,.2f})"
             )
+        if self._income_cents() > cents(MAX_ANNUAL_AMOUNT):
+            raise ValueError(
+                "household income, with withdrawals, Roth conversions and the draw, "
+                f"cannot total more than ${MAX_ANNUAL_AMOUNT:,} for the year"
+            )
         return self
+
+    def _income_cents(self) -> int:
+        """The year's income as PolicyEngine-US counts it, in whole cents: all of
+        a retirement account's draw, the gain on a sale, none of a cash draw."""
+        counted_share = {"taxable": self.taxable_gain_share, "cash": 0.0}.get(
+            self.draw_source, 1.0
+        )
+        amounts = [
+            self.taxable_interest,
+            self.tax_exempt_interest,
+            self.dividends,
+            self.draw_amount * counted_share,
+        ]
+        for _, person in self.people:
+            amounts += [
+                person.social_security,
+                person.pension_income,
+                person.government_pension_income,
+                person.earnings,
+                person.other_traditional_withdrawals,
+                person.roth_conversion,
+            ]
+        return sum(cents(amount) for amount in amounts)
 
     def person(self, who: USDrawdownOwner) -> USDrawdownPerson:
         if who == "spouse":

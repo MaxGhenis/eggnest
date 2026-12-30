@@ -10,9 +10,11 @@ import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
-from eggnest.holdings import HoldingsTracker
+from eggnest.holdings import HoldingsTracker, holds_money
 from eggnest.models import Holding, SimulationInput, SpouseInput
 from eggnest.simulation import MonteCarloSimulator
+
+from .stand_in_taxes import flat_tax, held
 
 
 def make_simulator(yields=0.0, **overrides) -> MonteCarloSimulator:
@@ -36,49 +38,43 @@ def make_simulator(yields=0.0, **overrides) -> MonteCarloSimulator:
     }
     params = SimulationInput(**inputs)
     shape = (params.n_simulations, params.max_age - params.current_age)
-    if not params.holdings:
+    if not holds_money(params):
+        # Holdings with nothing in them run as a single savings figure of $0.
         return MonteCarloSimulator(
-            params, return_paths=(np.zeros(shape), np.full(shape, float(yields)))
+            params,
+            return_paths=(
+                np.zeros(shape),
+                np.full(shape, float(yields)),
+                np.zeros(shape),
+            ),
         )
     simulator = MonteCarloSimulator(params)
-    for i, holding in enumerate(simulator.tracker.holdings):
-        listed = isinstance(yields, list)
-        rate = (yields[i] if i < len(yields) else 0.0) if listed else yields
+    given = [(h.account_type, h.fund) for h in params.holdings]
+    for holding in simulator.tracker.holdings:
+        rate = yields
+        if isinstance(yields, list):
+            rates = dict(zip(given, yields, strict=True))
+            rate = rates.get((holding.account_type, holding.fund), 0.0)
         holding.price_growth = np.zeros(shape)
         holding.div_yields = np.full(shape, float(rate))
     return simulator
 
 
-def run(simulator, wages=0.0, gains=0.0, dividends=0.0, seen=None):
+def run(simulator, wages=0.0, gains=0.0, dividends=0.0, payroll=0.0, seen=None):
     """Run with flat tax rates, noting what the tax calculator was given."""
 
-    def flat_taxes(
-        capital_gains_array,
-        dividend_income_array,
-        employment_income_array,
-        **others,
-    ):
+    def taxes(households):
         if seen is not None:
-            seen.append(
-                {
-                    "gains": capital_gains_array,
-                    "dividends": dividend_income_array,
-                    "ordinary": employment_income_array,
-                    **others,
-                }
-            )
-        tax = (
-            capital_gains_array * gains
-            + dividend_income_array * dividends
-            + employment_income_array * wages
+            seen.append(households)
+        return flat_tax(
+            households,
+            ordinary=wages,
+            gains=gains,
+            dividends=dividends,
+            payroll=payroll,
         )
-        return {
-            "total_tax": tax,
-            "federal_income_tax": tax,
-            "state_income_tax": np.zeros_like(tax),
-        }
 
-    simulator.tax_calc.calculate_batch_taxes = flat_taxes
+    simulator.tax_calc.calculate_batch_taxes = taxes
     return simulator.run()
 
 
@@ -139,9 +135,22 @@ class TestSurplusDividends:
         result = run(simulator, dividends=0.15, seen=seen)
         assert closing_balances(result)[0] == pytest.approx(closing)
         assert result.year_breakdown[0].total_tax == pytest.approx(300)
-        np.testing.assert_allclose(seen[0]["dividends"], 2_000)
-        np.testing.assert_allclose(seen[0]["ordinary"], wages)
-        np.testing.assert_allclose(seen[0]["gains"], 0)
+        np.testing.assert_allclose(seen[0].total("qualified_dividends"), 2_000)
+        np.testing.assert_allclose(seen[0].total("wages"), wages)
+        np.testing.assert_allclose(seen[0].total("long_term_gains"), 0)
+
+    @pytest.mark.parametrize("portfolio", [{}, {"holdings": [taxable(100)]}])
+    def test_the_worked_case_in_the_appendix(self, portfolio):
+        # $100 of wages pays for $90 of spending and $5 of tax, so the $2
+        # dividend goes back and nothing leaves the $100.
+        simulator = make_simulator(
+            0.02,
+            **{"initial_capital": 100, **portfolio},
+            employment_income=100,
+            annual_spending=90,
+            max_age=61,
+        )
+        assert closing_balances(run(simulator, wages=0.05)) == pytest.approx([102])
 
     def test_each_holding_gets_its_share_of_what_it_paid(self):
         # Dividends of $600 and $1,600. Spending takes $1,100, half of them.
@@ -152,9 +161,9 @@ class TestSurplusDividends:
             max_age=61,
         )
         run(simulator)
-        first, second = simulator.tracker.holdings
-        np.testing.assert_allclose(first.balance, 60_300)
-        np.testing.assert_allclose(second.balance, 40_800)
+        tracker = simulator.tracker
+        np.testing.assert_allclose(held(tracker, "taxable", "vt").balance, 60_300)
+        np.testing.assert_allclose(held(tracker, "taxable", "bnd").balance, 40_800)
 
     @BOTH_MODES
     def test_returned_dividends_pay_tax_the_balance_cannot(self, portfolio):
@@ -192,7 +201,7 @@ class TestSurplusDividends:
         if holdings:
             simulator.tracker.holdings[0].price_growth = growth
         else:
-            simulator.return_paths = (growth, simulator.return_paths[1])
+            simulator.return_paths = (growth, *simulator.return_paths[1:])
         assert closing_balances(run(simulator)) == pytest.approx([112_000])
 
     def test_dead_paths_get_nothing_back(self, monkeypatch):
@@ -232,11 +241,12 @@ class TestSurplusRequiredWithdrawals:
         result = run(simulator, wages=0.10, seen=seen)
         # $10,000 out, taxed $1,000. $4,000 is spent and $6,000 goes back, and
         # the tax then comes out of that $6,000.
-        np.testing.assert_allclose(seen[0]["ordinary"], 10_000)
+        np.testing.assert_allclose(seen[0].total("ira_withdrawals"), 10_000)
+        np.testing.assert_allclose(seen[0].total("wages"), 0)
         tracker = simulator.tracker
-        assert [h.fund for h in tracker.holdings] == ["treasury", "bnd", "vt", "bnd"]
         np.testing.assert_allclose(tracker.traditional_balance, 255_000)
         np.testing.assert_allclose(tracker.taxable_balance, 5_000)
+        np.testing.assert_allclose(held(tracker, "taxable", "bnd").balance, 5_000)
         assert result.total_withdrawn_median == pytest.approx(11_000)
         assert result.total_reinvested_median == pytest.approx(6_000)
         # What withdrawals left to spend is the spending, not the round trip.
@@ -251,24 +261,39 @@ class TestSurplusRequiredWithdrawals:
         alone, state = generator_state([traditional(100)])
         _, expected = generator_state([traditional(100), taxable(100)])
         assert state == expected
-        original, opened = alone.holdings
-        assert opened.account_type == "taxable"
+        assert len(alone.holdings) == 2
+        original = held(alone, "traditional_ira")
+        opened = held(alone, "taxable")
         np.testing.assert_array_equal(opened.price_growth, original.price_growth)
         np.testing.assert_array_equal(opened.div_yields, original.div_yields)
         np.testing.assert_array_equal(opened.balance, 0)
 
-    def test_surplus_splits_by_taxable_balance(self):
-        # The surplus is $100 less $20. One path holds $300 and $100, and one
-        # has spent both, where the first taxable holding takes it all.
+    def test_surplus_stays_in_the_funds_it_came_out_of(self):
+        # The surplus is $100 less $20. One path holds $1,590 of VT in an IRA
+        # and $1,060 of BND in a workplace plan, so $48 and $32 go back. One
+        # has only the BND, whose $40 pays the $20 and puts $20 back. What the
+        # taxable holdings already have plays no part.
         tracker = HoldingsTracker(
-            [traditional(2_650), taxable(300), taxable(100, "bnd")], 2, 1
+            [
+                traditional(1_590),
+                Holding(account_type="traditional_401k", fund="bnd", balance=1_060),
+                taxable(300),
+                taxable(100, "sp500"),
+            ],
+            2,
+            1,
         )
-        for holding in tracker.holdings[1:]:
-            holding.balance[1] = 0
+        held(tracker, "traditional_ira").balance[1] = 0
         result = tracker.withdraw(np.full(2, 20.0), 73, 1953)
-        np.testing.assert_allclose(result["reinvested"], 80)
-        np.testing.assert_allclose(tracker.holdings[1].balance, [360, 80])
-        np.testing.assert_allclose(tracker.holdings[2].balance, [120, 0])
+        np.testing.assert_allclose(result["reinvested"], [80, 20])
+        for fund, balances in (
+            ("vt", [348, 300]),
+            ("bnd", [32, 20]),
+            ("sp500", [100, 100]),
+        ):
+            np.testing.assert_allclose(
+                held(tracker, "taxable", fund).balance, balances, err_msg=fund
+            )
 
     def test_running_again_starts_the_new_holding_empty(self):
         simulator = make_simulator(holdings=[traditional(265_000)], **self.RETIREE)
@@ -288,22 +313,26 @@ class TestSurplusRequiredWithdrawals:
     balances=[265_000, 0, 0],
     spending=4_000,
     income=0,
+    wages=0,
     age=73,
     rates=[0.1, 0, 0],
     dividend_yield=0.0,
+    payroll=0.0,
     single=False,
 )
 @given(
     balances=st.lists(st.integers(0, 500_000), min_size=3, max_size=3),
     spending=st.integers(1, 60_000),
     income=st.integers(0, 60_000),
+    wages=st.integers(0, 60_000),
     age=st.integers(60, 95),
     rates=st.lists(st.sampled_from([0.0, 0.1, 0.4, 3.0]), min_size=3, max_size=3),
     dividend_yield=st.sampled_from([0.0, 0.02, 0.1]),
+    payroll=st.sampled_from([0.0, 0.0765, 0.5]),
     single=st.booleans(),
 )
 def test_every_year_conserves_cash(
-    balances, spending, income, age, rates, dividend_yield, single
+    balances, spending, income, wages, age, rates, dividend_yield, payroll, single
 ):
     portfolio = (
         {"initial_capital": balances[0] + 1}
@@ -320,25 +349,40 @@ def test_every_year_conserves_cash(
         dividend_yield,
         annual_spending=spending,
         pension_annual=income,
+        employment_income=wages,
         current_age=age,
         max_age=age + 4,
         **portfolio,
     )
-    if not single:
+    if simulator.tracker:
         # Dividends inside retirement accounts aren't cash, so leave them out.
-        for holding in simulator.tracker.holdings[:2]:
-            holding.div_yields = np.zeros_like(holding.div_yields)
-    result = run(simulator, wages=rates[0], gains=rates[1], dividends=rates[2])
+        for holding in simulator.tracker.holdings:
+            if holding.account_type != "taxable":
+                holding.div_yields = np.zeros_like(holding.div_yields)
+    result = run(
+        simulator,
+        wages=rates[0],
+        gains=rates[1],
+        dividends=rates[2],
+        payroll=payroll,
+    )
 
     # Every path is the same, so each median is every path's figure.
     for row in result.year_breakdown:
         assert row.portfolio_end == pytest.approx(
             row.portfolio_start - row.withdrawal + row.reinvested, abs=1e-6
         )
+        assert row.payroll_tax == pytest.approx(wages * payroll)
+        assert row.total_tax == pytest.approx(
+            row.federal_tax + row.state_tax + row.payroll_tax
+        )
+        assert row.net_income == pytest.approx(
+            income + wages + row.dividends + row.withdrawal - row.total_tax, abs=1e-6
+        )
         # Income pays for spending first, then dividends, then withdrawals.
         # The portfolio also pays any tax that spare income can't.
         portfolio_cash = row.withdrawal + row.dividends - row.reinvested
-        need = max(0, spending + row.total_tax - income)
+        need = max(0, spending + row.total_tax - income - wages)
         if row.portfolio_end > 0:
             assert portfolio_cash == pytest.approx(need, abs=1e-6)
         else:
@@ -455,8 +499,11 @@ class TestSurvivorAge:
         rates, _ = self._run(monkeypatch, 78, 68, spouse_dies=True)
         np.testing.assert_allclose(rates[2], 1 / 20.2)
 
-    def test_tax_uses_the_survivors_age(self, monkeypatch):
+    def test_tax_uses_each_persons_own_age(self, monkeypatch):
         _, seen = self._run(monkeypatch, 78, 60)
-        np.testing.assert_array_equal(seen[1]["ages"], 79)
-        np.testing.assert_array_equal(seen[2]["ages"][:60], 62)
-        np.testing.assert_array_equal(seen[2]["ages"][60:], 80)
+        # Both are on the return until the primary dies, then the survivor is.
+        np.testing.assert_array_equal(seen[1].age, [[79, 61]] * 100)
+        assert seen[1].alive.all()
+        np.testing.assert_array_equal(seen[2].age, [[80, 62]] * 100)
+        np.testing.assert_array_equal(seen[2].alive[:60], [[False, True]] * 60)
+        assert seen[2].alive[60:].all()

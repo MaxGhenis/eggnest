@@ -170,5 +170,6 @@ def _caveats() -> list[str]:
         "This engine reports annual modeled resources and the benefits PolicyEngine-US models; it is not a full benefits eligibility screener.",
         "Health coverage and its costs are excluded from net income: Medicaid, CHIP, Medicare Savings Programs, ACA premium tax credits, state health programs and premium subsidies, and marketplace and CHIP premiums.",
         "Program details, take-up, documentation requirements, and local administration are not fully modeled.",
+        "Medicare premiums depend on income two years earlier, which the household input doesn't ask for. PolicyEngine-US estimates it from this year's income, and the marginal tax rate, the earnings grid and a before-and-after comparison of the same adults hold it at that estimate.",
         "The household input has no county, so PolicyEngine-US places the household in the alphabetically first county in its state (for example Albany County, NY, or Alameda County, CA); county- and city-specific rules are that county's, so New York City income tax and city wage taxes such as Philadelphia's do not apply.",
     ]

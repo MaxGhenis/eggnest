@@ -163,7 +163,7 @@ describe("DrawdownCurve", () => {
     expect(screen.queryByText(/more for Medicare in 2028/)).not.toBeInTheDocument();
     fireEvent.pointerMove(sizedSurface(), { clientX: 574, pointerId: 1 });
     expect(screen.getByText("Draw $94,800")).toBeInTheDocument();
-    expect(screen.getByText("$1,273 more for Medicare in 2028")).toBeInTheDocument();
+    expect(screen.getByText("$1,272 more for Medicare in 2028")).toBeInTheDocument();
   });
 
   it("sets the draw where the pointer lands", () => {

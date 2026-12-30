@@ -102,7 +102,8 @@ _SWEEP_STEPS = (
 _SWEEP_FINE_TOP = 40_000.0
 _SWEEP_FINE_STEP = 250.0
 
-# A straight line describes a series between band edges to within these.
+# A straight line describes a series between band edges to within these, or a
+# little more at draws that take income above $8.4 million (_band_series).
 _BAND_TAX_TOLERANCE = 2.0
 _BAND_BENEFIT_TOLERANCE = 15.0
 _BAND_INCOME_TOLERANCE = 1.0
@@ -491,11 +492,18 @@ def _evaluate(
 
 
 def _band_series(evaluated: _Evaluated) -> drawdown_bands.Series:
+    # PolicyEngine's 32-bit floats are $1 apart from $8.4 million (2**23) and $2
+    # from $16.8 million. Tax adds up several of them, so rounding alone can move
+    # it a few times that. Each draw goes by its own income, so a large draw
+    # doesn't blur the rates on the first dollars of the sweep.
+    spacing = np.spacing(evaluated.medicare_income.astype(np.float32)).astype(float)
+    tax = np.maximum(_BAND_TAX_TOLERANCE, 4.0 * spacing)
+    income = np.maximum(_BAND_INCOME_TOLERANCE, 2.0 * spacing)
     return [
-        (evaluated.taxes, _BAND_TAX_TOLERANCE),
+        (evaluated.taxes, tax),
         (evaluated.benefits, _BAND_BENEFIT_TOLERANCE),
-        (evaluated.taxable_social_security, _BAND_INCOME_TOLERANCE),
-        (evaluated.medicare_income, _BAND_INCOME_TOLERANCE),
+        (evaluated.taxable_social_security, income),
+        (evaluated.medicare_income, income),
     ]
 
 

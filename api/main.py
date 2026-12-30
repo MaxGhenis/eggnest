@@ -1,13 +1,15 @@
 """Eggnest API - Main FastAPI application."""
 
 import json
+import logging
 import math
 
+import numpy as np
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import ValidationError
 
 from eggnest.comparisons import (
@@ -51,6 +53,7 @@ from eggnest.models import (
     WithdrawalStrategyComparisonInput,
     WithdrawalStrategyComparisonResult,
 )
+from eggnest.models_uk import UKSimulationInput
 from eggnest.mortality import calculate_survival_curve, interpolate_mortality_rate
 from eggnest.programs import list_programs
 from eggnest.returns import get_historical_stats
@@ -58,6 +61,7 @@ from eggnest.simulation import (
     MonteCarloSimulator,
     compare_to_annuity,
     run_with_and_without_annuity,
+    with_a_seed,
 )
 from eggnest.simulation_jobs import CoreJobManager, SimulationJobManager
 from eggnest.ss_timing import (
@@ -70,6 +74,8 @@ from eggnest.supabase_client import (
     save_simulation,
     verify_jwt,
 )
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="Eggnest API",
@@ -142,11 +148,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-def _json_errors(exc: ValidationError) -> list[dict]:
-    """The error list, with any NaN or infinity in the input shown as null."""
-    return json.loads(exc.json(), parse_constant=lambda _: None)
 
 
 def _cap_comparison_simulations(params):
@@ -299,36 +300,24 @@ def get_mortality(
 @app.post("/compare-annuity", response_model=AnnuityComparisonResult)
 def compare_annuity_endpoint(comparison: AnnuityComparison):
     """
-    Compare a simulation to an annuity option.
+    Compare a portfolio's withdrawals with what the plan's annuity pays.
 
     Returns the plan's own result, and comparison metrics for the same plan
     without its annuity.
     """
-    sim_result, portfolio_result, net_withdrawn = run_with_and_without_annuity(
-        comparison.simulation_input
+    plan = comparison.simulation_input
+    sim_result, portfolio_result, net_withdrawn, annuity_paid = (
+        run_with_and_without_annuity(plan)
     )
-
-    n_years = (
-        comparison.simulation_input.max_age - comparison.simulation_input.current_age
-    )
-    annuity_comparison = compare_to_annuity(
-        simulation_result=portfolio_result,
-        annuity_monthly_payment=comparison.annuity_monthly_payment,
-        annuity_guarantee_years=comparison.annuity_guarantee_years,
-        n_years=n_years,
-        net_withdrawn=net_withdrawn,
-    )
-
     return AnnuityComparisonResult(
         simulation_result=sim_result,
-        annuity_total_guaranteed=annuity_comparison["annuity_total_guaranteed"],
-        probability_simulation_beats_annuity=annuity_comparison[
-            "probability_simulation_beats_annuity"
-        ],
-        simulation_median_total_income=annuity_comparison[
-            "simulation_median_total_income"
-        ],
-        comparison_summary=annuity_comparison["comparison_summary"],
+        **compare_to_annuity(
+            portfolio_result=portfolio_result,
+            annuity=plan.annuity,
+            n_years=plan.max_age - plan.current_age,
+            net_withdrawn=net_withdrawn,
+            annuity_paid=annuity_paid,
+        ),
     )
 
 
@@ -337,17 +326,20 @@ def compare_states_endpoint(comparison: StateComparisonInput):
     """
     Compare simulation outcomes across different states.
 
-    Runs the same simulation for each state and compares tax impact.
+    Runs the same simulation, with the same markets and deaths, for each state
+    and compares tax impact path by path.
     Useful for comparing state-level tax differences under shared assumptions.
     """
-    base_input = _cap_comparison_simulations(comparison.base_input)
+    base_input = with_a_seed(_cap_comparison_simulations(comparison.base_input))
     base_state = base_input.state
     all_states = [base_state] + [
         s for s in comparison.compare_states if s != base_state
     ]
 
     results: list[StateResult] = []
-    base_taxes = 0.0
+    # Each path's own saving, then the median. The base state runs first.
+    tax_savings: dict[str, float] = {}
+    base_taxes = None
 
     for state in all_states:
         # Create a copy of input with the new state
@@ -365,11 +357,9 @@ def compare_states_endpoint(comparison: StateComparisonInput):
         )
         results.append(result)
 
-        if state == base_state:
-            base_taxes = sim_result.total_taxes_median
-
-    # Calculate tax savings vs base state
-    tax_savings = {r.state: base_taxes - r.total_taxes_median for r in results}
+        if base_taxes is None:
+            base_taxes = simulator._total_taxes
+        tax_savings[state] = float(np.median(base_taxes - simulator._total_taxes))
 
     return StateComparisonResult(
         base_state=base_state,
@@ -606,17 +596,49 @@ def compare_earnings_grid_endpoint(grid_input: EarningsGridInput):
 @app.exception_handler(RequestValidationError)
 async def handle_request_validation(
     request: Request, exc: RequestValidationError
-) -> JSONResponse:
-    """FastAPI's own 422 response, but with NaN and infinity shown as null.
+) -> Response:
+    """FastAPI's own 422 response, but able to echo any invalid input.
 
-    FastAPI echoes the invalid input, and fails with a 500 when that input
-    holds a number JSON cannot encode.
+    FastAPI fails with a 500 when that input holds a number JSON cannot encode,
+    or half of a surrogate pair, which UTF-8 cannot. NaN and infinity are shown
+    as null here, and text beyond ASCII is escaped.
     """
     errors = jsonable_encoder(
         exc.errors(),
-        custom_encoder={float: lambda value: value if math.isfinite(value) else None},
+        custom_encoder={
+            float: lambda value: value if math.isfinite(value) else None,
+            # A body that isn't declared as JSON is echoed as bytes.
+            bytes: lambda value: value.decode(errors="replace"),
+        },
     )
-    return JSONResponse(status_code=422, content={"detail": errors})
+    return Response(
+        json.dumps({"detail": errors}, allow_nan=False),
+        status_code=422,
+        media_type="application/json",
+    )
+
+
+@app.exception_handler(UnicodeError)
+async def handle_text_that_is_not_unicode(
+    request: Request, exc: UnicodeError
+) -> Response:
+    """A 422 for text that holds half of a surrogate pair.
+
+    JSON can escape such text, so it gets past the parser. Pydantic then fails
+    when an error message quotes it, before the handler above can run. Which
+    field held it is lost by then.
+    """
+    logger.warning("Refused text that is not valid Unicode", exc_info=exc)
+    error = {
+        "type": "value_error",
+        "loc": ["body"],
+        "msg": "The request holds text that is not valid Unicode",
+    }
+    return Response(
+        json.dumps({"detail": [error]}),
+        status_code=422,
+        media_type="application/json",
+    )
 
 
 # === Household Tax Calculator Endpoints ===
@@ -655,19 +677,24 @@ def compare_life_event_endpoint(comparison: LifeEventComparisonInput):
 
 @app.get("/simulations", response_model=list[SavedSimulation])
 async def list_simulations(user: dict = Depends(require_user)):  # noqa: B008
-    """List all saved simulations for the current user."""
-    simulations = await get_user_simulations(user["id"])
-    return [
-        SavedSimulation(
-            id=s["id"],
-            user_id=s["user_id"],
-            name=s["name"],
-            input_params=SimulationInput(**s["input_params"]),
-            created_at=s.get("created_at"),
-            updated_at=s.get("updated_at"),
-        )
-        for s in simulations
-    ]
+    """List the current user's saved simulations.
+
+    One saved before the limits on inputs, and outside them, is left out. It
+    stays saved.
+    """
+    saved = []
+    for row in await get_user_simulations(user["id"]):
+        try:
+            saved.append(SavedSimulation.model_validate(row))
+        except ValidationError as error:
+            # The fields alone: the values are the user's finances.
+            fields = [".".join(map(str, e["loc"])) for e in error.errors()]
+            logger.warning(
+                "Left saved simulation %s out of its owner's list: %s",
+                row.get("id"),
+                ", ".join(fields),
+            )
+    return saved
 
 
 @app.post("/simulations", response_model=SavedSimulation)
@@ -713,7 +740,6 @@ def run_core_simulation_endpoint(scenario: EngineScenario):
     from eggnest.core.router import run_core_scenario
     from eggnest.drawdown_uk import DrawdownEngineUnavailable
     from eggnest.models import HouseholdInput, SimulationInput
-    from eggnest.models_uk import UKSimulationInput
     from eggnest.models_uk_drawdown import UKDrawdownYearInput
     from eggnest.models_us_drawdown import USDrawdownYearInput
 
@@ -731,7 +757,7 @@ def run_core_simulation_endpoint(scenario: EngineScenario):
         else:
             parsed = None
     except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=_json_errors(exc)) from exc
+        raise RequestValidationError(exc.errors()) from exc
 
     if (
         parsed is not None
@@ -755,7 +781,6 @@ def run_core_simulation_endpoint(scenario: EngineScenario):
 def create_core_job(scenario: EngineScenario):
     """Start a stable core engine scenario as a background job."""
     from eggnest.models import HouseholdInput, SimulationInput
-    from eggnest.models_uk import UKSimulationInput
     from eggnest.models_uk_drawdown import UKDrawdownYearInput
     from eggnest.models_us_drawdown import USDrawdownYearInput
 
@@ -773,7 +798,7 @@ def create_core_job(scenario: EngineScenario):
         else:
             parsed = None
     except ValidationError as exc:
-        raise HTTPException(status_code=422, detail=_json_errors(exc)) from exc
+        raise RequestValidationError(exc.errors()) from exc
 
     if (
         parsed is not None
@@ -798,7 +823,7 @@ def get_core_job(job_id: str):
 
 
 @app.post("/simulate-uk", response_model=None)
-def run_uk_simulation_endpoint(params: dict):
+def run_uk_simulation_endpoint(params: UKSimulationInput):
     """Run a UK Monte Carlo retirement simulation (ISA/SIPP/GIA + State Pension).
 
     UK income tax, NI, and dividend tax are computed per-sim via
@@ -810,34 +835,30 @@ def run_uk_simulation_endpoint(params: dict):
         extract_uk_simulation_result,
         run_uk_retirement,
     )
-    from eggnest.models_uk import UKSimulationInput
 
-    parsed = UKSimulationInput.model_validate(params)
-    if parsed.n_simulations > settings.max_n_simulations:
+    if params.n_simulations > settings.max_n_simulations:
         raise HTTPException(
             status_code=400,
             detail=f"n_simulations cannot exceed {settings.max_n_simulations}",
         )
-    core_result = run_uk_retirement(parsed)
+    core_result = run_uk_retirement(params)
     result = extract_uk_simulation_result(core_result)
     return result.model_dump()
 
 
 @app.post("/simulate-uk/stream")
-async def run_uk_simulation_stream(params: dict):
+async def run_uk_simulation_stream(params: UKSimulationInput):
     """UK simulation with SSE progress streaming."""
-    from eggnest.models_uk import UKSimulationInput
     from eggnest.simulation_uk import run_uk_simulation_with_progress
 
-    parsed = UKSimulationInput.model_validate(params)
-    if parsed.n_simulations > settings.max_n_simulations:
+    if params.n_simulations > settings.max_n_simulations:
         raise HTTPException(
             status_code=400,
             detail=f"n_simulations cannot exceed {settings.max_n_simulations}",
         )
 
     def generate():
-        for event in run_uk_simulation_with_progress(parsed):
+        for event in run_uk_simulation_with_progress(params):
             yield f"data: {json.dumps(event)}\n\n"
 
     return StreamingResponse(

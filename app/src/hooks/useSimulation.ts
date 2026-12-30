@@ -86,13 +86,7 @@ export function useSimulation(): UseSimulationReturn {
 
     if (fullParams.has_annuity && annuity.monthly_payment > 0) {
       // Annuity comparison doesn't support streaming yet, use regular API
-      const comparison = await compareAnnuity(
-        fullParams,
-        annuity.monthly_payment,
-        annuity.guarantee_years,
-        undefined,
-        signal,
-      );
+      const comparison = await compareAnnuity(fullParams, undefined, signal);
       if (signal.aborted) return;
       setResult(comparison.simulation_result);
       setAnnuityResult(comparison);

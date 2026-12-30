@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from click.testing import CliRunner
 from fastapi.testclient import TestClient
@@ -38,6 +39,8 @@ class FakeSimulator:
         success_rate, final_value, taxes = STRATEGY_FIXTURES[
             self.params.withdrawal_strategy
         ]
+        self._final_values = np.full(self.params.n_simulations, float(final_value))
+        self._total_taxes = np.full(self.params.n_simulations, float(taxes))
         return SimpleNamespace(
             success_rate=success_rate,
             median_final_value=final_value,

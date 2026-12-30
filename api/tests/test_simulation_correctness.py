@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
-from eggnest.holdings import HoldingsTracker
+from eggnest.holdings import HoldingsTracker, is_shortfall
 from eggnest.models import (
     AnnuityInput,
     Holding,
@@ -16,12 +16,13 @@ from eggnest.models import (
 )
 from eggnest.returns import generate_blended_returns
 from eggnest.simulation import (
-    SHORTFALL,
     MonteCarloSimulator,
-    _household_social_security,
+    _social_security_by_person,
     compare_to_annuity,
 )
 from main import app
+
+from .stand_in_taxes import RETIREMENT, bill, flat_tax, held, no_tax
 
 
 def _flat_market_input(**overrides) -> SimulationInput:
@@ -50,29 +51,10 @@ def _flat_market_input(**overrides) -> SimulationInput:
 def _run_with_gain_taxes(simulator, federal_rate=0.0, state_rate=0.0, wage_rate=0.0):
     """Use flat taxes on gains and on ordinary income, zero by default."""
 
-    def calculate_batch_taxes(
-        capital_gains_array,
-        social_security_array,
-        ages,
-        filing_status="SINGLE",
-        dividend_income_array=None,
-        employment_income_array=None,
-        pension_income_array=None,
-        year=None,
-    ):
-        federal = (
-            capital_gains_array * federal_rate + employment_income_array * wage_rate
-        )
-        state = capital_gains_array * state_rate
-        return {
-            "federal_income_tax": federal,
-            "state_income_tax": state,
-            "taxable_income": capital_gains_array,
-            "total_tax": federal + state,
-            "effective_tax_rate": np.where(
-                capital_gains_array > 0, federal_rate + state_rate, 0.0
-            ),
-        }
+    def calculate_batch_taxes(households):
+        gains = households.total("long_term_gains")
+        ordinary = households.total("wages", *RETIREMENT)
+        return bill(gains * federal_rate + ordinary * wage_rate, gains * state_rate)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(
@@ -139,7 +121,7 @@ class TestFundedWithdrawals:
         growth[60:80, 0] = -0.125
         growth[80:, 0] = 1.0
         simulator = MonteCarloSimulator(
-            params, return_paths=(growth, np.zeros_like(growth))
+            params, return_paths=(growth, *np.zeros((2, *growth.shape)))
         )
         result = _run_with_gain_taxes(simulator, federal_rate=0.10, state_rate=0.05)
 
@@ -175,7 +157,7 @@ class TestPairedMedians:
             initial_capital=10_000, annual_spending=8_000, max_age=66, **overrides
         )
         simulator = MonteCarloSimulator(
-            params, return_paths=(self.PRICE, self.DIVIDEND)
+            params, return_paths=(self.PRICE, self.DIVIDEND, np.zeros_like(self.PRICE))
         )
         result = _run_with_gain_taxes(simulator, federal_rate=0.10, state_rate=0.05)
         return simulator, result
@@ -199,11 +181,13 @@ class TestPairedMedians:
         assert gap == pytest.approx(7_570)
 
         # The median and the share of paths ahead must describe the same
-        # totals: a guarantee between the two figures splits them.
+        # totals: an annuity that pays between the two figures splits them.
+        annuity = AnnuityInput(monthly_payment=632, annuity_type="life_only")
+        net_withdrawn = simulator._net_withdrawn
         comparison = compare_to_annuity(
-            result, 632.0, 1, 1, net_withdrawn=simulator._net_withdrawn
+            result, annuity, 1, net_withdrawn, np.full_like(net_withdrawn, 7_584)
         )
-        assert comparison["annuity_total_guaranteed"] == 7_584
+        assert comparison["annuity_median_total_paid"] == 7_584
         assert comparison["simulation_median_total_income"] == pytest.approx(7_600)
         assert comparison["probability_simulation_beats_annuity"] == pytest.approx(0.7)
 
@@ -216,7 +200,7 @@ class TestPairedMedians:
             initial_capital=10_000, annual_spending=8_000, max_age=67
         )
         simulator = MonteCarloSimulator(
-            params, return_paths=(growth, np.zeros_like(growth))
+            params, return_paths=(growth, *np.zeros((2, *growth.shape)))
         )
         second = _run_with_gain_taxes(simulator).year_breakdown[1]
 
@@ -227,7 +211,13 @@ class TestPairedMedians:
         result = MonteCarloSimulator(_flat_market_input(max_age=66)).run()
         saved = result.model_dump(exclude={"net_withdrawn_median"})
         with pytest.raises(ValueError, match="Run the simulation again"):
-            compare_to_annuity(SimulationResult.model_validate(saved), 100, 10, 1)
+            compare_to_annuity(
+                SimulationResult.model_validate(saved),
+                AnnuityInput(monthly_payment=100),
+                1,
+                np.zeros(100),
+                np.zeros(100),
+            )
 
     def test_return_leaves_out_frozen_estates(self, monkeypatch):
         alive = np.ones((100, 3), dtype=bool)
@@ -244,7 +234,7 @@ class TestPairedMedians:
             include_mortality=True,
         )
         simulator = MonteCarloSimulator(
-            params, return_paths=(growth, np.zeros_like(growth))
+            params, return_paths=(growth, *np.zeros((2, *growth.shape)))
         )
         second = _run_with_gain_taxes(simulator).year_breakdown[1]
 
@@ -302,7 +292,7 @@ class TestLifetimeTax:
         growth = np.zeros((100, 2))
         growth[:60, 0] = -0.5  # $5,000 can't cover the $8,000 gap.
         growth[60:, 0] = 1.0
-        return growth, np.zeros_like(growth)
+        return growth, *np.zeros((2, 100, 2))
 
     def test_wage_tax_counts_after_the_portfolio_runs_out(self):
         simulator = MonteCarloSimulator(
@@ -323,8 +313,11 @@ class TestLifetimeTax:
         assert result.net_withdrawn_median == pytest.approx(3_800)
 
         # The annuity comparison uses the same totals.
+        annuity = AnnuityInput(
+            monthly_payment=300, annuity_type="fixed_period", guarantee_years=1
+        )
         comparison = compare_to_annuity(
-            result, 300, 1, 2, net_withdrawn=simulator._net_withdrawn
+            result, annuity, 2, simulator._net_withdrawn, np.full(100, 3_600)
         )
         assert comparison["simulation_median_total_income"] == pytest.approx(3_800)
         assert comparison["probability_simulation_beats_annuity"] == 1.0
@@ -459,7 +452,7 @@ class TestEffectiveTaxRate:
             max_age=66,
         )
         simulator = MonteCarloSimulator(
-            params, return_paths=(growth, np.zeros_like(growth))
+            params, return_paths=(growth, *np.zeros((2, *growth.shape)))
         )
         row = _run_with_gain_taxes(
             simulator, federal_rate=0.15, wage_rate=0.10
@@ -577,8 +570,8 @@ class TestEmptyPortfolio:
     @given(cents=st.integers(200, 1_000_000_000))
     def test_the_one_cent_test_holds_for_any_amount(self, cents):
         spending = cents / 100
-        assert spending - (cents - 1) / 100 > SHORTFALL
-        assert spending - (cents - 0.5) / 100 <= SHORTFALL
+        assert is_shortfall(spending - (cents - 1) / 100)
+        assert not is_shortfall(spending - (cents - 0.5) / 100)
 
     @settings(max_examples=15)
     @example(benefit=2_000, spouse_benefit=1_000)
@@ -708,10 +701,16 @@ class TestAnnuityAfterDeath:
         np.testing.assert_array_equal(simulator._final_values, 100_000)
 
         # The comparison still counts the whole guarantee, dead or alive.
+        # It counts the two years in the plan, not all ten.
+        np.testing.assert_array_equal(simulator._annuity_paid, 24_000)
         comparison = compare_to_annuity(
-            result, 1_000, 10, 2, net_withdrawn=simulator._net_withdrawn
+            result,
+            simulator.params.annuity,
+            2,
+            simulator._net_withdrawn,
+            simulator._annuity_paid,
         )
-        assert comparison["annuity_total_guaranteed"] == 120_000
+        assert comparison["annuity_total_guaranteed"] == 24_000
 
     @pytest.mark.parametrize(
         ("kind", "after_primary_dies"),
@@ -744,23 +743,20 @@ class TestAnnuityEndpoint:
     # Withdrawals before tax are $10,000, and less all tax they are $7,600.
     @pytest.mark.parametrize(("monthly", "beats"), [(650, 1.0), (750, 0.0)])
     def test_uses_the_simulators_own_net_withdrawals(self, monkeypatch, monthly, beats):
-        def wage_tax(self, capital_gains_array, employment_income_array, **kwargs):
-            tax = 0.10 * employment_income_array
-            return {
-                "total_tax": tax,
-                "federal_income_tax": tax,
-                "state_income_tax": np.zeros_like(tax),
-            }
+        def wage_tax(self, households):
+            return flat_tax(households, ordinary=0.10)
 
         monkeypatch.setattr("eggnest.tax.TaxCalculator.calculate_batch_taxes", wage_tax)
-        params = _flat_market_input(**TestLifetimeTax.WAGES)
+        params = _flat_market_input(
+            **TestLifetimeTax.WAGES,
+            has_annuity=True,
+            annuity=AnnuityInput(
+                monthly_payment=monthly, annuity_type="fixed_period", guarantee_years=1
+            ),
+        )
         response = TestClient(app).post(
             "/compare-annuity",
-            json={
-                "simulation_input": params.model_dump(mode="json"),
-                "annuity_monthly_payment": monthly,
-                "annuity_guarantee_years": 1,
-            },
+            json={"simulation_input": params.model_dump(mode="json")},
         )
         assert response.status_code == 200
         body = response.json()
@@ -798,20 +794,21 @@ class TestInitialWithdrawalRate:
             100 * first.withdrawal / params.total_capital
         )
 
-    def test_zero_year_fixed_annuity_excludes_payments_but_counts_pension(self):
+    def test_the_shortest_fixed_annuity_and_a_pension_both_count(self):
         params = _flat_market_input(
             max_age=66,
             pension_annual=5_000,
             has_annuity=True,
             annuity=AnnuityInput(
-                annuity_type="fixed_period", monthly_payment=1_000, guarantee_years=0
+                annuity_type="fixed_period", monthly_payment=1_000, guarantee_years=1
             ),
         )
         result = _run_with_gain_taxes(MonteCarloSimulator(params))
         first = result.year_breakdown[0]
-        assert first.annuity == 0
+        assert first.annuity == 12_000
         assert first.pension == 5_000
-        assert result.initial_withdrawal_rate == pytest.approx(3.5)
+        # $40,000 less $12,000 and $5,000, out of $1 million.
+        assert result.initial_withdrawal_rate == pytest.approx(2.3)
 
 
 @pytest.mark.parametrize(
@@ -832,15 +829,7 @@ def test_failure_probability_horizon(years, capital, success, failure, monkeypat
     )
     simulator = MonteCarloSimulator(params)
 
-    def zero_taxes(capital_gains_array, **kwargs):
-        zeros = np.zeros_like(capital_gains_array)
-        return {
-            "total_tax": zeros,
-            "federal_income_tax": zeros,
-            "state_income_tax": zeros,
-        }
-
-    monkeypatch.setattr(simulator.tax_calc, "calculate_batch_taxes", zero_taxes)
+    monkeypatch.setattr(simulator.tax_calc, "calculate_batch_taxes", no_tax)
     result = simulator.run()
 
     assert result.success_rate == success
@@ -904,14 +893,14 @@ class TestMortalityAccounting:
         """Both alive -> sum; exactly one alive -> max (survivor); none -> 0."""
         primary_alive = np.array([True, True, False, False])
         spouse_alive = np.array([True, False, True, False])
-        ss = _household_social_security(
-            4, 24_000.0, 12_000.0, primary_alive, spouse_alive
-        )
+        ss = _social_security_by_person(
+            [24_000.0, 12_000.0], np.column_stack([primary_alive, spouse_alive])
+        ).sum(axis=1)
         np.testing.assert_allclose(ss, [36_000.0, 24_000.0, 24_000.0, 0.0])
 
     def test_household_social_security_single(self):
         primary_alive = np.array([True, False])
-        ss = _household_social_security(2, 24_000.0, 0.0, primary_alive, None)
+        ss = _social_security_by_person([24_000.0], primary_alive[:, None]).sum(axis=1)
         np.testing.assert_allclose(ss, [24_000.0, 0.0])
 
 
@@ -971,7 +960,8 @@ class TestTaxAdvantagedDividends:
         reinvested); taxable holdings grow at price-only return because their
         dividends are paid out as cash income."""
         tracker = self._tracker()
-        trad, roth, taxable = tracker.holdings
+        trad = held(tracker, "traditional_401k")
+        roth, taxable = held(tracker, "roth_ira"), held(tracker, "taxable")
         price = trad.price_growth[:, 0]
         divs = trad.div_yields[:, 0]
 
@@ -996,7 +986,7 @@ class TestTaxAdvantagedDividends:
         result = tracker.withdraw(np.zeros(10), age=80, birth_year=1946, alive=alive)
         assert np.all(result["traditional_rmd"][~alive] == 0)
         assert np.all(result["traditional_rmd"][alive] > 0)
-        trad = tracker.holdings[0]
+        trad = held(tracker, "traditional_401k")
         np.testing.assert_allclose(trad.balance[~alive], 100_000)
 
 
@@ -1022,17 +1012,12 @@ class TestHoldingsModeTaxes:
 
         fixed_tax = 10_000.0
 
-        def fake_taxes(**kwargs):
-            n = len(kwargs["capital_gains_array"])
-            return {
-                "total_tax": np.full(n, fixed_tax),
-                "federal_income_tax": np.full(n, fixed_tax),
-                "state_income_tax": np.zeros(n),
-            }
+        def fake_taxes(households):
+            return bill(np.full(len(households.alive), fixed_tax))
 
         simulator.tax_calc.calculate_batch_taxes = fake_taxes
 
-        holding = simulator.tracker.holdings[0]
+        holding = held(simulator.tracker, "traditional_401k")
         price0 = holding.price_growth[:, 0].copy()
         divs0 = holding.div_yields[:, 0].copy()
 
@@ -1047,7 +1032,7 @@ class TestHoldingsModeTaxes:
 
 class TestNormalModelDividendYield:
     def test_dividend_yield_input_is_used(self):
-        _, divs = generate_blended_returns(
+        _, stocks, bonds = generate_blended_returns(
             n_simulations=4,
             n_years=3,
             stock_allocation=1.0,
@@ -1055,10 +1040,11 @@ class TestNormalModelDividendYield:
             dividend_yield=0.05,
             rng=np.random.default_rng(0),
         )
-        np.testing.assert_allclose(divs, 0.05)
+        np.testing.assert_allclose(stocks, 0.05)
+        np.testing.assert_allclose(bonds, 0)
 
     def test_dividend_yield_affects_price_mean(self):
-        price, _ = generate_blended_returns(
+        price, *_ = generate_blended_returns(
             n_simulations=2_000,
             n_years=10,
             stock_allocation=1.0,

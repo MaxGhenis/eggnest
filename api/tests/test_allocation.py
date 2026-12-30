@@ -53,7 +53,7 @@ class TestBlendedReturns:
     def test_0_percent_stocks(self):
         """Test that 0% stocks (100% bonds) has lower volatility."""
         rng = np.random.default_rng(42)
-        bond_price, bond_div = generate_blended_returns(
+        bond_price, *_ = generate_blended_returns(
             n_simulations=1000,
             n_years=30,
             stock_allocation=0.0,
@@ -62,7 +62,7 @@ class TestBlendedReturns:
         )
 
         rng = np.random.default_rng(42)
-        stock_price, stock_div = generate_blended_returns(
+        stock_price, *_ = generate_blended_returns(
             n_simulations=1000,
             n_years=30,
             stock_allocation=1.0,
@@ -79,7 +79,7 @@ class TestBlendedReturns:
     def test_60_40_allocation(self):
         """Test 60/40 allocation produces intermediate volatility."""
         rng = np.random.default_rng(42)
-        price_60_40, _ = generate_blended_returns(
+        price_60_40, *_ = generate_blended_returns(
             n_simulations=1000,
             n_years=30,
             stock_allocation=0.6,
@@ -88,7 +88,7 @@ class TestBlendedReturns:
         )
 
         rng = np.random.default_rng(42)
-        price_100_0, _ = generate_blended_returns(
+        price_100_0, *_ = generate_blended_returns(
             n_simulations=1000,
             n_years=30,
             stock_allocation=1.0,
@@ -97,7 +97,7 @@ class TestBlendedReturns:
         )
 
         rng = np.random.default_rng(42)
-        price_0_100, _ = generate_blended_returns(
+        price_0_100, *_ = generate_blended_returns(
             n_simulations=1000,
             n_years=30,
             stock_allocation=0.0,
@@ -115,14 +115,14 @@ class TestBlendedReturns:
     def test_blended_returns_shape(self):
         """Test that blended returns have correct shape."""
         rng = np.random.default_rng(42)
-        price_ret, div_ret = generate_blended_returns(
+        price_ret, *yields = generate_blended_returns(
             n_simulations=100,
             n_years=25,
             stock_allocation=0.7,
             rng=rng,
         )
         assert price_ret.shape == (100, 25)
-        assert div_ret.shape == (100, 25)
+        assert [part.shape for part in yields] == [(100, 25)] * 2
 
     def test_allocation_bounds(self):
         """Test that allocation must be between 0 and 1."""
@@ -147,7 +147,7 @@ class TestBlendedReturns:
     def test_normal_method_with_allocation(self):
         """Test that normal method works with allocation."""
         rng = np.random.default_rng(42)
-        price_ret, div_ret = generate_blended_returns(
+        price_ret, *yields = generate_blended_returns(
             n_simulations=100,
             n_years=20,
             stock_allocation=0.8,
@@ -159,7 +159,7 @@ class TestBlendedReturns:
             rng=rng,
         )
         assert price_ret.shape == (100, 20)
-        assert div_ret.shape == (100, 20)
+        assert [part.shape for part in yields] == [(100, 20)] * 2
 
         # Mean should be between bond and stock returns
         mean_return = np.mean(price_ret)

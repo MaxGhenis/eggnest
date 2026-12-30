@@ -577,6 +577,30 @@ def test_calworks_counts_what_policyengine_counts():
         assert income > 2_209
 
 
+def test_calworks_leaves_out_the_income_of_someone_on_ssi():
+    """A grandparent on SSI isn't in the family CalWORKs counts.
+
+    The parent and child count $21,500 less 12 x $450 = $16,100. With the
+    grandparent's $3,000 of Social Security the family would be over its limit
+    and get nothing.
+    """
+    people = [
+        {"age": 70, "social_security": 3_000},
+        {"age": 40, "employment_income": 21_500},
+        {"age": 8},
+    ]
+    household = HouseholdInput(state="CA", year=2025, people=people)
+    sim = Simulation(situation=HouseholdCalculator()._build_situation(household))
+    own = float(sim.calculate("ca_tanf", 2025).sum())
+    assert float(sim.calculate("ssi", 2025).sum()) > 0
+
+    result = HouseholdCalculator().calculate(household)
+
+    assert result.benefits["tanf"] == pytest.approx(own, abs=1)
+    assert result.benefits["tanf"] == pytest.approx(5_318, abs=1)
+    assert result.benefits["ssi"] > 0
+
+
 def test_calworks_counts_unearned_income():
     """The correction keeps income other than wages in the test."""
     base = {
@@ -640,3 +664,69 @@ def test_a_household_that_names_no_head_gets_one(people, head, filing_status):
     assert result.json()["marginal_tax_rate"] == pytest.approx(
         expected.json()["marginal_tax_rate"], abs=1e-4
     )
+
+
+@pytest.mark.parametrize(
+    "roles",
+    [
+        {"is_tax_unit_spouse": True, "is_tax_unit_dependent": True},
+        {"is_tax_unit_head": True, "is_tax_unit_dependent": True},
+        {"is_tax_unit_head": True, "is_tax_unit_spouse": True},
+    ],
+)
+def test_a_person_cannot_hold_two_roles(roles):
+    """Two 40-year-olds, both spouse and dependent, kept $55,410.00 or
+    $55,272.50 in Texas by the order they were listed in."""
+    adult = {"age": 40, "employment_income": 30_000}
+    people = [{**adult, **roles}, {**adult, "is_tax_unit_dependent": True}]
+    for listed in (people, people[::-1]):
+        response = client.post(
+            "/calculate-household", json={"state": "TX", "people": listed}
+        )
+        assert response.status_code == 422
+        assert "only one of tax unit head, spouse and dependent" in response.text
+
+
+dependents = st.builds(
+    PersonInput,
+    age=st.integers(16, 18),
+    is_tax_unit_dependent=st.just(True),
+    **{
+        kind: st.sampled_from([0, 10_000, 20_000])
+        for kind in (
+            "employment_income",
+            "self_employment_income",
+            "social_security",
+            "pension_income",
+            "investment_income",
+            "capital_gains",
+        )
+    },
+)
+
+
+@given(st.lists(dependents, min_size=2, max_size=4), st.randoms())
+def test_the_head_does_not_depend_on_the_order_people_are_listed_in(people, random):
+    shuffled = random.sample(people, len(people))
+
+    def head(listed):
+        household = HouseholdInput(state="NY", people=listed)
+        (chosen,) = [person for person in household.people if person.is_tax_unit_head]
+        return chosen
+
+    assert head(people) == head(shuffled)
+
+
+def test_tied_dependents_get_one_answer_in_either_order():
+    """The first listed used to become head: $40,849.69 or $40,906.21."""
+    people = [
+        {"age": 18, "employment_income": 20_000},
+        {"age": 18, "self_employment_income": 20_000},
+    ]
+    results = [
+        client.post(
+            "/calculate-household", json={"state": "NY", "people": listed}
+        ).json()["net_income"]
+        for listed in (people, people[::-1])
+    ]
+    assert results[0] == pytest.approx(results[1], abs=0.01)

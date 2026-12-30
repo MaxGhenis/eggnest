@@ -54,6 +54,7 @@ eggnest/
 │       ├── core/            # Versioned scenario/result engine boundary
 │       ├── simulation.py    # US MonteCarloSimulator (vectorized NumPy)
 │       ├── simulation_uk.py # UK Monte Carlo simulator
+│       ├── household_year.py # Who is in each path's household, and their income by type
 │       ├── tax.py           # PolicyEngine-US integration
 │       ├── tax_uk.py        # PolicyEngine UK compiled integration
 │       ├── axiom_uk.py      # UK tax and Pension Credit via the Axiom rules engine
@@ -96,15 +97,17 @@ eggnest/
   holdings gross, because tax on them already leaves as a withdrawal:
   `after = before - withdrawn + reinvested`, apart from growth. Surplus wages,
   Social Security, pensions and annuities stay outside the portfolio
-- RMDs and tax use the primary's age while they live, then the survivor's
+- RMDs use the primary's age while they live, then the survivor's. Tax uses each
+  person's own age. A couple files jointly through the year of a death (the last
+  year both are marked alive), then the survivor files as single
 - RMDs start at 73, or 75 for anyone born in 1960 or later, with birth year as
   `START_YEAR` minus age, per person. `rmd_start_age` in `api/eggnest/rmd.py`
   is the one rule; its 73 for people born in 1959 rests on a proposed regulation
 
 ### Tax Integration (`api/eggnest/tax.py`)
-- Uses `policyengine_us.Microsimulation` with custom `MonteCarloDataset`
-- Batches all scenarios into a single PolicyEngine run per simulation year
-- Calculates federal + state income tax on capital gains, SS, dividends, employment income
+- `household_year.py` holds `HouseholdYear`, the one form in which a household reaches the tax engine: who is alive, ages, each person's income by type, and filing status. `simulation.py` fills it in. New income types go there, not in the simulator's own tax logic
+- `TaxCalculator` sends each distinct household to one `policyengine_us.Simulation` per simulated year, as one list per variable, then groups couples
+- Calculates federal and state income tax and employee payroll tax
 
 ### API Endpoints
 - `GET /programs` - List agent-callable programs, primary outputs, caveats, and CLI entry points

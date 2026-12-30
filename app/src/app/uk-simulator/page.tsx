@@ -14,8 +14,9 @@ import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 import { colors, chartColors } from "../../lib/design-tokens";
 import {
   formatGBP,
+  sippAccessHint,
+  sippGapHint,
   summarizeUKOutcome,
-  UK_MINIMUM_PENSION_AGE,
 } from "../../lib/uk-outcome";
 
 const Plot = dynamic(() => import("react-plotly.js"), { ssr: false });
@@ -308,6 +309,7 @@ function InputsPanel({
   withdrawalRate: number;
 }) {
   const employmentIncome = input.employment_income ?? 0;
+  const [today] = useState(() => new Date());
   return (
     <div className="space-y-5">
       <Section title="You">
@@ -365,7 +367,7 @@ function InputsPanel({
         />
         <LogRangeField
           label="SIPP / workplace pension"
-          hint={`DC pension pot · drawable from age ${UK_MINIMUM_PENSION_AGE}`}
+          hint={`DC pension pot · ${sippAccessHint(input.current_age, today)}`}
           value={input.sipp_balance}
           onChange={(v) => updateField("sipp_balance", v)}
           min={0}
@@ -494,6 +496,7 @@ function InputsPanel({
           />
           <RangeField
             label="Retirement age"
+            hint={sippGapHint(input.current_age, input.retirement_age ?? 67, today)}
             value={input.retirement_age ?? 67}
             onChange={(v) => updateField("retirement_age", v)}
             min={input.current_age + 1}

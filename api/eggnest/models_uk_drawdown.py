@@ -30,6 +30,14 @@ MAX_TAX_FREE_FRACTION = 0.25
 _MAX_POUNDS = 100_000_000.0
 
 
+def minimum_pension_age_on(day: date) -> int:
+    """The normal minimum pension age in force on a day from 6 April 2010
+    (Finance Act 2004 s.279(1))."""
+    if day < MINIMUM_PENSION_AGE_RISES:
+        return MINIMUM_PENSION_AGE
+    return LATER_MINIMUM_PENSION_AGE
+
+
 def minimum_pension_age_date(birth_date: date) -> date | None:
     """The day someone reaches the minimum pension age (Finance Act 2004 s.279):
     55, or 57 for anyone who turns 55 from 6 April 2028. None for births before

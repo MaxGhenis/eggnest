@@ -14,7 +14,7 @@ from __future__ import annotations
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated
 
-from pydantic import AfterValidator
+from pydantic import AfterValidator, Field
 
 _CENT = Decimal("0.01")
 
@@ -45,3 +45,23 @@ def _decimal(value: float) -> Decimal:
 
 # An amount of money, in dollars or pounds, rounded to the cent on the way in.
 Money = Annotated[float, AfterValidator(to_the_cent)]
+
+# The most a retirement simulation takes for one amount, in dollars or pounds.
+# PolicyEngine holds amounts as 32-bit floats, which end near 3.4e38. A trillion
+# leaves room for a century of growth at the highest returns the inputs allow.
+MAX_SIMULATED_AMOUNT = 1_000_000_000_000
+
+
+def _zero_or_a_cent(value: float) -> float:
+    """Refuse a positive amount too small to divide by, such as 1e-310."""
+    if 0 < value < 0.01:
+        raise ValueError("Amounts must be zero or at least 0.01")
+    return value
+
+
+# An amount a retirement simulation starts from.
+SimulatedAmount = Annotated[
+    float,
+    Field(ge=0, le=MAX_SIMULATED_AMOUNT, allow_inf_nan=False),
+    AfterValidator(_zero_or_a_cent),
+]
