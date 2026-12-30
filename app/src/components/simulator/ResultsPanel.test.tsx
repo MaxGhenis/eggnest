@@ -165,4 +165,13 @@ describe("Withdrawal rate", () => {
     expect(screen.getByText("From portfolio in year 1")).toBeInTheDocument();
     expect(screen.queryByText("No starting portfolio")).not.toBeInTheDocument();
   });
+
+  it("compares delay from the planned age only before claiming", () => {
+    renderPanel(500000, 4, { ...DEFAULT_PARAMS, current_age: 61, social_security_start_age: 62 });
+    expect(screen.getByText("+77% benefit")).toBeInTheDocument();
+    cleanup();
+    renderPanel(500000, 4, { ...DEFAULT_PARAMS, current_age: 67 });
+    expect(screen.queryByText("Delay SS to 70")).not.toBeInTheDocument();
+    expect(screen.queryByText("Compare claiming ages")).not.toBeInTheDocument();
+  });
 });

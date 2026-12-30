@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { IconArrowDown, IconArrowUp, IconPigMoney, IconClock, IconFileText, IconChartBar, IconShield, type Icon } from "@tabler/icons-react";
 import dynamic from "next/dynamic";
 import type { SimulationInput, SimulationResult } from "../../lib/api";
 import { colors, chartColors } from "../../lib/design-tokens";
 import {
   ASSUMED_INFLATION,
+  benefitLimits, delayGain, earningsOverlap, earningsWarning, receivesSocialSecurity, withdrawalLimits,
   formatCurrency,
   formatPercent,
   getSuccessRateInterpretation,
@@ -32,8 +33,18 @@ interface ResultsPanelProps {
 const sectionCls = "section-card";
 
 export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
-  const { params, simulation } = useSimulationContext();
+  const { params, simulation, spouse, activeHoldings = [] } = useSimulationContext();
   const comparisons = useComparisonContext();
+  const { setBirthYear, setPiaMonthly } = comparisons;
+  useEffect(() => {
+    setBirthYear?.(new Date().getFullYear() - params.current_age);
+    setPiaMonthly?.(params.social_security_monthly);
+  }, [params.current_age, params.social_security_monthly, setBirthYear, setPiaMonthly]);
+  const limits = [...benefitLimits(params, spouse), ...withdrawalLimits(params, spouse, activeHoldings)];
+  const years = params.max_age - params.current_age;
+  const earningsTest = (params.social_security_monthly && earningsOverlap(params, params.current_age, years)) ||
+    (params.has_spouse && spouse?.social_security_monthly && earningsOverlap(spouse, spouse.age, years));
+  if (earningsTest) limits.push(earningsWarning);
   const scenarios = useScenarioContext();
 
   const result = simulation.result!;
@@ -111,6 +122,10 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
       </p>
 
       {/* Portfolio chart */}
+      {limits.length > 0 && <section className={sectionCls}>
+        <h3>What the simulator leaves out</h3>
+        {limits.map(text => <p key={text} className="mt-2 text-sm">{text}</p>)}
+      </section>}
       {medianPath.length > 0 && (
         <PortfolioChart result={result} ages={ages} selectedYearIndex={selectedYearIndex} setSelectedYearIndex={setSelectedYearIndex} />
       )}
@@ -135,9 +150,13 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
         onCompareStates={comparisons.handleCompareStates} onToggleCompareState={comparisons.toggleCompareState}
         onResetComparison={() => { comparisons.setStateComparisonResult(null); comparisons.setSelectedCompareStates([]); }} />
 
+      {receivesSocialSecurity(params.current_age, params.social_security_start_age) ?
+        <p>You can’t compare claiming ages once you receive Social Security.</p> : <>
+      {!earningsTest && comparisons.piaMonthly > 0 && earningsOverlap(params, params.current_age, years, 62, comparisons.birthYear) && <p>{earningsWarning}</p>}
       <SSTimingComparison ssTimingResult={comparisons.ssTimingResult} isComparingSSTiming={comparisons.isComparingSSTiming}
         birthYear={comparisons.birthYear} setBirthYear={comparisons.setBirthYear} piaMonthly={comparisons.piaMonthly} setPiaMonthly={comparisons.setPiaMonthly}
         onCompare={comparisons.handleCompareSSTimings} onReset={() => comparisons.setSSTimingResult(null)} />
+      </>}
 
       <AllocationComparison allocationResult={comparisons.allocationResult} isComparingAllocations={comparisons.isComparingAllocations}
         onCompare={comparisons.handleCompareAllocations} onReset={() => comparisons.setAllocationResult(null)} />
@@ -391,7 +410,8 @@ function WhatIfScenarios({ params, onWhatIf }: { params: SimulationInput; onWhat
           { label: "Spend 10% more", value: `${formatCurrency(Math.round(params.annual_spending * 1.1))}/yr`, icon: IconArrowUp, mod: { annual_spending: Math.round(params.annual_spending * 1.1) } },
           // 10% more than nothing is nothing.
           ...(params.initial_capital === 0 ? [] : [{ label: "10% more savings", value: formatCurrency(Math.round((params.initial_capital ?? 0) * 1.1)), icon: IconPigMoney, mod: { initial_capital: Math.round((params.initial_capital ?? 0) * 1.1) } }]),
-          ...(params.social_security_start_age < 70 ? [{ label: "Delay SS to 70", value: "+24% benefit", icon: IconClock, mod: { social_security_start_age: 70 } }] : []),
+          ...(params.social_security_monthly > 0 && params.current_age < params.social_security_start_age && params.social_security_start_age < 70
+            ? [{ label: "Delay SS to 70", value: `+${delayGain(params.current_age, params.social_security_start_age)}% benefit`, icon: IconClock, mod: { social_security_start_age: 70 } }] : []),
         ].map(({ label, value, icon, mod }) => (
           <button key={label}
             className="flex flex-col items-center gap-2 rounded-[var(--radius-md)] border border-[var(--color-border-light)] bg-[var(--color-bg-card)] p-4 text-center transition-all hover:border-[var(--color-primary-200)] hover:shadow-[var(--shadow-md)] hover:-translate-y-0.5"
