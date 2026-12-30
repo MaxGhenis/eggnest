@@ -100,3 +100,40 @@ def test_progress_counts_living_households_even_without_savings(monkeypatch):
     assert summaries[1]["active_paths"] == 0
     assert summaries[1]["median_tax"] == 1000.0000
     assert summaries[1]["share_alive"] == 0.4
+
+
+def test_tax_engine_gets_no_annuity_after_household_death(monkeypatch):
+    alive = np.ones((100, 3), dtype=bool)
+    alive[:60, 1:] = False
+    monkeypatch.setattr("eggnest.simulation.generate_alive_mask", lambda *args: alive)
+    payments = []
+
+    def record_income(households):
+        # The tax engine receives annuity payments in the pension column.
+        payments.append(households.pension.copy())
+        return bill(np.zeros(100))
+
+    for kind in ("fixed_period", "life_with_guarantee"):
+        simulator = MonteCarloSimulator(
+            SimulationInput(
+                state="TX",
+                current_age=65,
+                max_age=67,
+                initial_capital=100_000,
+                annual_spending=12_000,
+                n_simulations=100,
+                has_annuity=True,
+                annuity={
+                    "annuity_type": kind,
+                    "monthly_payment": 1000,
+                    "guarantee_years": 10,
+                },
+            )
+        )
+        payments.clear()
+        simulator.tax_calc.calculate_batch_taxes = record_income
+        simulator.run()
+        first, second = payments
+        np.testing.assert_array_equal(first, 12000.0000)
+        np.testing.assert_array_equal(second[:60], 0.0000)
+        np.testing.assert_array_equal(second[60:], 12000.0000)
