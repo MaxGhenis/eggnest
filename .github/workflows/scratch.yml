@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["review-96--figures-2"]
+        req: ["review-96--page-walk-2", "review-97--walk-2"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
