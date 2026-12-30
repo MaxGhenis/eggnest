@@ -236,8 +236,27 @@ ones that depend on the inputs.
 
 The Scottish rates need a 2026/27 encoding that neither tax engine holds. Most
 of what Housing Benefit and Council Tax Reduction need for pensioners remains
-unencoded in rulespec-uk, so the page warns when a draw ends guarantee credit,
-which passports people to both.
+unencoded in rulespec-uk. When a draw ends Guarantee Credit, the page warns
+about that help and NHS costs. Northern Ireland has help with rates instead
+of Council Tax Reduction. Losing all Pension Credit can also mean losing Cold
+Weather Payments, a free TV licence from age 75 and, in England and Wales,
+the £150 Warm Home Discount if entitlement changes by the qualifying date.
+
+The comparison and ladder count Guarantee Credit alone. For people who
+qualify for Savings Credit, an extra pound of qualifying income between
+£208.07 and £238 a week can cost about 40p of Pension Credit where the
+ladder shows £1. Above £238 the 40p loss can continue where the ladder
+shows zero, until Savings Credit runs out.
+
+For people who reach State Pension age by the end of the year, the page
+warns when the taxable draw takes their own income over £35,000. HMRC
+recovers any Winter Fuel Payment. The calculator checks neither entitlement
+nor payment size and leaves the recovery out of spending money.
+
+On a taxable flexible withdrawal the provider may deduct too much under
+an emergency code. You can claim the excess back. The figures show the
+year’s tax. They leave out any charge on future defined contribution
+pension saving above the usual £10,000 money purchase annual allowance.
 
 ## Deployment
 

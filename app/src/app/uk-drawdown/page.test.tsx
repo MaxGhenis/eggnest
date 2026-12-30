@@ -553,4 +553,25 @@ describe("UKDrawdownPage", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("slider")).not.toBeInTheDocument();
   });
+
+  it("explains linked help when credit ends", async () => {
+    await openPage();
+    edit("Amount to draw in 2026/27", "3016");
+    const warning = screen.getByText(/You’d get no Guarantee Credit/);
+    expect(warning).toHaveTextContent("£150 Warm Home Discount");
+    expect(warning).toHaveTextContent("Cold Weather Payments");
+    expect(warning).toHaveTextContent("NHS");
+    expect(warning).toHaveTextContent("TV licence");
+  });
+
+  it("warns only when taxable draw takes income past £35,000", async () => {
+    await openPage();
+    edit("Other pensions and annuities", "24140");
+    edit("Amount to draw in 2026/27", "2000");
+    expect(screen.queryByText(/Winter Fuel Payment/)).not.toBeInTheDocument();
+    edit("Amount to draw in 2026/27", "2004");
+    expect(screen.getByText(/Winter Fuel Payment/)).toHaveTextContent("HMRC");
+    edit("Other pensions and annuities", "26000");
+    expect(screen.queryByText(/Winter Fuel Payment/)).not.toBeInTheDocument();
+  });
 });

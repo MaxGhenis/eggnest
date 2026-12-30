@@ -341,6 +341,17 @@ function Results({
     inputs.dividend_income;
   const comparison = comparedWithNoDraw(chosen, none);
   const creditGone = guaranteeCreditEnds(chosen, none);
+  const inNorthernIreland = inputs.region === "Northern Ireland";
+  // The form doesn't ask sex, so use the later of the two cutoffs.
+  const mayGetSavingsCredit = inputs.birth_date < "1953-04-06";
+  // A null date means both State Pension ages fell before this tax year.
+  const pensionAge = result.state_pension_age_date;
+  const incomePence = Math.round(income * 100);
+  const winterLimitPence = 35_000 * 100;
+  const crossesWinterLimit =
+    (!pensionAge || pensionAge <= "2027-04-05") &&
+    incomePence <= winterLimitPence &&
+    incomePence + Math.round(chosen.taxable_draw * 100) > winterLimitPence;
   const taxCitations = result.income_tax.citations;
   const creditCitations = result.pension_credit.citations;
   const engine = run.sources.find((source) => source.name === "Axiom rules engine");
@@ -360,7 +371,27 @@ function Results({
         <p className="font-[var(--font-display)] text-[clamp(1.85rem,1.3rem+1.9vw,2.85rem)] leading-[1.12]">
           {headline(inputs.draw_source, inputs.draw_amount, chosen.money_to_spend, result.tax_year_label)}
         </p>
-        {comparison && <p className="mt-3 text-lg">{comparison}</p>}
+        {mayGetSavingsCredit && (
+          <p className="mt-3 max-w-2xl">
+            We count only Guarantee Credit. If you get Savings Credit, you may lose about 40p
+            per extra pound of qualifying income between £208.07 and £238 a week where we show
+            a £1 loss. Above £238 you can still lose 40p where we show no loss, until your
+            Savings Credit runs out.
+          </p>
+        )}
+        {comparison && (
+          <p className="mt-3 text-lg">
+            {mayGetSavingsCredit && "This comparison leaves out Savings Credit. "}
+            {comparison}
+          </p>
+        )}
+        {crossesWinterLimit && (
+          <p className="mt-3 max-w-2xl">
+            This draw takes your own income over £35,000. If you get a Winter Fuel Payment,
+            HMRC takes it back. For someone living alone that can mean £200 or £300.
+            We leave that out of the amount you have to spend.
+          </p>
+        )}
         {creditGone && (
           <p className="mt-3 flex max-w-2xl items-start gap-2 text-[0.95rem]">
             <IconAlertTriangle
@@ -368,9 +399,16 @@ function Results({
               size={20}
               className="mt-0.5 shrink-0 text-[var(--color-warning-text)]"
             />
-            You’d get no Guarantee Credit, the part of Pension Credit we work out, at this draw. If
-            you get Housing Benefit or Council Tax Reduction, those can fall too, and we leave them
-            out.
+            <span>
+              You’d get no Guarantee Credit, the part of Pension Credit we work out, at this draw.
+              You could lose help with NHS costs. Your Housing Benefit or{" "}
+              {inNorthernIreland ? "help with rates" : "Council Tax Reduction"} could fall too.
+              If all your Pension Credit ends, you could lose Cold Weather Payments and a free TV
+              licence if you’re 75 or over.
+              {!inNorthernIreland &&
+                " You could also lose the £150 Warm Home Discount if you no longer get Pension Credit on the qualifying date."}
+              {" "}We leave this help out.
+            </span>
           </p>
         )}
         <a
@@ -426,12 +464,17 @@ function Results({
       </section>
 
       {!locked && result.bands.length > 0 && (
-        <PoundLadder
-          bands={result.bands}
-          sweep={result.sweep}
-          draw={inputs.draw_amount}
-          balance={balance}
-        />
+        <div>
+          {mayGetSavingsCredit && (
+            <p className="mb-3">These amounts show what you keep without Savings Credit.</p>
+          )}
+          <PoundLadder
+            bands={result.bands}
+            sweep={result.sweep}
+            draw={inputs.draw_amount}
+            balance={balance}
+          />
+        </div>
       )}
 
       <section
