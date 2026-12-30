@@ -297,7 +297,7 @@ class SimulationInput(BaseModel):
     )
     bond_index: Literal["treasury", "bnd"] = Field(
         default="bnd",
-        description="Bond index: 'treasury' (10-Year, 1928-2024) or 'bnd' (Total Bond Market, 2007-2024)",
+        description="Bond index: 'treasury' (10-Year, 1928-2024) or 'bnd' (Total Bond Market, 2008-2024)",
     )
 
     @field_validator("state")
@@ -813,7 +813,11 @@ class SSTimingResult(BaseModel):
     success_rate: float
     median_final_value: float
     total_ss_income_median: float = Field(
-        ..., description="Total SS income over lifetime (median)"
+        ...,
+        description=(
+            "Total Social Security in today's dollars assuming the claimant "
+            "lives to max_age. Annual benefit times the years from claiming to max_age."
+        ),
     )
     total_taxes_median: float
     breakeven_vs_62: int | None = Field(
