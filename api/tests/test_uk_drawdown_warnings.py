@@ -4,12 +4,12 @@ from eggnest.core.uk_drawdown_year import run_uk_drawdown_year_scenario
 
 
 def scenario(**changes):
-    inputs = dict(
-        birth_date="1958-06-15",
-        state_pension=9_360,
-        sipp_balance=10_000,
-        draw_amount=3_016,
-    )
+    inputs = {
+        "birth_date": "1958-06-15",
+        "state_pension": 9_360,
+        "sipp_balance": 10_000,
+        "draw_amount": 3_016,
+    }
     return run_uk_drawdown_year_scenario(inputs | changes)
 
 
