@@ -1,0 +1,120 @@
+# UK income tax and National Insurance figures by tax year, for the UK simulator.
+#
+# tax_uk.py puts these in place of the figures in policyengine-uk-compiled
+# 0.20.0, which has the 2025/26 Scottish bands for 2026/27, projects them with
+# prices for 2027/28, raises every limit from 2028/29, and keeps the 2025/26
+# dividend rates. Drop an entry once the engine has it right;
+# tests/test_uk_tax_years.py says when that is.
+#
+# Groups and names are the engine's, except that `uk_limits` and
+# `scottish_limits` are the upper limits of each band but the top one, in £ of
+# taxable income. The engine still supplies every rate that isn't here.
+#
+# `from` is the year a tax year starts in (2027 is 2027/28). An entry holds until
+# the next one. Limits stop at 2030/31. tax_uk.py raises later years' with prices,
+# as the law does for income tax and policy for National Insurance. `status` is one
+# of:
+#   law        in force for those years
+#   announced  government policy that is not yet law
+#   proposed   in a draft budget that the Scottish Parliament hasn't voted on
+#   assumed    nobody has said, so this is Eggnest's assumption
+# Sources read on 24 December 2026.
+
+income_tax:
+  personal_allowance:
+    - from: 2026
+      value: 12_570
+      status: law
+      source: >-
+        Finance Act 2021 s.5(2), as amended by Finance Act 2026 s.10(3): £12,570
+        for each year to 2030/31
+      url: https://www.legislation.gov.uk/ukpga/2021/26/section/5
+
+  uk_limits:
+    - from: 2026
+      value: [37_700, 125_140]
+      status: law
+      source: >-
+        Basic rate limit: Finance Act 2021 s.5(1), as amended by Finance Act 2026
+        s.10(2), £37,700 for each year to 2030/31. Higher rate limit: Finance Act
+        2023 s.6(4), £125,140 to 2027/28, and from 2028/29 Income Tax Act 2007
+        s.10(5A), twice the Personal Allowance plus £100,000
+      url: https://www.legislation.gov.uk/ukpga/2023/1/section/6
+
+  scottish_limits:
+    - from: 2026
+      value: [3_967, 16_956, 31_092, 62_430, 125_140]
+      status: law
+      source: >-
+        Scottish Rate Resolution for 2026/27 (motion S6M-20844, agreed 19 February
+        2026)
+      url: https://www.parliament.scot/chamber-and-committees/votes-and-motions/S6M-20844
+    - from: 2027
+      value: [4_106, 17_547, 31_092, 62_430, 125_140]
+      status: proposed
+      source: >-
+        Scottish Budget 2027/28, 3 December 2026: bands of income up to £16,676,
+        £30,117, £43,662, £75,000 and £125,140, each less the £12,570 Personal
+        Allowance except the last, where no allowance is left
+      url: https://www.gov.scot/publications/scottish-income-tax-rates-and-bands/pages/2027-to-2028/
+    - from: 2028
+      value: [4_106, 17_547, 31_092, 62_430, 125_140]
+      status: assumed
+      source: >-
+        The Scottish Parliament sets its bands a year at a time, so later years
+        keep the 2027/28 proposal
+      url: https://www.gov.scot/publications/scottish-income-tax-rates-and-bands/pages/2027-to-2028/
+
+  dividend_basic_rate:
+    - from: 2026
+      value: 0.1075
+      status: law
+      source: >-
+        Income Tax Act 2007 s.8(1) (the dividend ordinary rate), as amended by
+        Finance Act 2026 s.4 for 2026/27 and later years
+      url: https://www.legislation.gov.uk/ukpga/2026/11/section/4
+
+  dividend_higher_rate:
+    - from: 2026
+      value: 0.3575
+      status: law
+      source: >-
+        Income Tax Act 2007 s.8(2) (the dividend upper rate), as amended by
+        Finance Act 2026 s.4 for 2026/27 and later years
+      url: https://www.legislation.gov.uk/ukpga/2026/11/section/4
+
+national_insurance:
+  # The annual amounts: SI 2001/1004 reg 11 takes them for an earnings period of a
+  # year. An employee paid weekly has £242 and £967 a week (reg 10).
+  primary_threshold_annual:
+    - from: 2026
+      value: 12_570
+      status: law
+      source: Social Security (Contributions) Regulations 2001 reg 11(3)(b)
+      url: https://www.legislation.gov.uk/uksi/2001/1004/regulation/11
+    - from: 2027
+      value: 12_570
+      status: announced
+      source: "Budget 2026, Annex A: £242 a week in 2027/28, as in 2026/27"
+      url: https://www.gov.uk/government/publications/budget-2026-overview-of-tax-legislation-and-rates-ootlar/annex-a-rates-and-allowances
+    - from: 2028
+      value: 12_570
+      status: announced
+      source: "Budget 2025: £12,570 from April 2028 until April 2031"
+      url: https://www.gov.uk/government/publications/budget-2025-document/budget-2025-html
+  upper_earnings_limit_annual:
+    - from: 2026
+      value: 50_270
+      status: law
+      source: Social Security (Contributions) Regulations 2001 reg 11(2A)(b)
+      url: https://www.legislation.gov.uk/uksi/2001/1004/regulation/11
+    - from: 2027
+      value: 50_270
+      status: announced
+      source: "Budget 2026, Annex A: £967 a week in 2027/28, as in 2026/27"
+      url: https://www.gov.uk/government/publications/budget-2026-overview-of-tax-legislation-and-rates-ootlar/annex-a-rates-and-allowances
+    - from: 2028
+      value: 50_270
+      status: announced
+      source: "Budget 2025: £50,270 from April 2028 to April 2031"
+      url: https://www.gov.uk/government/publications/budget-2025-document/budget-2025-html

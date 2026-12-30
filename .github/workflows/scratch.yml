@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["review-96--figures-1"]
+        req: ["review-96--page-mutate", "review-96--page-walk", "review-97--walk-1", "review-98--docs-and-matrix"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
