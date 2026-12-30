@@ -161,6 +161,19 @@ class USDrawdownYearInput(BaseModel):
         description="Required when filing jointly, absent otherwise.",
     )
 
+    # Optional household expenses. These affect eligibility and deductions,
+    # but the money to spend figure is before paying household bills.
+    monthly_rent: Money = _dollars("Monthly rent.")
+    monthly_mortgage: Money = _dollars("Monthly principal and interest, no escrow.")
+    property_tax: Money = _dollars("Yearly real estate taxes on your home.")
+    home_insurance: Money = _dollars("Yearly homeowners insurance.")
+    heating_or_cooling: bool = Field(
+        default=False, description="Pay separately for heating or cooling."
+    )
+    monthly_medical: Money = _dollars(
+        "Monthly out-of-pocket medical expenses beyond Medicare premiums."
+    )
+
     # Household income for 2026 before any draw, $
     taxable_interest: Money = _income("Taxable interest.")
     tax_exempt_interest: Money = _income(
@@ -657,6 +670,9 @@ class USDrawdownYearResult(BaseModel):
     state_income_tax: USDrawdownFigure
     other_taxes: USDrawdownFigure
     benefits: USDrawdownFigure
+    snap_possible: bool = Field(
+        default=False, description="SNAP pays or may pay after expense deductions."
+    )
     coverage_at_chosen_draw: dict[str, bool] = Field(
         description=(
             "Health coverage PolicyEngine-US finds the household eligible for "

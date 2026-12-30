@@ -383,6 +383,10 @@ def _person_inputs(
             {
                 "bank_account_assets": {year: inputs.cash_savings},
                 "stock_assets": {year: inputs.taxable_balance},
+                # One set of bills per household, including on joint returns.
+                "rent": {year: inputs.monthly_rent * 12},
+                "real_estate_taxes": {year: inputs.property_tax},
+                "other_medical_expenses": {year: inputs.monthly_medical * 12},
             }
         )
     values["ssi_countable_resources"] = {year: own_savings(inputs, who, person)}
@@ -428,6 +432,20 @@ def build_situation(inputs: USDrawdownYearInput, draws: np.ndarray) -> dict:
         }
         for group in ("spm_units", "families", "marital_units"):
             situation[group][f"{group}_{index}"] = {"members": list(members)}
+        situation["spm_units"][f"spm_units_{index}"].update(
+            {
+                "mortgage_payments": {year: inputs.monthly_mortgage * 12},
+                "homeowners_insurance": {year: inputs.home_insurance},
+                "has_heating_cooling_expense": {year: inputs.heating_or_cooling},
+            }
+        )
+        home = situation["households"][f"household_{index}"]
+        if inputs.monthly_mortgage:
+            home["tenure_type"] = {year: "OWNED_WITH_MORTGAGE"}
+        elif inputs.monthly_rent:
+            home["tenure_type"] = {year: "RENTED"}
+        elif inputs.property_tax or inputs.home_insurance:
+            home["tenure_type"] = {year: "OWNED_OUTRIGHT"}
     return situation
 
 
@@ -462,6 +480,7 @@ class USYearArrays:
     people_on_medicare: int = 0
     medicare_lines: list[float] = field(default_factory=list)
     medicare_published_year: int = 0
+    snap_possible: bool = False
 
     @property
     def taxes(self) -> np.ndarray:
@@ -587,7 +606,16 @@ class PolicyEngineUSYear:
             round(float(sim.map_result(enrolled, "person", "household")[0]))
         )
 
+        # is_snap_eligible: seniors need no gross test. Expenses can change
+        # net income, but cannot remedy a failed asset test outside categorical
+        # eligibility. Check both SNAP fiscal years in the calendar year.
+        snap_possible = any(
+            np.any(sim.calculate(test, f"{year}-{month}"))
+            for month in ("01", "10")
+            for test in ("meets_snap_asset_test", "meets_snap_categorical_eligibility")
+        )
         return USYearArrays(
+            snap_possible=snap_possible,
             federal_income_tax=federal,
             state_income_tax=state,
             other_taxes=sum(other_tax_parts.values(), np.zeros(len(draws))),

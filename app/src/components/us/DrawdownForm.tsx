@@ -131,7 +131,8 @@ function PersonIncome({
         onChange={(government_pension_income) => onChange({ government_pension_income })}
       />
       <NumberField
-        label="Earnings"
+        label="Wages"
+        hint="From an employer. We don’t work out self-employment tax."
         prefix="$"
         value={person.earnings}
         onChange={(earnings) => onChange({ earnings })}
@@ -261,6 +262,56 @@ export function DrawdownForm({
           <PersonIncome person={form.spouse} state={form.state} onChange={spouse} />
         </Group>
       )}
+
+      <details className="rounded-lg border border-[var(--color-border)] p-4">
+        <summary className="cursor-pointer font-medium">Housing and medical costs</summary>
+        <p className="my-3 text-sm">
+          Enter household totals for 2026. These can change benefits and tax.
+          Money to spend is what you have before paying these bills.
+        </p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <NumberField
+            label="Monthly rent"
+            prefix="$"
+            value={form.monthly_rent ?? 0}
+            onChange={(monthly_rent) => onChange({ monthly_rent })}
+          />
+          <NumberField
+            label="Monthly mortgage payment"
+            hint="Principal and interest only. Enter tax and insurance separately."
+            prefix="$"
+            value={form.monthly_mortgage ?? 0}
+            onChange={(monthly_mortgage) => onChange({ monthly_mortgage })}
+          />
+          <NumberField
+            label="Yearly property tax"
+            prefix="$"
+            value={form.property_tax ?? 0}
+            onChange={(property_tax) => onChange({ property_tax })}
+          />
+          <NumberField
+            label="Yearly home insurance"
+            prefix="$"
+            value={form.home_insurance ?? 0}
+            onChange={(home_insurance) => onChange({ home_insurance })}
+          />
+          <NumberField
+            label="Monthly medical costs"
+            hint="What you pay out of pocket, apart from Medicare premiums."
+            prefix="$"
+            value={form.monthly_medical ?? 0}
+            onChange={(monthly_medical) => onChange({ monthly_medical })}
+          />
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={form.heating_or_cooling ?? false}
+              onChange={(event) => onChange({ heating_or_cooling: event.target.checked })}
+            />
+            We pay separately for heating or cooling
+          </label>
+        </div>
+      </details>
 
       <Group title="Interest and dividends in 2026">
         <NumberField

@@ -970,6 +970,11 @@ export function inputProblem(inputs: USDrawdownYearInput): string | null {
     inputs.dividends,
     inputs.taxable_balance,
     inputs.cash_savings,
+    inputs.monthly_rent ?? 0,
+    inputs.monthly_mortgage ?? 0,
+    inputs.property_tax ?? 0,
+    inputs.home_insurance ?? 0,
+    inputs.monthly_medical ?? 0,
   ];
   if (amounts.some((amount) => amount > LARGEST_AMOUNT)) return "Enter amounts up to $100 million.";
   // Withdrawals and conversions come out of the traditional balance; the API

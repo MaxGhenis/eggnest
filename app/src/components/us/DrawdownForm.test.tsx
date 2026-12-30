@@ -227,7 +227,9 @@ describe("DrawdownForm", () => {
     expect(screen.getByLabelText("Your birth year")).toHaveAccessibleDescription(
       "We cover people 65 or older by the end of 2026.",
     );
-    expect(screen.getByLabelText("Earnings")).not.toHaveAttribute("aria-describedby");
+    expect(screen.getByLabelText("Wages")).toHaveAccessibleDescription(
+      "From an employer. We don’t work out self-employment tax.",
+    );
   });
 
   it("promises a required minimum only when withdrawals come from IRAs", () => {
@@ -278,4 +280,16 @@ describe("DrawdownForm", () => {
     renderForm();
     expect(document.getElementById("your-figures")?.tagName).toBe("FORM");
   });
+});
+
+it("opens optional household costs and distinguishes wages from self-employment", () => {
+  const { onChange } = renderForm();
+  const summary = screen.getByText("Housing and medical costs");
+  expect(summary.closest("details")).not.toHaveAttribute("open");
+  fireEvent.click(summary);
+  type(screen.getByLabelText("Monthly rent"), "800");
+  expect(onChange).toHaveBeenLastCalledWith({ monthly_rent: 800 });
+  fireEvent.click(screen.getByRole("checkbox", { name: /heating or cooling/ }));
+  expect(onChange).toHaveBeenLastCalledWith({ heating_or_cooling: true });
+  expect(screen.getByLabelText("Wages")).toHaveAccessibleDescription(/self-employment/);
 });

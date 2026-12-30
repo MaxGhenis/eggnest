@@ -449,6 +449,7 @@ class _Run:
     """Everything one evaluation of the engine returns."""
 
     evaluated: _Evaluated
+    snap_possible: bool
     people_on_medicare: int
     medicare_lines: list[float]
     medicare_published_year: int
@@ -462,6 +463,7 @@ def _evaluate(
     arrays = engine.evaluate(inputs, draws)
     money = cash_income(inputs) + draws - arrays.taxes + arrays.benefits
     return _Run(
+        snap_possible=arrays.snap_possible,
         evaluated=_Evaluated(
             draws=draws,
             taxable_draw=taxable_draw(inputs, draws),
@@ -886,6 +888,7 @@ def run_us_drawdown_year(
     )
     other_tax_keys = _other_tax_keys(merged, chosen, no_draw)
     return USDrawdownYearResult(
+        snap_possible=first_run.snap_possible or "snap" in merged.programs,
         tax_year=inputs.tax_year,
         state=inputs.state,
         filing_status=inputs.filing_status,

@@ -127,7 +127,7 @@ function enterIncome(group: string, person: USDrawdownPerson) {
   edit(scope.getByLabelText("Social Security"), person.social_security);
   edit(scope.getByLabelText("Pensions and annuities"), person.pension_income);
   edit(scope.getByLabelText("Government pensions"), person.government_pension_income);
-  edit(scope.getByLabelText("Earnings"), person.earnings);
+  edit(scope.getByLabelText("Wages"), person.earnings);
 }
 
 /** Types a household into the form the way a reader would. */
@@ -521,9 +521,9 @@ describe("USDrawdownPage", () => {
           });
         }),
     );
-    edit(byLabel("Earnings"), 100);
+    edit(byLabel("Wages"), 100);
     await waitFor(() => expect(runMock).toHaveBeenCalledTimes(2));
-    edit(byLabel("Earnings"), 200);
+    edit(byLabel("Wages"), 200);
     await waitFor(() => expect(aborted).toEqual([true]));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });

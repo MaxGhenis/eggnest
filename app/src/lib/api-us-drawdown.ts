@@ -37,6 +37,12 @@ export interface USDrawdownYearInput {
   taxable_balance: number;
   taxable_gain_share: number;
   cash_savings: number;
+  monthly_rent?: number;
+  monthly_mortgage?: number;
+  property_tax?: number;
+  home_insurance?: number;
+  heating_or_cooling?: boolean;
+  monthly_medical?: number;
   draw_source: USDrawSource;
   draw_owner: USDrawOwner;
   /** For a traditional draw, the kind of account it comes from. */
