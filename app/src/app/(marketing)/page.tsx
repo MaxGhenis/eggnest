@@ -4,13 +4,13 @@ import type { Metadata } from "next";
 export const metadata: Metadata = {
   title: "Eggnest - Know if your money will last",
   description:
-    "Monte Carlo simulation meets real tax law. See thousands of possible futures for your finances — the full range of possibilities.",
+    "Compare retirement outcomes across 800 simulated paths in the UK or 1,000 in the US.",
   alternates: { canonical: "/" },
   openGraph: {
     siteName: "Eggnest",
     title: "Eggnest - Know if your money will last",
     description:
-      "Monte Carlo simulation meets real tax law. See thousands of possible futures for your finances.",
+      "Compare retirement outcomes across 800 simulated paths in the UK or 1,000 in the US.",
     url: "/",
   },
 };
@@ -36,9 +36,8 @@ export default function HomePage() {
               will last.
             </h1>
             <p className="mt-6 max-w-md text-xl leading-relaxed text-[var(--color-text-muted)]">
-              Monte Carlo simulation meets real tax law. See thousands of
-              possible futures for your finances&mdash;the full range of
-              possibilities.
+              See how long your savings could last across 800 simulated paths
+              in the UK or 1,000 in the US.
             </p>
             <div className="mt-8 flex flex-wrap gap-4">
               <Link
@@ -93,11 +92,11 @@ export default function HomePage() {
                   <rect x="10" y="48" width="20" height="8" fill="rgba(217, 119, 6, 0.1)" />
                   <text x="35" y="54" fontSize="10" fill="#374151">Possible range</text>
                 </g>
-                <text x="85" y="55" fontSize="10" fill="#d97706" fontWeight="500">1,000 simulations</text>
+                <text x="85" y="55" fontSize="10" fill="#d97706" fontWeight="500">800 UK paths / 1,000 US paths</text>
                 <path d="M 130 60 L 150 80" stroke="#d97706" strokeWidth="1" fill="none" />
               </svg>
               <p className="mt-4 text-center text-sm italic text-[var(--color-text-muted)]">
-                Each line is a possible future. Which one will be yours?
+                The line shows the median. The shaded bands show the range of outcomes.
               </p>
             </div>
           </div>
@@ -118,13 +117,8 @@ export default function HomePage() {
           they boom, they surprise. A single projection hides the range of
           outcomes that could shape your financial future.
         </p>
-        <div className="mt-12 grid grid-cols-1 gap-6 sm:grid-cols-2">
+        <div className="mx-auto mt-12 max-w-xl">
           {[
-            {
-              value: "2x",
-              label:
-                "difference between good and bad market sequences with identical average returns",
-            },
             {
               // UK simulator defaults (age 65, £500k, £30k real spending,
               // seed 42) run with 2,000 paths (the page runs 800),
@@ -171,8 +165,8 @@ export default function HomePage() {
                   <path d="M7 16l4-4 4 4 5-6" />
                 </svg>
               ),
-              title: "1,000 simulations",
-              desc: "Not one projection\u2014thousands. See the full range of what could happen based on historical market behavior.",
+              title: "Simulated market returns",
+              desc: "By default, the US simulator draws whole years of stock and bond returns at random from 2008 to 2024.",
             },
             {
               icon: (
@@ -182,7 +176,7 @@ export default function HomePage() {
                 </svg>
               ),
               title: "Real tax calculations",
-              desc: "Powered by PolicyEngine. Actual federal and state tax law\u2014not estimates. See your true after-tax income.",
+              desc: "PolicyEngine calculates taxes for the US pages and the UK simulator. The UK drawdown calculator uses Axiom.",
             },
             {
               icon: (
@@ -191,8 +185,8 @@ export default function HomePage() {
                   <path d="M12 6v6l4 2" />
                 </svg>
               ),
-              title: "Longevity-aware",
-              desc: "Accounts for time horizons and life expectancy. Near-term outcomes weighted appropriately.",
+              title: "How we count success",
+              desc: "Each path counts once. We check whether your savings last while you’re alive.",
             },
             {
               icon: (
@@ -264,8 +258,8 @@ export default function HomePage() {
             },
             {
               num: "2",
-              title: "We simulate 1,000 futures",
-              desc: "Using historical market data and actual tax law to model your financial trajectory.",
+              title: "We simulate retirement",
+              desc: "We run 800 paths for the UK and 1,000 for the US.",
             },
             {
               num: "3",
