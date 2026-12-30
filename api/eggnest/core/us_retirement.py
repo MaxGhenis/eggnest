@@ -169,11 +169,13 @@ def _sources() -> list[ModelSource]:
             notes="Microsimulation framework used by PolicyEngine US.",
         ),
         ModelSource(
-            name="Eggnest's embedded mortality assumptions (unknown source)",
-            notes=(
-                "Eggnest uses these rates to simulate survival for individuals "
-                "and couples. Their source is unidentified (issue #35)."
+            name=(
+                "Social Security Administration 2023 period life table "
+                "(replaces mortality rates of unknown source)"
             ),
+            url="https://www.ssa.gov/oact/STATS/table4c6.html",
+            version="2026 Trustees Report",
+            notes="Eggnest uses annual rates for each person and sets the age-119 rate to 1.",
         ),
         ModelSource(
             name="US market return datasets",

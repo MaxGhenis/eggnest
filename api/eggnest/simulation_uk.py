@@ -589,6 +589,7 @@ def _iterate_years(
             inputs.current_age,
             inputs.gender,
             rng,
+            "UK",
         )
         if inputs.include_mortality
         else np.ones((n_sims, n_years + 1), dtype=bool)
