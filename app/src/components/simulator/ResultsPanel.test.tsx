@@ -165,4 +165,39 @@ describe("Withdrawal rate", () => {
     expect(screen.getByText("From portfolio in year 1")).toBeInTheDocument();
     expect(screen.queryByText("No starting portfolio")).not.toBeInTheDocument();
   });
+
+  it("labels frozen estates and tied zero outcomes", () => {
+    renderPanel(500_000, 12);
+    expect(screen.getByText(/at death or at age 95/i)).toBeInTheDocument();
+    expect(screen.getAllByText("The money ran out")).toHaveLength(5);
+  });
+
+  it("counts ties at positive percentiles without mortality", () => {
+    renderPanel(500_000, 12, { ...DEFAULT_PARAMS, include_mortality: false });
+    const { simulation } = vi.mocked(useSimulationContext).mock.results.at(-1)!.value;
+    cleanup();
+    simulation.result.percentiles = { p5: 100, p25: 100, p50: 100, p75: 100, p95: 100 };
+    render(<ResultsPanel onEditInputs={vi.fn()} onWhatIf={vi.fn()} />);
+    expect(screen.getByText("At least 95% of outcomes are this or higher")).toBeInTheDocument();
+    expect(screen.queryByText(/at death/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("Living households", () => {
+  it.each([0.462, 0])("shows a share of %s in both views", (share_alive) => {
+    const year = {
+      age: 85, year_index: 0, share_alive, portfolio_start: 100, portfolio_end: 100,
+      portfolio_return: 0, employment_income: 0, social_security: 12000, pension: 0,
+      dividends: 0, annuity: 0, total_income: 12000, withdrawal: 0, federal_tax: 0,
+      state_tax: 0, total_tax: 0, effective_tax_rate: 0, net_income: 12000,
+    };
+    render(<>
+      <YearBreakdownTable result={{ ...result, year_breakdown: [year] }} />
+      <YearDetailPanel year={year} selectedYearIndex={0} totalYears={1}
+        onClose={vi.fn()} onPrevious={vi.fn()} onNext={vi.fn()} />
+    </>);
+    expect(screen.getAllByText(share_alive ? /46\.2%/ : /nobody alive/i)).toHaveLength(2);
+    expect(screen.queryAllByText("$12K")).toHaveLength(share_alive ? 3 : 0);
+    if (!share_alive) expect(screen.queryByText("$100")).not.toBeInTheDocument();
+  });
 });

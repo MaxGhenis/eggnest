@@ -262,7 +262,11 @@ A couple files jointly for the year in which one of them dies, and the survivor 
 
 Someone with a spouse always files jointly. The API changes "single" with a spouse to "married filing jointly", and says so in the result's assumptions. It refuses a joint return without a spouse, because the spouse's age and income decide the tax, and it refuses "head of household" with one. A head of household without a spouse keeps that status.
 
-The results report tax in three ways, each a median across paths. A figure made from others, such as total income or the tax rate, is worked out on each path before the median is taken. So the medians in one year needn't add up, and the rate isn't the median tax over the median income.
+The yearly table shows the share of households with someone alive at the start of each year. Only those households count toward the medians for income, withdrawals, reinvestment and taxes, even if they have no savings left. Returns also require savings at the start of the year. If nobody is alive, the table gives no figures. With mortality off, everyone lives through the plan.
+
+Balances and lifetime totals include every path. The chart holds each balance steady after the last person dies, so the final balance is the balance at death or at the plan's last age.
+
+The simulator works out total income and the tax rate on each path before taking the median. So the medians in one year needn't add up, and the rate isn't the median tax over the median income.
 
 - **Total taxes**: Every living year's income and payroll tax, including tax on wages after the portfolio runs out
 - **Withdrawals after tax**: Each year's withdrawals less that year's tax and any RMD put back, or zero if those are larger. Income left after spending pays tax first, then withdrawals. Other income pays any tax the withdrawals can't

@@ -97,7 +97,7 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
         <div className="metric-card">
           <div className="text-[0.65rem] font-semibold uppercase tracking-wider text-[var(--color-text-light)]">Median final</div>
           <div className="mt-1.5 text-2xl font-bold tabular-nums text-[var(--color-text)]">{formatCurrency(result.median_final_value)}</div>
-          <div className="mt-1 text-xs text-[var(--color-text-muted)]">50th pctl at age {params.max_age}</div>
+          <div className="mt-1 text-xs text-[var(--color-text-muted)]">{params.include_mortality ? "Balance at death or at age" : "50th pctl at age"} {params.max_age}</div>
         </div>
         <div className="metric-card">
           <div className="text-[0.65rem] font-semibold uppercase tracking-wider text-[var(--color-text-light)]">10-yr depletion risk</div>
@@ -108,6 +108,7 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
 
       <p className="text-xs text-[var(--color-text-muted)]">
         Spending and Social Security rise {formatPercent(ASSUMED_INFLATION)}{" "}a year with inflation. Pensions and annuity payments don&apos;t. Balances are in future dollars, so they buy less than the same amount today.
+        {params.include_mortality && " The chart and final balances include all paths. We hold each balance steady after the last person dies."}
       </p>
 
       {/* Portfolio chart */}
@@ -117,7 +118,7 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
 
       {/* Year detail */}
       {selectedYearIndex !== null && result.year_breakdown[selectedYearIndex] && (
-        <YearDetailPanel year={result.year_breakdown[selectedYearIndex]} selectedYearIndex={selectedYearIndex}
+        <YearDetailPanel year={result.year_breakdown[selectedYearIndex]} selectedYearIndex={selectedYearIndex} showSurvival={params.include_mortality}
           totalYears={result.year_breakdown.length} onClose={() => setSelectedYearIndex(null)}
           onPrevious={() => setSelectedYearIndex(Math.max(0, selectedYearIndex - 1))}
           onNext={() => setSelectedYearIndex(Math.min(result.year_breakdown.length - 1, selectedYearIndex + 1))} />
@@ -126,7 +127,7 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
       <OutcomeDistribution result={result} />
       <TaxSummary result={result} state={params.state} />
 
-      {result.year_breakdown.length > 0 && <YearBreakdownTable result={result} />}
+      {result.year_breakdown.length > 0 && <YearBreakdownTable result={result} showSurvival={params.include_mortality} />}
 
       {annuityResult && <AnnuityComparison annuityResult={annuityResult} />}
 
@@ -229,7 +230,12 @@ function DetailRow({ label, value, highlight }: { label: string; value: string; 
   );
 }
 
-export function YearDetailPanel({ year, selectedYearIndex, totalYears, onClose, onPrevious, onNext }: {
+function survivalLabel(share: number) {
+  return share > 0 && share < 0.0005 ? "<0.1%" : formatPercent(share);
+}
+
+export function YearDetailPanel({ year, selectedYearIndex, totalYears, onClose, onPrevious, onNext, showSurvival = true }: {
+  showSurvival?: boolean;
   year: SimulationResult["year_breakdown"][0]; selectedYearIndex: number; totalYears: number;
   onClose: () => void; onPrevious: () => void; onNext: () => void;
 }) {
@@ -242,6 +248,8 @@ export function YearDetailPanel({ year, selectedYearIndex, totalYears, onClose, 
         </div>
       </div>
       <div className="p-6">
+      {year.share_alive === 0 ? <p>Nobody alive this year.</p> : <>
+      {showSurvival && year.share_alive != null && <p>{survivalLabel(year.share_alive)} of households still alive</p>}
       <div className="grid gap-6 sm:grid-cols-3">
         <div>
           <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-light)] mb-2">Portfolio</h4>
@@ -270,7 +278,10 @@ export function YearDetailPanel({ year, selectedYearIndex, totalYears, onClose, 
           <p className="mt-1 text-xs text-[var(--color-text-light)]">Total tax as a share of income plus withdrawals</p>
         </div>
       </div>
-      <p className="mt-4 text-xs text-[var(--color-text-light)]">Each figure is the middle one across all paths, so the lines may not add up to the totals or give the tax rate. The return is the middle one across households still alive with savings at the start of the year.</p>
+      <p className="mt-4 text-xs text-[var(--color-text-light)]">
+        {showSurvival && year.share_alive != null ? "Balances include all paths. Other medians cover households with someone still alive" : "Each figure is the middle one across all paths"}, so the lines may not add up to the totals or give the tax rate. The return is the middle one across households still alive with savings at the start of the year.
+      </p>
+      </>}
       <div className="mt-4 flex justify-between">
         <button className="rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-white px-4 py-1.5 text-sm font-medium text-[var(--color-text-muted)] transition-all hover:bg-[var(--color-gray-50)] disabled:opacity-40" disabled={selectedYearIndex === 0} onClick={onPrevious}>
           &larr; Previous
@@ -292,11 +303,19 @@ function OutcomeDistribution({ result }: { result: SimulationResult }) {
         <table className="w-full table-auto-style">
           <thead><tr><th>Percentile</th><th>Final portfolio</th><th>Interpretation</th></tr></thead>
           <tbody>
-            <tr><td>5th (conservative)</td><td>{formatCurrency(result.percentiles.p5)}</td><td className="text-[var(--color-text-muted)]">95% of outcomes exceed this</td></tr>
-            <tr><td>25th</td><td>{formatCurrency(result.percentiles.p25)}</td><td className="text-[var(--color-text-muted)]">75% of outcomes are better</td></tr>
-            <tr className="!bg-[var(--color-primary-50)] font-semibold"><td>50th (median)</td><td>{formatCurrency(result.percentiles.p50)}</td><td className="text-[var(--color-text-muted)]">The "typical" outcome</td></tr>
-            <tr><td>75th</td><td>{formatCurrency(result.percentiles.p75)}</td><td className="text-[var(--color-text-muted)]">25% of outcomes are better</td></tr>
-            <tr><td>95th (optimistic)</td><td>{formatCurrency(result.percentiles.p95)}</td><td className="text-[var(--color-text-muted)]">Only 5% exceed this</td></tr>
+            {([5, 25, 50, 75, 95] as const).map(percentile => {
+              const balance = result.percentiles[`p${percentile}`];
+              const suffix = percentile === 5 ? " (conservative)" : percentile === 50 ? " (median)" : percentile === 95 ? " (optimistic)" : "";
+              return (
+                <tr key={percentile} className={percentile === 50 ? "!bg-[var(--color-primary-50)] font-semibold" : undefined}>
+                  <td>{percentile}th{suffix}</td>
+                  <td>{formatCurrency(balance)}</td>
+                  <td className="text-[var(--color-text-muted)]">
+                    {balance === 0 ? "The money ran out" : `At least ${100 - percentile}% of outcomes are this or higher`}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -342,7 +361,8 @@ export function TaxSummary({ result, state }: { result: SimulationResult; state:
   );
 }
 
-export function YearBreakdownTable({ result }: { result: SimulationResult }) {
+export function YearBreakdownTable({ result, showSurvival = true }: { result: SimulationResult; showSurvival?: boolean }) {
+  const showShare = showSurvival && result.year_breakdown.some(year => year.share_alive != null);
   return (
     <div className={sectionCls}>
       <details>
@@ -352,11 +372,14 @@ export function YearBreakdownTable({ result }: { result: SimulationResult }) {
         </summary>
         <div className="mt-4 overflow-x-auto">
           <table className="w-full table-auto-style">
-            <thead><tr><th>Age</th><th>Start</th><th>Income</th><th>Withdrawal</th><th>Taxes</th><th>Tax rate</th><th>End</th></tr></thead>
+            <thead><tr><th>Age</th>{showShare && <th>Still alive</th>}<th>Start</th><th>Income</th><th>Withdrawal</th><th>Taxes</th><th>Tax rate</th><th>End</th></tr></thead>
             <tbody>
-              {result.year_breakdown.map((year) => (
+              {result.year_breakdown.map((year) => year.share_alive === 0 ? (
+                <tr key={year.year_index}><td>{year.age}</td><td colSpan={showShare ? 7 : 6}>Nobody alive this year.</td></tr>
+              ) : (
                 <tr key={year.year_index}>
                   <td>{year.age}</td>
+                  {showShare && <td>{year.share_alive == null ? "—" : survivalLabel(year.share_alive)}</td>}
                   <td>{formatCurrency(year.portfolio_start)}</td>
                   <td title={`Employment: ${formatCurrency(year.employment_income)}, SS: ${formatCurrency(year.social_security)}`}>{formatCurrency(year.total_income)}</td>
                   <td>{formatCurrency(year.withdrawal)}</td>
@@ -369,7 +392,8 @@ export function YearBreakdownTable({ result }: { result: SimulationResult }) {
           </table>
         </div>
         <p className="mt-3 text-xs text-[var(--color-text-light)]">
-          Taxes are federal and state income tax, plus payroll tax on wages. Tax rate is that total as a share of income plus withdrawals. Each figure is the middle one across all paths, so you can&apos;t work out the rate from the others in its row.
+          Taxes are federal and state income tax, plus payroll tax on wages. Tax rate is that total as a share of income plus withdrawals.{" "}
+          {showShare ? "Start and end balances include all paths. Other medians cover households with someone still alive" : "Each figure is the middle one across all paths"}, so you can&apos;t work out the rate from the others in its row.
         </p>
       </details>
     </div>

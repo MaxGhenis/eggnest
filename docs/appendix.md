@@ -215,7 +215,13 @@ function simulate(plan):
                 the path fails, if it hasn't failed already
 
     success_rate = share of paths that never fail
-    every other figure = a median or percentile across paths
+    balances and lifetime totals include all paths, with estates frozen at death
+    for each year:
+        share_alive = fraction of paths with someone alive as the year starts
+        if share_alive is zero, show no yearly figures
+        take medians of income, withdrawals, reinvestment, taxes and tax rates
+            over paths with someone alive, including those without savings
+        for the median return, also require a positive opening balance
 
 
 function withdraw(amount, strategy):

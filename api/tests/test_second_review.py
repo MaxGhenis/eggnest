@@ -72,7 +72,7 @@ class TestTotalIncome:
                     "social_security",
                     "qualified_dividends",
                     "ordinary_dividends",
-                )
+                )[households.alive.any(axis=1)]
             )
             return flat_tax(households, ordinary=0.2, gains=0.1, dividends=0.1)
 

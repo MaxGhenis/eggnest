@@ -22,6 +22,7 @@ import {
   receivesSocialSecurity,
   startAgeIfNotReceiving,
   startAgeIfReceiving,
+  withValidStartAge,
 } from "../../lib/simulatorUtils";
 
 /* Shared field wrapper classes */
@@ -62,7 +63,7 @@ export function useWizardSteps({
     {
       id: "money", title: "Your money", subtitle: "How much have you saved, and how much do you need?",
       content: (
-        <MoneyStep params={params} updateParam={updateParam} spouse={spouse} portfolioMode={portfolioMode}
+        <MoneyStep params={params} updateParam={updateParam} spouse={spouse} annuity={annuity} portfolioMode={portfolioMode}
           setPortfolioMode={setPortfolioMode} holdings={holdings} setHoldings={setHoldings}
           withdrawalStrategy={withdrawalStrategy} setWithdrawalStrategy={setWithdrawalStrategy} />
       ),
@@ -154,7 +155,15 @@ export function AboutYouStep({ params, updateParam }: {
   );
 }
 
-export function MoneyStep({ params, updateParam, spouse, portfolioMode, setPortfolioMode, holdings, setHoldings, withdrawalStrategy, setWithdrawalStrategy }: {
+function currentIncome(person: SimulationInput | SpouseInput, age: number) {
+  const wages = age < person.retirement_age ? person.employment_income : 0;
+  const benefits = receivesSocialSecurity(age, withValidStartAge(person).social_security_start_age)
+    ? person.social_security_monthly * 12 : 0;
+  return wages + benefits + person.pension_annual;
+}
+
+export function MoneyStep({ params, updateParam, spouse, annuity = params.annuity, portfolioMode, setPortfolioMode, holdings, setHoldings, withdrawalStrategy, setWithdrawalStrategy }: {
+  annuity?: AnnuityInput;
   params: SimulationInput;
   updateParam: <K extends keyof SimulationInput>(key: K, value: SimulationInput[K]) => void;
   spouse: SpouseInput;
@@ -168,7 +177,10 @@ export function MoneyStep({ params, updateParam, spouse, portfolioMode, setPortf
   const totalPortfolio = portfolioMode === "detailed" && holdings.length > 0
     ? holdings.reduce((sum, h) => sum + h.balance, 0)
     : (params.initial_capital ?? 0);
-  const withdrawalRate = totalPortfolio > 0 ? (params.annual_spending / totalPortfolio) * 100 : 0;
+  const income = currentIncome(params, params.current_age)
+    + (params.has_spouse ? currentIncome(spouse, spouse.age) : 0)
+    + (params.has_annuity && annuity ? annuity.monthly_payment * 12 : 0);
+  const withdrawalRate = totalPortfolio > 0 ? Math.max(0, params.annual_spending - income) / totalPortfolio * 100 : 0;
   const rateContext = getWithdrawalRateContext(withdrawalRate);
 
   return (
@@ -200,7 +212,7 @@ export function MoneyStep({ params, updateParam, spouse, portfolioMode, setPortf
                 min={0} step={10000}
                 className="w-full border-none bg-transparent px-2 py-2.5 text-sm focus:outline-none" />
             </div>
-            <div className={hintCls}>Total savings and investments</div>
+            <div className={hintCls}>We tax this as a brokerage account. If you have savings in a 401(k) or IRA, use By account type.</div>
           </div>
           <div className={fieldCls}>
             <label className={labelCls}>

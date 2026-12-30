@@ -692,8 +692,8 @@ class TestAnnuityAfterDeath:
         )
         first, second = result.year_breakdown
         assert first.annuity == first.net_income == 12_000
-        # The median household is alive with 40 deaths and dead with 60.
-        expected = 12_000 if dead == 40 else 0
+        # Every living household receives 12 × $1,000 = $12,000.
+        expected = 12_000 if dead < 100 else 0
         assert second.annuity == second.total_income == expected
         assert second.net_income == expected
         # The annuity covers spending, so no estate or survivor draws anything.

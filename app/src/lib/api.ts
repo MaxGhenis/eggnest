@@ -381,6 +381,8 @@ export interface SimulationInput {
 export interface YearBreakdown {
   age: number;
   year_index: number;
+  /** Fraction with someone alive. Older results include estates in income. */
+  share_alive?: number | null;
   portfolio_start: number;
   portfolio_end: number;
   portfolio_return: number;
@@ -461,6 +463,7 @@ export interface YearProgressSummary {
   p25_portfolio: number;
   p75_portfolio: number;
   active_paths: number;
+  share_alive?: number;
   median_tax: number;
   median_withdrawal: number;
 }

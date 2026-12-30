@@ -380,13 +380,23 @@ class SimulationInput(BaseModel):
 
 
 class YearBreakdown(BaseModel):
-    """One simulated year, each figure a median across paths.
+    """Balances include frozen estates. Cash flows and rates use living households.
 
     Different paths can supply each median, so the figures need not add up.
     """
 
     age: int = Field(..., description="Age during this year")
     year_index: int = Field(..., description="Year index (0 = first year)")
+    share_alive: float | None = Field(
+        default=None,
+        ge=0,
+        le=1,
+        description=(
+            "Fraction of paths with someone alive at the start of the year. "
+            "At zero, cash flows and rates are placeholders, not medians. "
+            "Older results lack this field and include estates in cash flows."
+        ),
+    )
 
     # Portfolio
     portfolio_start: float = Field(..., description="Portfolio value at start of year")
