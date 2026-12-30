@@ -185,7 +185,7 @@ export function MoneyStep({ params, updateParam, spouse, portfolioMode, setPortf
             onClick={() => setPortfolioMode("detailed")}>By account type</button>
         </div>
         <div className={hintCls}>
-          {portfolioMode === "simple" ? "Enter a single total value" : "Enter each account separately for tax-optimized withdrawals"}
+          {portfolioMode === "simple" ? "Enter a single total value" : "Enter each account separately so we can tax withdrawals by account type"}
         </div>
       </div>
 
@@ -217,7 +217,7 @@ export function MoneyStep({ params, updateParam, spouse, portfolioMode, setPortf
           <div className={fieldCls}>
             <label className={labelCls}>Your holdings</label>
             <div className="rounded-[var(--radius-md)] border border-[var(--color-primary-200)] bg-[var(--color-primary-50)] p-3 text-sm">
-              <p className="font-medium text-[var(--color-primary-dark)]">Track each account for tax-optimized withdrawals</p>
+              <p className="font-medium text-[var(--color-primary-dark)]">We tax withdrawals by account type</p>
               <p className="mt-1 text-xs text-[var(--color-primary)]">{describeRequiredWithdrawals(params.current_age, params.has_spouse ? spouse.age : undefined)}</p>
             </div>
             <HoldingsEditor holdings={holdings} onChange={setHoldings} />

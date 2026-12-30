@@ -49,7 +49,7 @@ COLORS = {
 
 ## Abstract
 
-Retirement planning requires balancing multiple uncertainties: market returns, longevity, inflation, and tax policy. Existing Monte Carlo simulators either ignore taxes entirely or use simplified effective tax rates that miss important interactions between account types, withdrawal strategies, and bracket inflation. We present Eggnest, a retirement planning framework that integrates Monte Carlo simulation with PolicyEngine, an open-source tax-benefit microsimulation model. For a reference case—a {eval}`r.reference.description` with {eval}`r.reference.portfolio_description`—the taxable-first withdrawal strategy achieves {eval}`r.strategies.taxable_first.success_pct` success rate versus {eval}`r.strategies.traditional_first.success_pct` for traditional-first, despite higher lifetime taxes. The framework enforces required minimum distributions (RMDs), models calendar-year bracket inflation, and distinguishes tax treatment across traditional (ordinary income), Roth (tax-free), and taxable (capital gains) accounts. We find that withdrawal strategy choice can affect both success probability and total lifetime taxes by meaningful amounts, with the optimal strategy depending on individual circumstances.
+Retirement planning involves uncertainty about market returns, longevity, inflation and tax policy. Eggnest combines Monte Carlo simulation with PolicyEngine, an open-source tax-benefit microsimulation model. It enforces required minimum distributions (RMDs), uses calendar-year tax brackets and distinguishes the tax treatment of traditional, Roth and taxable accounts.
 
 ## Introduction
 
@@ -62,7 +62,7 @@ Retirement planning fundamentally involves answering: "Will I have enough money 
 3. **Inflation**: Both general inflation and tax bracket inflation affect real purchasing power
 4. **Tax policy**: Different account types receive different tax treatment, and tax brackets change over time
 
-Monte Carlo simulation addresses the first two uncertainties by running thousands of potential scenarios with randomly sampled returns and mortality outcomes {cite:p}`cooley1998`. However, most existing tools either ignore taxes or use crude approximations that miss important dynamics.
+Monte Carlo simulation addresses the first two uncertainties by sampling returns and mortality outcomes {cite:p}`cooley1998`.
 
 ### Limitations of Existing Tools
 
@@ -83,13 +83,13 @@ Current retirement calculators fall into several categories:
 
 ### Contribution
 
-Eggnest addresses these limitations through three innovations:
+Eggnest models four aspects of retirement withdrawals:
 
 1. **Real tax microsimulation**: Integration with PolicyEngine {cite:p}`policyengine2024` works out federal and state income tax, with their deductions, credits and phase-outs, and the payroll taxes that employees pay.
 
 2. **Holdings-aware withdrawals**: The framework models individual holdings by account type (traditional 401k, Roth IRA, taxable) and fund type, applying correct tax treatment to each withdrawal.
 
-3. **Calendar-year bracket inflation**: Tax calculations use the appropriate future year, so PolicyEngine applies inflation-adjusted brackets. The same nominal income faces lower effective rates in future years.
+3. **Calendar-year bracket inflation**: Tax calculations use the appropriate future year, so PolicyEngine applies inflation-adjusted brackets.
 
 4. **RMD enforcement**: Required minimum distributions from traditional accounts are automatically calculated and enforced from age 73 or 75, depending on birth year, using IRS Uniform Lifetime Table factors {cite:p}`irs2022`.
 
@@ -145,7 +145,7 @@ plt.show()
 
 ### Monte Carlo Simulation
 
-The simulator runs {eval}`r.n_simulations` independent paths, each representing a potential retirement outcome. For each simulation path and each year:
+The US page runs 1,000 paths. Each path counts equally toward the success rate. For each path and each year:
 
 1. **Determine spending need**: Annual spending requirement, adjusted for any income sources (Social Security, pension, employment)
 2. **Calculate withdrawals**: Withdraw from accounts according to the selected strategy
@@ -156,12 +156,15 @@ The simulator runs {eval}`r.n_simulations` independent paths, each representing 
 
 A path fails in the first year that it ends with no balance after using or needing the portfolio. At the end of each year, a balance under half a cent counts as $0: it is a rounding error, not money. The rule applies to each holding, which is all of one fund in one account type. There are at most 20, so it never clears as much as ten cents in a year. Someone who starts with no savings succeeds only while other income leaves nothing for a portfolio to pay. Income and its tax continue after the portfolio runs out.
 
-Returns are modeled as log-normal with parameters calibrated to historical data {cite:p}`shiller2015,damodaran2024`:
+By default, the US simulator draws a whole year at random from 2008–2024 for each simulated year (`bootstrap`). It uses the same year for world stocks (VT) and US bonds (BND), including their income. A 30-year path draws from just 17 years, so years repeat.
 
-| Asset Class | Mean Return | Standard Deviation |
-|-------------|-------------|-------------------|
-| Stocks (S&P 500) | {eval}`r.stock_return_fmt` | 18% |
-| Bonds (Aggregate) | {eval}`r.bond_return_fmt` | 6% |
+The API offers three other ways to generate nominal returns:
+
+- `block_bootstrap` draws blocks of consecutive years at random.
+- `historical` picks a random starting year and follows the years in order. Both this method and the block method wrap from the last year to the first.
+- `normal` draws stock and bond returns independently from normal distributions. The annual total return defaults are a 7% mean and 16% standard deviation for stocks and 4% and 8% for bonds.
+
+With individual holdings, the simulator uses `bootstrap` for requests for `historical` or `normal`.
 
 ### Holdings-Based Portfolio Model
 
@@ -190,39 +193,9 @@ The framework supports four withdrawal strategies:
 
 2. **Traditional First**: Withdraw from traditional accounts first, then taxable, then Roth. May reduce RMDs in later years.
 
-3. **Roth First**: Withdraw from Roth accounts first, then taxable, then traditional. Rarely optimal but useful for comparison.
+3. **Roth First**: Withdraw from Roth accounts first, then taxable, then traditional.
 
 4. **Pro Rata**: Withdraw proportionally from all account types based on current balances. Maintains consistent tax diversification.
-
-```{code-cell} python
-:tags: [remove-input]
-
-fig, ax = plt.subplots(figsize=(8, 4))
-
-strategies = ['Taxable\nFirst', 'Traditional\nFirst', 'Roth\nFirst', 'Pro\nRata']
-success_rates = [
-    r.strategies.taxable_first.success_rate if r.strategies.taxable_first else 0.82,
-    r.strategies.traditional_first.success_rate if r.strategies.traditional_first else 0.78,
-    r.strategies.roth_first.success_rate if r.strategies.roth_first else 0.75,
-    r.strategies.pro_rata.success_rate if r.strategies.pro_rata else 0.80,
-]
-
-colors = [COLORS['taxable'], COLORS['traditional'], COLORS['roth'], COLORS['neutral']]
-bars = ax.bar(strategies, [s * 100 for s in success_rates], color=colors, alpha=0.8, edgecolor='white', linewidth=2)
-
-ax.set_ylabel('Success Rate (%)')
-ax.set_ylim(0, 100)
-ax.axhline(y=80, color=COLORS['neutral'], linestyle='--', alpha=0.5, label='80% threshold')
-
-for bar, rate in zip(bars, success_rates):
-    ax.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 2,
-            f'{rate*100:.1f}%', ha='center', fontsize=10, fontweight='bold')
-
-ax.set_title('Figure 2: Success Rate by Withdrawal Strategy\n(Reference Case)', fontweight='bold')
-ax.legend(loc='lower right')
-plt.tight_layout()
-plt.show()
-```
 
 ### Tax Integration with PolicyEngine
 
@@ -270,32 +243,7 @@ The results report tax in three ways, each a median across paths. A figure made 
 
 The yearly table also gives federal, state and payroll tax apart.
 
-Critically, we use the **calendar year** for each simulation year. If a simulation starts in 2025 and runs 30 years, year 20 uses 2045 tax brackets. PolicyEngine automatically inflates brackets for future years, so the same nominal income faces lower effective tax rates.
-
-```{code-cell} python
-:tags: [remove-input]
-
-fig, ax = plt.subplots(figsize=(8, 4))
-
-years = [2025, 2035, 2045]
-taxes = [r.bracket_inflation.tax_2025, r.bracket_inflation.tax_2035, r.bracket_inflation.tax_2045]
-
-bars = ax.bar(years, taxes, color=COLORS['primary'], alpha=0.8, width=3)
-ax.set_xlabel('Tax Year')
-ax.set_ylabel('Total Tax (Federal + State)')
-ax.set_title(f'Figure 3: Bracket Inflation Effect\n(${r.bracket_inflation.income:,} nominal income, CA resident)', fontweight='bold')
-
-for bar, tax in zip(bars, taxes):
-    ax.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 200,
-            f'${tax:,.0f}', ha='center', fontsize=10, fontweight='bold')
-
-ax.set_xticks(years)
-ax.set_ylim(0, max(taxes) * 1.15)
-plt.tight_layout()
-plt.show()
-```
-
-The same ${eval}`r.bracket_inflation.income:,` income that produces ${eval}`f"{r.bracket_inflation.tax_2025:,.0f}"` in total taxes in 2025 produces only ${eval}`f"{r.bracket_inflation.tax_2045:,.0f}"` in 2045—a {eval}`r.bracket_inflation.reduction_2045` reduction due to bracket inflation.
+PolicyEngine uses the tax brackets for each simulated calendar year.
 
 ### Required Minimum Distributions
 
@@ -323,7 +271,7 @@ Where the Life Expectancy Factor comes from the IRS Uniform Lifetime Table {cite
 | 76 | 23.7 | 81 | 19.4 | 86 | 15.2 |
 | 77 | 22.9 | 82 | 18.5 | 87 | 14.4 |
 
-For the reference case at age 75 with ${eval}`f"{r.rmd_example.traditional_balance:,}"` in traditional accounts:
+For example, at age 75 with ${eval}`f"{r.rmd_example.traditional_balance:,}"` in traditional accounts:
 
 {eval}`r.rmd_example.calculation`
 
@@ -382,29 +330,6 @@ The table shows the probability of reaching each age for someone alive at 65.
 
 At age 65, the expected number of additional full years of life is {eval}`r.mortality.male_le_fmt` for men and {eval}`r.mortality.female_le_fmt` for women. A simulation succeeds if the portfolio lasts until death or the end of the planning horizon, whichever comes first.
 
-## Results
-
-### Reference Case Analysis
-
-For the reference case ({eval}`r.reference.description`, {eval}`r.reference.portfolio_description`, ${eval}`f"{r.reference.annual_spending:,}"` annual spending):
-
-| Strategy | Success Rate | Median Final | Lifetime Taxes |
-|----------|--------------|--------------|----------------|
-| Taxable First | {eval}`r.strategies.taxable_first.success_pct` | {eval}`r.strategies.taxable_first.median_final_fmt` | {eval}`r.strategies.taxable_first.taxes_fmt` |
-| Traditional First | {eval}`r.strategies.traditional_first.success_pct` | {eval}`r.strategies.traditional_first.median_final_fmt` | {eval}`r.strategies.traditional_first.taxes_fmt` |
-| Roth First | {eval}`r.strategies.roth_first.success_pct` | {eval}`r.strategies.roth_first.median_final_fmt` | {eval}`r.strategies.roth_first.taxes_fmt` |
-| Pro Rata | {eval}`r.strategies.pro_rata.success_pct` | {eval}`r.strategies.pro_rata.median_final_fmt` | {eval}`r.strategies.pro_rata.taxes_fmt` |
-
-Several findings emerge:
-
-1. **Taxable first achieves highest success rate** despite paying more in lifetime taxes. By preserving tax-advantaged accounts longer, more wealth compounds tax-free.
-
-2. **Traditional first pays fewer taxes** but has lower success rates. Early traditional withdrawals trigger ordinary income taxes, reducing the portfolio faster in early retirement.
-
-3. **Roth first is generally suboptimal** since Roth accounts offer the most valuable tax benefit (tax-free growth forever) and should typically be preserved longest.
-
-4. **Pro rata provides middle-ground outcomes** with consistent tax diversification throughout retirement.
-
 ### Tax Treatment Matters
 
 The distinction between account types is critical:
@@ -421,7 +346,7 @@ colors_tax = [COLORS['traditional'], COLORS['taxable'], COLORS['roth']]
 
 bars = ax.bar(categories, rates, color=colors_tax, alpha=0.8, edgecolor='white', linewidth=2)
 ax.set_ylabel('Effective Tax Rate (%)')
-ax.set_title('Figure 4: Tax Treatment by Account Type\n(Illustrative, varies by income level)', fontweight='bold')
+ax.set_title('Figure 2: Tax Treatment by Account Type\n(Illustrative, varies by income level)', fontweight='bold')
 
 for bar, rate in zip(bars, rates):
     ax.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 1,
@@ -433,19 +358,6 @@ plt.show()
 ```
 
 For someone whose other income already puts them in the 22% bracket, $50,000 more from a traditional account can add $11,000 of federal tax. The same amount of long-term gains at 15% adds $7,500, and a Roth withdrawal adds nothing. At lower incomes, all three can add less.
-
-### Sensitivity to Spending Rate
-
-Success rates are highly sensitive to the spending rate (withdrawal rate as % of initial portfolio):
-
-| Spending Rate | Success Rate |
-|---------------|--------------|
-| 3% ($30k/year) | ~98% |
-| 4% ($40k/year) | ~87% |
-| 5% ($50k/year) | ~75% |
-| 6% ($60k/year) | ~60% |
-
-This aligns with the "4% rule" literature {cite:p}`bengen1994,finke2013`, though our tax-aware simulation suggests slightly lower sustainable rates when accounting for tax drag.
 
 ## Discussion
 
@@ -468,7 +380,7 @@ This aligns with the "4% rule" literature {cite:p}`bengen1994,finke2013`, though
 
 3. **Social Security uncertainty**: Future Social Security benefits may be reduced; the model assumes full scheduled benefits.
 
-4. **Inflation modeling**: Returns are modeled in nominal terms; we don't explicitly model inflation separate from bracket inflation.
+4. **Inflation**: The US simulator raises spending and Social Security at one fixed annual rate (`inflation_rate`, 2.5% by default).
 
 5. **PolicyEngine limitations**: While comprehensive, PolicyEngine may not capture every tax provision perfectly.
 
@@ -497,14 +409,12 @@ This aligns with the "4% rule" literature {cite:p}`bengen1994,finke2013`, though
 
 ## Conclusion
 
-Eggnest demonstrates that accurate tax modeling materially affects retirement planning outcomes. The integration with PolicyEngine provides the first open-source retirement simulator with real microsimulation, enabling:
+Eggnest uses PolicyEngine to model taxes in retirement simulations. The model covers:
 
-1. Accurate comparison of withdrawal strategies
+1. Withdrawal strategies
 2. Proper accounting for RMDs
 3. Calendar-year bracket inflation
 4. Account type distinctions
-
-For individuals with significant tax-deferred balances, withdrawal strategy selection can meaningfully impact both success probability and lifetime tax burden. Tools that ignore these dynamics may provide misleading guidance.
 
 The full source code is available at https://github.com/MaxGhenis/eggnest under MIT license.
 

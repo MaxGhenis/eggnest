@@ -9,7 +9,7 @@ import {
   receivesSocialSecurity, startAgeIfNotReceiving, startAgeIfReceiving, withValidStartAge,
   ASSUMED_INFLATION, buildFullParams, buildUrlParams, formatCurrency, formatPercent, getErrorInfo,
   describeAnnuityPayments, describeRequiredWithdrawals, getSuccessRateInterpretation, getWithdrawalRateContext, parseUrlParams,
-  fileJointlyWithSpouse, requiredWithdrawalStartAge, withParam,
+  EXAMPLE_PERSONAS, fileJointlyWithSpouse, requiredWithdrawalStartAge, withParam,
 } from "./simulatorUtils";
 
 describe("filing status and spouse", () => {
@@ -383,4 +383,9 @@ describe("required withdrawals", () => {
       "If your spouse outlives you, we switch to their age, and theirs have already started.",
     );
   });
+});
+
+it("shows both ages in the retiring couple example", () => {
+  const couple = EXAMPLE_PERSONAS.find(({ name }) => name === "Retiring couple")!;
+  expect(couple.description).toContain(`${couple.params.current_age} and ${couple.spouse?.age}`);
 });

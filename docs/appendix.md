@@ -2,29 +2,14 @@
 
 ## A. Return Distribution Parameters
 
-Historical return distributions are calibrated from Shiller's data (1928-2024) and Damodaran's annual updates.
+These statistics use annual nominal total returns stored in `api/eggnest/returns.py`. The default US series are VT and BND. The geometric mean is the compounded annual return. The sample standard deviation uses the number of years minus one.
 
-### Stock Returns (S&P 500)
-
-| Statistic | Value |
-|-----------|-------|
-| Arithmetic Mean | 11.7% |
-| Geometric Mean | 9.8% |
-| Standard Deviation | 19.8% |
-| Simulation Mean | 7.0% |
-| Simulation Std | 18.0% |
-
-We use conservative estimates (7% mean) to account for potential lower future returns compared to historical averages.
-
-### Bond Returns (10-Year Treasury)
-
-| Statistic | Value |
-|-----------|-------|
-| Arithmetic Mean | 5.2% |
-| Geometric Mean | 5.0% |
-| Standard Deviation | 7.8% |
-| Simulation Mean | 3.0% |
-| Simulation Std | 6.0% |
+| Series | Years | Arithmetic mean | Geometric mean | Sample standard deviation |
+|--------|-------|----------------:|---------------:|--------------------------:|
+| World stocks (VT), `VT_TOTAL_RETURNS` | 2008–2024 | 8.4% | 6.5% | 19.2% |
+| US bonds (BND), `BND_TOTAL_RETURNS` | 2008–2024 | 2.8% | 2.7% | 5.3% |
+| S&P 500, `SP500_PRICE_RETURNS` + `SP500_DIVIDEND_RETURNS` | 1928–2024 | 12.0% | 10.2% | 19.7% |
+| 10-year Treasury, `TREASURY_RETURNS` | 1928–2024 | 5.0% | 4.6% | 8.9% |
 
 ## B. Complete RMD Table
 
@@ -284,7 +269,7 @@ class SimulationInput(BaseModel):
 
     # Strategy
     withdrawal_strategy: str = "taxable_first"
-    stock_allocation: float = 0.6
+    stock_allocation: float = 1.0
 
     # Simulation
     n_simulations: int = 10000
@@ -314,6 +299,6 @@ class SimulationResult(BaseModel):
     net_withdrawn_median: float | None
     total_reinvested_median: float | None
     median_depletion_age: int | None
-    percentile_paths: PercentilePaths
-    yearly_breakdown: list[YearBreakdown]
+    percentile_paths: dict[str, list[float]]
+    year_breakdown: list[YearBreakdown]
 ```

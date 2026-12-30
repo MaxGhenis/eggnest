@@ -104,7 +104,7 @@ export const EXAMPLE_PERSONAS: Persona[] = [
   {
     id: "retiring-couple",
     name: "Retiring couple",
-    description: "Both 62, $800K saved, ready to retire",
+    description: "Ages 62 and 60, $800K saved, ready to retire",
     params: {
       initial_capital: 800000,
       annual_spending: 70000,
