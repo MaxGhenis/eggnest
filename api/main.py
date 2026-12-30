@@ -381,9 +381,17 @@ def compare_ss_timing_endpoint(timing_input: SSTimingInput):
     fra = get_full_retirement_age(birth_year)
 
     results: list[SSTimingResult] = []
-    result_62_ss_income = 0.0  # For breakeven calculation
+    ages = sorted(
+        age
+        for age in timing_input.claiming_ages
+        if max(62, timing_input.base_input.current_age) <= age <= 70
+    )
+    if not ages:
+        raise HTTPException(status_code=422, detail="No available claiming ages")
+    first = ages[0]
+    baseline = calculate_adjusted_benefit(pia_monthly, birth_year, first)
 
-    for claiming_age in sorted(timing_input.claiming_ages):
+    for claiming_age in ages:
         # Calculate adjusted benefit for this claiming age
         monthly_benefit = calculate_adjusted_benefit(
             pia_monthly=pia_monthly,
@@ -397,6 +405,7 @@ def compare_ss_timing_endpoint(timing_input: SSTimingInput):
         sim_input = _cap_comparison_simulations(timing_input.base_input).model_copy(
             update={
                 "social_security_monthly": monthly_benefit,
+                "social_security_basis": "paid",
                 "social_security_start_age": claiming_age,
             }
         )
@@ -410,29 +419,11 @@ def compare_ss_timing_endpoint(timing_input: SSTimingInput):
         years_receiving_ss = max(0, timing_input.base_input.max_age - claiming_age)
         total_ss_income = annual_benefit * years_receiving_ss
 
-        # Calculate breakeven vs 62 (if this isn't age 62)
-        breakeven_vs_62 = None
-        if claiming_age == 62:
-            result_62_ss_income = total_ss_income
-        elif claiming_age > 62 and result_62_ss_income > 0:
-            # Simplified breakeven: find age where cumulative benefits equal
-            benefit_62 = calculate_adjusted_benefit(pia_monthly, birth_year, 62) * 12
-            benefit_this = annual_benefit
-
-            # At what age does delaying catch up?
-            # Age 62 gets: benefit_62 * (age - 62)
-            # This age gets: benefit_this * (age - claiming_age)
-            # Solve: benefit_62 * (age - 62) = benefit_this * (age - claiming_age)
-            if benefit_this > benefit_62:
-                # age * benefit_62 - 62 * benefit_62 = age * benefit_this - claiming_age * benefit_this
-                # age * (benefit_62 - benefit_this) = 62 * benefit_62 - claiming_age * benefit_this
-                # age = (62 * benefit_62 - claiming_age * benefit_this) / (benefit_62 - benefit_this)
-                numerator = 62 * benefit_62 - claiming_age * benefit_this
-                denominator = benefit_62 - benefit_this
-                if denominator != 0:
-                    breakeven_age = numerator / denominator
-                    if breakeven_age > claiming_age:
-                        breakeven_vs_62 = int(round(breakeven_age))
+        # Years needed to recover the payments forgone while waiting.
+        breakeven = None
+        if monthly_benefit > baseline:
+            missed = (claiming_age - first) * baseline
+            breakeven = round(claiming_age + missed / (monthly_benefit - baseline))
 
         result = SSTimingResult(
             claiming_age=claiming_age,
@@ -443,7 +434,8 @@ def compare_ss_timing_endpoint(timing_input: SSTimingInput):
             median_final_value=sim_result.median_final_value,
             total_ss_income_median=round(total_ss_income, 2),
             total_taxes_median=sim_result.total_taxes_median,
-            breakeven_vs_62=breakeven_vs_62,
+            breakeven_vs_62=breakeven if first == 62 else None,
+            breakeven_vs_earliest=breakeven,
         )
         results.append(result)
 
@@ -452,7 +444,18 @@ def compare_ss_timing_endpoint(timing_input: SSTimingInput):
 
     highest_lifetime_income = max(results, key=lambda r: r.total_ss_income_median)
 
+    caveats = []
+    base = timing_input.base_input
+    if birth_year < 1941 and ages[-1] > fra:
+        caveats.append("We overstate delayed credits for people born before 1941.")
+    if base.employment_income and first < min(fra, base.retirement_age, base.max_age):
+        caveats.append(
+            "We skip the earnings test. Work before full retirement age can "
+            "reduce payments now and raise them later."
+        )
+
     return SSTimingComparisonResult(
+        caveats=caveats,
         birth_year=birth_year,
         full_retirement_age=fra,
         pia_monthly=pia_monthly,
