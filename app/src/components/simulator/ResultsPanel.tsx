@@ -32,13 +32,14 @@ interface ResultsPanelProps {
 const sectionCls = "section-card";
 
 export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
-  const { simulation } = useSimulationContext();
+  const { simulation, params: formParams } = useSimulationContext();
   const comparisons = useComparisonContext();
   const scenarios = useScenarioContext();
 
   const result = simulation.result!;
-  // The inputs behind this result, never the form's, which may have changed.
-  const { params, holdings } = simulation.inputs!;
+  // Older results have no input snapshot. Only compare a captured plan.
+  const params = simulation.inputs?.params ?? formParams;
+  const holdings = simulation.inputs?.holdings;
   const hasTenYearHorizon = result.percentile_paths.p50.length > 10;
   // A share of nothing has no meaning; the API sends 0.
   const hasStartingPortfolio = result.percentile_paths.p50[0] !== 0;
@@ -132,18 +133,18 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
 
       {annuityResult && <AnnuityComparison annuityResult={annuityResult} />}
 
-      <StateComparison params={params} stateComparisonResult={comparisons.stateComparisonResult}
+      {simulation.inputs && <StateComparison params={params} stateComparisonResult={comparisons.stateComparisonResult}
         isComparingStates={comparisons.isComparingStates} selectedCompareStates={comparisons.selectedCompareStates}
         onCompareStates={comparisons.handleCompareStates} onToggleCompareState={comparisons.toggleCompareState}
         options={comparisons.stateComparisonOptions} error={comparisons.stateComparisonError}
-        run={comparisons.stateComparisonRun} onResetComparison={comparisons.resetStateComparison} />
+        run={comparisons.stateComparisonRun} onResetComparison={comparisons.resetStateComparison} />}
 
-      <SSTimingComparison ssTimingResult={comparisons.ssTimingResult} isComparingSSTiming={comparisons.isComparingSSTiming}
+      {simulation.inputs && <SSTimingComparison ssTimingResult={comparisons.ssTimingResult} isComparingSSTiming={comparisons.isComparingSSTiming}
         birthYear={comparisons.birthYear} setBirthYear={comparisons.setBirthYear} piaMonthly={comparisons.piaMonthly} setPiaMonthly={comparisons.setPiaMonthly}
         options={comparisons.ssTimingOptions} error={comparisons.ssTimingError} run={comparisons.ssTimingRun}
-        onCompare={comparisons.handleCompareSSTimings} onReset={comparisons.resetSSTiming} />
+        onCompare={comparisons.handleCompareSSTimings} onReset={comparisons.resetSSTiming} />}
 
-      {!comparisons.hasAccountList && <AllocationComparison allocationResult={comparisons.allocationResult} isComparingAllocations={comparisons.isComparingAllocations}
+      {simulation.inputs && !comparisons.hasAccountList && <AllocationComparison allocationResult={comparisons.allocationResult} isComparingAllocations={comparisons.isComparingAllocations}
         options={comparisons.allocationOptions} error={comparisons.allocationError} run={comparisons.allocationRun} hasAccountList={comparisons.hasAccountList}
         onCompare={comparisons.handleCompareAllocations} onReset={comparisons.resetAllocations} />}
 
