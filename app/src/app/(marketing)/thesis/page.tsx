@@ -505,9 +505,6 @@ export default function ThesisPage() {
                 housing assistance limits, childcare subsidy cliffs.
               </p>
             </div>
-            <p className="mt-4 text-lg font-bold text-[var(--color-gray-800)]">
-              Nobody shows people these cliffs before they fall off them.
-            </p>
           </div>
 
           {/* Advisor callout */}
@@ -726,7 +723,7 @@ export default function ThesisPage() {
                 title: "Phase 4: International + scale",
                 desc: "Expand geographically and deepen advisor relationships.",
                 items: [
-                  "UK: Already supported via PolicyEngine-UK",
+                  "The UK simulator uses PolicyEngine for tax. The UK drawdown calculator uses Axiom.",
                   "Canada: In progress, pension/benefit complexity",
                   "Advisor network: Build referral flywheel among RIAs",
                   "Benefit cliffs: Partner with nonprofits, state agencies",
@@ -769,21 +766,18 @@ export default function ThesisPage() {
       >
         <div className="w-full max-w-3xl">
           <h2 className="mb-8 text-3xl font-bold text-[var(--color-gray-900)]">
-            4. The tax engine advantage
+            4. Tax engines
           </h2>
           <div className="space-y-5">
             {[
               {
-                title: "Cosilico: AI-encoded tax rules",
-                desc: "Our tax engine (transitioning from PolicyEngine to Cosilico) uses AI to encode legislation:",
+                title: "PolicyEngine and Axiom",
+                desc: "The tax engine depends on the calculator.",
                 items: [
-                  "Speed: New countries in weeks, not years",
-                  "Accuracy: Actual law, not simplified estimates",
-                  "Coverage: US (50 states), UK, Canada (in progress)",
-                  "Updates: Law changes encoded as they pass",
+                  "The US pages use PolicyEngine.",
+                  "The UK simulator uses PolicyEngine for tax.",
+                  "The UK drawdown calculator uses Axiom.",
                 ],
-                conclusion:
-                  "This is our moat. Competitors would need years to replicate.",
               },
               {
                 title: "Taxes + benefits together",
@@ -961,19 +955,11 @@ export default function ThesisPage() {
           <h2 className="mb-6 text-3xl font-bold text-[var(--color-gray-900)]">
             6. Competitive landscape
           </h2>
-          <p className="mb-8 text-lg text-[var(--color-text-muted)]">
-            We&rsquo;ve analyzed 13+ competitors across 4 categories. Despite
-            billions in cumulative funding and millions of users,{" "}
-            <strong className="text-[var(--color-text)]">
-              none combine Monte Carlo simulation with real tax calculations
-            </strong>
-            .
-          </p>
 
           {/* Feature matrix */}
           <div className="overflow-hidden rounded-[var(--radius-md)] border border-[var(--color-border)] bg-white p-6">
             <h3 className="mb-4 text-lg font-semibold">
-              The gap in the market
+              Features listed on the cards below
             </h3>
             <div className="grid grid-cols-[minmax(100px,180px)_repeat(4,1fr)] gap-2 text-center text-sm">
               <span />
@@ -1005,28 +991,14 @@ export default function ThesisPage() {
 
               {/* Competitors row */}
               <span className="px-3 py-2 text-left font-medium text-[var(--color-text)]">
-                All 13 competitors
+                All {competitors.length} competitors
               </span>
-              <span className="py-2 font-medium text-[var(--color-warning-text)]">
-                9/13
-              </span>
-              <span className="py-2 font-semibold text-[var(--color-danger-text)]">
-                0/13
-              </span>
-              <span className="py-2 font-semibold text-[var(--color-danger-text)]">
-                0/13
-              </span>
-              <span className="py-2 font-medium text-[var(--color-warning-text)]">
-                2/13
-              </span>
+              {(["monteCarlo", "realTaxes", "benefitsModeling", "openSource"] as const).map((feature) => (
+                <span key={feature} className="py-2 font-medium">
+                  {competitors.filter((card) => card[feature]).length}/{competitors.length}
+                </span>
+              ))}
             </div>
-            <p className="mt-4 rounded-r-[var(--radius-sm)] border-l-4 border-[var(--color-primary)] bg-[var(--color-primary-50)] p-4 text-sm text-[var(--color-text-muted)]">
-              <strong className="text-[var(--color-text)]">Key insight:</strong>{" "}
-              Every competitor uses tax estimates or ignores taxes entirely. None
-              model benefit cliffs. This is because accurate tax law is genuinely
-              hard&mdash;PolicyEngine represents years of work to encode actual
-              legislation.
-            </p>
           </div>
 
           {/* Category filters */}
@@ -1241,7 +1213,6 @@ export default function ThesisPage() {
                 title: "Phase 4: International (year 2-3)",
                 items: [
                   "UK launch\u2014same advisor distrust, same need for probabilistic tools",
-                  "Canada as Cosilico coverage expands",
                   "Localized content for each market\u2019s advisory fee structure",
                 ],
               },
@@ -1349,11 +1320,6 @@ export default function ThesisPage() {
                 level: "high",
               },
               {
-                q: "Cosilico execution risk",
-                a: "Transitioning from PolicyEngine to AI-encoded rules. Timeline and accuracy TBD.",
-                level: "medium",
-              },
-              {
                 q: "International expansion complexity",
                 a: "Each country has unique tax/benefit systems. UK ready, others need validation.",
                 level: "medium",
@@ -1422,10 +1388,6 @@ export default function ThesisPage() {
               <li>
                 Expand to YouTube/TikTok/Instagram where young people actually
                 are
-              </li>
-              <li>
-                International expansion via Cosilico&rsquo;s AI-encoded tax
-                rules
               </li>
               <li>Stay honest about what works and what doesn&rsquo;t</li>
             </ul>
