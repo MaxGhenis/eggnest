@@ -268,12 +268,16 @@ def _caveats(inputs: UKSimulationInput, *, axiom_tax: bool = False) -> list[str]
         caveats.append(
             "Your pay follows the earnings model you pick, in cash terms, and doesn’t rise with prices. National Insurance stops when you reach State Pension age."
         )
-    if saves:
+    if saves and inputs.sipp_contribution_share > 0:
         caveats.append(
             "What you save comes out of your own pay. We add no tax relief on pension contributions, and nothing from your employer."
         )
         caveats.append(
-            "We don’t cap what you pay in. Pension saving of more than £60,000 a year can bear a tax charge, as can more than £10,000 a year once you’ve drawn flexibly from a pot. You can put £20,000 a year into ISAs. Those are the 2026/27 limits."
+            "We don’t cap what you pay into your pension. Pension saving of more than £60,000 a year can bear a tax charge, as can more than £10,000 a year once you’ve drawn flexibly from a pot. Those are the 2026/27 limits."
+        )
+    if saves and (inputs.sipp_contribution_share < 1 or inputs.isa_balance > 0):
+        caveats.append(
+            "You can put £20,000 a year into ISAs in 2026/27. We don’t apply that limit."
         )
     if has_pot:
         caveats.append(

@@ -160,3 +160,28 @@ def test_caveats_are_fit_for_a_visitor():
         for caveat in caveats:
             assert not re.search(r"\w_\w", caveat), caveat
             assert caveat.endswith("."), caveat
+
+
+def test_simulate_uk_includes_core_caveats():
+    inputs = small_uk_input()
+    response = client.post("/simulate-uk", json=inputs.model_dump())
+    assert response.status_code == 200
+    assert response.json()["caveats"] == caveats_for(inputs)
+
+
+def test_contribution_caveats_follow_savings_split():
+    worker = {"current_age": 50, "employment_income": 40_000, "isa_balance": 0}
+    isa = _caveats(**worker, sipp_contribution_share=0, sipp_balance=50_000)
+    assert "into ISAs" in isa
+    assert "tax relief on pension contributions" not in isa
+    assert "Pension saving" not in isa
+    assert "untouched" in isa
+
+    pension = _caveats(**worker, sipp_contribution_share=1)
+    assert "into ISAs" not in pension
+    assert "Pension saving" in pension
+    assert "tax relief on pension contributions" in pension
+
+    both = _caveats(**worker, sipp_contribution_share=0.5)
+    assert "into ISAs" in both
+    assert "Pension saving" in both
