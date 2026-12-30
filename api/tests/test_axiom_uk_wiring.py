@@ -32,10 +32,11 @@ from eggnest.tax_uk import (
 WEEKLY_GUARANTEE = 238.0
 
 
-def fake_screen(*, year, weekly_income, capital):
+def fake_screen(*, year, weekly_income, capital, guarantee_growth):
     """Pure-Python stand-in for the engine: reg 15(6) and s.2 by hand."""
     tariff = np.ceil(np.maximum(np.asarray(capital) - 10_000.0, 0.0) / 500.0)
-    credit = np.maximum(WEEKLY_GUARANTEE - (np.asarray(weekly_income) + tariff), 0)
+    guarantee = WEEKLY_GUARANTEE * guarantee_growth
+    credit = np.maximum(guarantee - (np.asarray(weekly_income) + tariff), 0)
     return {
         "weekly_deemed_income": tariff,
         "annual_amount": credit * 52.0,
@@ -231,6 +232,8 @@ def _years(birth, ages, weekly_income, capital, alive=None):
             alive=alive,
             weekly_income=np.asarray(weekly_income, dtype=float),
             capital=np.asarray(capital, dtype=float),
+            start_prices=np.ones(n),
+            uprating=np.ones(n),
         )
         for age in ages
     ]
@@ -382,13 +385,14 @@ def test_savings_count_as_capital_not_their_income(fake_engine):
             inflation_rate=0.0,
             n_simulations=100,
             include_mortality=False,
-        )
+        ),
+        today=date(2027, 1, 1),
     )
     call = fake_engine[0]
     tax = calculate_uk_tax(
         UKYearInputs(
             age=70,
-            year=date.today().year,
+            year=2026,
             state_pension=np.full(1, 6_000.0),
             private_pension_income=np.zeros(1),
             savings_interest=np.zeros(1),
@@ -408,14 +412,15 @@ def test_pension_drawdown_counts_in_full_and_earnings_after_disregards(
     fake_engine,
 ):
     """Drawdown counts gross, tax-free cash included (SPC Act s.16(1)(f));
-    earnings count after half of pension contributions and £5 a week."""
+    earnings count after half of pension contributions and £5 a week. The pot is
+    small enough that the £4,250 a year it could buy is less than the draw."""
     run_uk_simulation(
         UKSimulationInput(
             current_age=70,
             max_age=70,
             annual_spending=15_000,
             state_pension_annual=0,
-            sipp_balance=200_000,
+            sipp_balance=50_000,
             employment_income=10_000,
             retirement_age=75,
             savings_rate=0.1,
@@ -434,7 +439,7 @@ def test_pension_drawdown_counts_in_full_and_earnings_after_disregards(
                 max_age=70,
                 annual_spending=15_000,
                 state_pension_annual=0,
-                sipp_balance=200_000,
+                sipp_balance=50_000,
                 employment_income=10_000,
                 retirement_age=75,
                 savings_rate=0.1,

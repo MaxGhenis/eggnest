@@ -9,6 +9,7 @@ test_axiom_uk_wiring.py.
 """
 
 import os
+from datetime import date
 
 import numpy as np
 import pytest
@@ -485,10 +486,15 @@ class TestPensionCreditScreen:
                 gia_balance=0,
                 annual_spending=9_000,
                 state_pension_annual=6_000,  # partial NI record
+                # Prices that never fall, so the pension and the guarantee keep
+                # their value in today's money.
+                return_source="gaussian",
+                inflation_rate=0.03,
                 n_simulations=100,
                 random_seed=11,
                 include_mortality=False,
-            )
+            ),
+            today=date(2026, 12, 24),
         )
         screen = result.pension_credit
         assert screen is not None
@@ -506,6 +512,41 @@ class TestPensionCreditScreen:
             citation.url.startswith("https://www.legislation.gov.uk")
             for citation in screen.citations
         )
+
+    @pytest.mark.parametrize("today", [date(2026, 12, 24), date(2027, 1, 1)])
+    def test_an_untouched_pot_can_rule_out_credit(self, today):
+        """Issue #86's example. At 70 and a 5.25% gilt yield, GAD Table 1 gives £85
+        per £1,000, so a £200,000 pot counts as £17,000 a year (SI 2002/1792 reg
+        18(2)-(3)). With £10,000 of State Pension that is far over the guarantee of
+        £12,376. The screen used to indicate credit on every path."""
+        from eggnest.models_uk import UKSimulationInput
+        from eggnest.simulation_uk import run_uk_simulation
+
+        screen = run_uk_simulation(
+            UKSimulationInput(
+                current_age=70,
+                max_age=71,
+                isa_balance=20_000,
+                sipp_balance=200_000,
+                gia_balance=0,
+                annual_spending=15_000,
+                state_pension_annual=10_000,
+                include_mortality=False,
+                return_source="gaussian",
+                expected_return=0,
+                return_volatility=0,
+                dividend_yield=0,
+                inflation_rate=0,
+                n_simulations=100,
+            ),
+            today=today,
+        ).pension_credit
+        assert screen.status == "screened"
+        assert screen.ages == [70, 71]
+        assert screen.share_of_paths_indicated == 0.0
+        assert screen.median_annual_amount == 0.0
+        assert any("reg 18" in citation.id for citation in screen.citations)
+        assert any("GAD" in citation.id for citation in screen.citations)
 
     def test_simulation_reports_under_qualifying_age(self):
         from eggnest.models_uk import UKSimulationInput
@@ -632,3 +673,35 @@ def test_axiom_tax_run_reports_its_engine(monkeypatch):
     axiom = next(s for s in envelope.sources if s.name == "Axiom rules engine")
     assert "income tax" in axiom.notes
     assert "Pension Credit" in axiom.notes
+
+
+@pytest.mark.parametrize("growth", [None, np.array([1.5])])
+def test_axiom_refuses_after_freeze(growth):
+    with pytest.raises(ValueError, match="2030/31.*fixed"):
+        axiom_uk.calculate_uk_tax_axiom(
+            _inputs(
+                year=2031, employment_income=np.array([120_000]), limit_growth=growth
+            )
+        )
+
+
+def test_credit_cutoff():
+    from eggnest.models_uk import UKSimulationInput
+    from eggnest.simulation_uk import run_uk_simulation
+
+    screen = run_uk_simulation(
+        UKSimulationInput(
+            current_age=70,
+            max_age=70,
+            annual_spending=0,
+            state_pension_annual=0,
+            sipp_balance=145_599.90,
+            n_simulations=100,
+            include_mortality=False,
+        ),
+        today=date(2026, 12, 24),
+    ).pension_credit
+    # £145,599.90 × 85/1000 = £12,375.9915. £12,375.99 / 52 rounds
+    # down to £237.99. (£238 - £237.99) × 52 = £0.52.
+    assert screen.share_of_paths_indicated == 1
+    assert screen.median_annual_amount == 0.5200

@@ -38,6 +38,7 @@ import yaml
 from .citations import Citation
 from .tax_uk import (
     DAYS_IN_52_WEEKS,
+    LAST_SET_LIMITS_YEAR,
     UKYearInputs,
     UKYearResults,
     share_of_year_over_state_pension_age,
@@ -662,6 +663,11 @@ def calculate_uk_tax_axiom(inputs: UKYearInputs) -> UKYearResults:
     delegated to the statute encodings; only income classification and the
     choice of split for the allowance (s.25(2)) live here.
     """
+    if inputs.year > LAST_SET_LIMITS_YEAR or inputs.limit_growth is not None:
+        raise ValueError(
+            "Axiom cannot index tax limits after 2030/31 while keeping the taper "
+            "threshold and dividend and savings allowances fixed. Use PolicyEngine UK."
+        )
     year = inputs.year
     ni = _statutory_inputs()["national_insurance"]
 
@@ -807,6 +813,7 @@ def pension_credit_screen(
     year: int,
     weekly_income: np.ndarray,
     capital: np.ndarray,
+    guarantee_growth: np.ndarray | float | None = None,
 ) -> dict:
     """Guarantee credit for a batch of claimant-years, one entity each.
 
@@ -816,7 +823,13 @@ def pension_credit_screen(
     on them (reg 17(10)). ``capital`` is the capital reg 15(6) deems to
     yield income: savings such as ISAs and GIAs, not pension pots (Sch V
     para 22). Actual income from that capital is disregarded (Sch IV para
-    18), so it must not be in ``weekly_income``.
+    18), so it must not be in ``weekly_income``. ``guarantee_growth`` is how much
+    higher the minimum guarantee stands in each claimant-year than in ``year``:
+    it is uprated by the same rule as the State Pension (Social Security
+    Administration Act 1992 s.150A(1)(d)). The amounts in reg 15(6) are not.
+    The retirement simulator supplies growth even in its first year. The
+    separate drawdown calculator omits it and totals individual weeks at
+    full precision.
 
     Evaluates, through the rules engine: reg 6 (single claimant's standard
     minimum guarantee), reg 15(6) (deemed weekly income from capital) and
@@ -848,6 +861,14 @@ def pension_credit_screen(
     )
     tariff = reg15["capital_deemed_weekly_income"]
 
+    income = weekly_income + tariff
+    guarantee = weekly_guarantee
+    if guarantee_growth is not None:
+        # Reg 24A favours the claimant. Remove floating-point noise at whole
+        # pennies before rounding income down and the projected guarantee up.
+        income = np.floor(np.round(income * 100, 9)) / 100
+        guarantee = np.ceil(np.round(guarantee * guarantee_growth * 100, 9)) / 100
+
     s2_inputs = {
         "claimant_is_entitled_to_guarantee_credit": True,
         "standard_minimum_guarantee": weekly_guarantee * 52.0,
@@ -856,8 +877,17 @@ def pension_credit_screen(
     s2 = _execute(
         "spca_s2",
         year=year,
-        per_entity_inputs={"claimant_income": (weekly_income + tariff) * 52.0},
-        shared_inputs=s2_inputs,
+        per_entity_inputs={
+            "claimant_income": income * 52.0,
+            "standard_minimum_guarantee": np.broadcast_to(
+                guarantee * 52.0, weekly_income.shape
+            ),
+        },
+        shared_inputs={
+            name: value
+            for name, value in s2_inputs.items()
+            if name != "standard_minimum_guarantee"
+        },
         outputs=["guarantee_credit"],
     )
 

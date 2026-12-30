@@ -70,7 +70,7 @@ export function summarizePensionCredit(
       `least one year from your Pension Credit qualifying age (${qualifyingAge})${from}.`,
     detail:
       `Where it does, the guarantee credit would be around ` +
-      `${formatGBP(typical)}/year. Checking eligibility with the DWP could ` +
+      `${formatGBP(typical)}/year in today’s money. Checking eligibility with the DWP could ` +
       `matter more than withdrawal strategy in those years.`,
   };
 }

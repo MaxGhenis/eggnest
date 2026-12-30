@@ -146,6 +146,27 @@ def state_pension_age_citation(birth: date, sex: Sex) -> str:
     return f"Pensions Act 1995 Sch 4 para {_row_for(birth, sex).para}"
 
 
+# The first day anyone could reach State Pension age and get the new State Pension
+# (Pensions Act 2014 s.1(2)). Anyone earlier has other rules for deferring.
+NEW_STATE_PENSION_STARTS = date(2016, 4, 6)
+
+
+def deferral_increase(reached: date, claimed: date) -> float:
+    """How much more new State Pension someone gets for claiming late, as a share
+    of what they would get without waiting.
+
+    ``reached`` is the day they reach State Pension age. Each week of the wait adds
+    one-ninth of 1% (Pensions Act 2014 s.17(3)-(4); SI 2015/173 reg 10), and a part
+    week counts as a whole one (reg 12). An increase under 1%, so a wait under nine
+    weeks, isn't paid (s.17(2)). Nobody who reached State Pension age before 6 April
+    2016 has the new State Pension, so they get no increase here.
+    """
+    if reached < NEW_STATE_PENSION_STARTS:
+        return 0.0
+    weeks = -((reached - claimed).days // 7)
+    return weeks / 900 if weeks >= 9 else 0.0
+
+
 def pension_credit_qualifying_date(birth: date) -> date:
     """The day a person reaches the qualifying age for State Pension Credit.
 

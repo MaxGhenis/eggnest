@@ -15,11 +15,16 @@ import pandas as pd
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from policyengine_uk_compiled import Simulation
+from policyengine_uk_compiled import Parameters, Simulation
 from policyengine_uk_compiled.engine import (
     BENUNIT_DEFAULTS,
     HOUSEHOLD_DEFAULTS,
     PERSON_DEFAULTS,
+)
+from policyengine_uk_compiled.models import (
+    IncomeTaxParams,
+    LabourSupplyParams,
+    NationalInsuranceParams,
 )
 
 from eggnest.tax_uk import (
@@ -285,56 +290,55 @@ class TestFrom2027:
 
 
 class TestLimitsOfLaterYears:
-    """Tax by hand at the limits the engine has for 2028/29 and for 2029/30, which
-    it keeps for every later year. They are not the Act's: Finance Act 2026 s.10
-    holds the allowance at £12,570 and the basic rate limit at £37,700
-    through 2030/31. An engine that follows the Act will need new figures here."""
+    """Tax by hand at the Act's limits after 2027/28. Finance Act 2026 s.10 holds
+    the allowance at £12,570 and the basic rate limit at £37,700 through 2030/31,
+    so ITA 2007 s.10(5A) holds the higher rate limit at £125,140, and tax_uk keeps
+    the 2030/31 limits after that. Dividends bear 10.75%, 35.75% and 39.35% from
+    2026/27 (Finance Act 2026 s.4). Interest bears the engine's rates, which are
+    not the Act's from 2027/28 (Finance Act 2026 s.5)."""
 
-    @pytest.mark.parametrize(
-        ("year", "allowance", "basic_limit", "higher_limit"),
-        [(2028, 12_815, 38_435, 127_580), (2029, 13_076, 39_218, 130_090)],
-    )
-    def test_the_limits_used_here(self, year, allowance, basic_limit, higher_limit):
+    @pytest.mark.parametrize("year", [2028, 2029, 2030])
+    def test_the_limits_used_here(self, year):
         params = _income_tax_parameters(year)
-        assert params["personal_allowance"] == allowance
+        assert params["personal_allowance"] == 12_570
         assert [band["threshold"] for band in params["uk_brackets"]] == [
             0,
-            basic_limit,
-            higher_limit,
+            37_700,
+            125_140,
         ]
 
     def test_dividends_in_2028_29(self):
-        # £47,185 taxable, £500 free: £37,935 at 8.75% and £8,750 at 33.75%.
+        # £47,430 taxable, £500 free: £37,200 at 10.75% and £9,730 at 35.75%.
         tax = _tax(0, 0, 60_000, year=2028).income_tax[0]
-        assert tax == pytest.approx(6_272.4375, abs=0.006)
+        assert tax == pytest.approx(7_477.475, abs=0.006)
 
     @pytest.mark.parametrize("year", [2029, 2060])
     @pytest.mark.parametrize(
         ("incomes", "region", "income_tax"),
         [
-            # £46,924 taxable, £500 free: £38,718 at 8.75%, £7,706 at 33.75%.
-            ((0, 0, 60_000), "London", 5_988.60),
-            # £46,924 taxable, £5,500 free: £33,718 at 20%, £7,706 at 40%.
-            ((0, 60_000, 0), "London", 9_826.00),
-            # No allowance. £500 free, £38,718 at 8.75%, £90,872 at 33.75%,
-            # £19,910 at 39.35%.
-            ((0, 0, 150_000), "London", 41_891.71),
-            # No allowance of either kind. £5,000 free, £34,218 at 20%, £90,872
-            # at 40%, £19,910 at 45%.
-            ((0, 150_000, 0), "London", 52_151.90),
-            # £46,924 of pension: £39,218 at 20%, £7,706 at 40%. £500 of
-            # dividends free, £500 at 33.75%.
-            ((60_000, 0, 1_000), "London", 11_094.75),
-            # £26,924 of pension at 20%. £500 of dividends free, £11,794 at
-            # 8.75%, £7,706 at 33.75%.
-            ((40_000, 0, 20_000), "London", 9_017.55),
-            # The same dividends, over £3,003 of pension at 19%, £12,847 at 20%
-            # and £11,074 at 21%.
-            ((40_000, 0, 20_000), "Scotland", 9_098.26),
-            # £38,500 taxable, all below £39,218, so £6,000 of interest is free.
-            # The allowance takes the other £4,000 and £9,076 of dividends,
-            # which leaves £500 free and £32,000 at 8.75%.
-            ((0, 10_000, 41_576), "London", 2_800.00),
+            # £47,430 taxable, £500 free: £37,200 at 10.75%, £9,730 at 35.75%.
+            ((0, 0, 60_000), "London", 7_477.475),
+            # £47,430 taxable, £5,500 free: £32,200 at 20%, £9,730 at 40%.
+            ((0, 60_000, 0), "London", 10_332.00),
+            # No allowance. £500 free, £37,200 at 10.75%, £87,440 at 35.75%,
+            # £24,860 at 39.35%.
+            ((0, 0, 150_000), "London", 45_041.21),
+            # No allowance of either kind. £5,000 free, £32,700 at 20%, £87,440
+            # at 40%, £24,860 at 45%.
+            ((0, 150_000, 0), "London", 52_703.00),
+            # £47,430 of pension: £37,700 at 20%, £9,730 at 40%. £500 of
+            # dividends free, £500 at 35.75%.
+            ((60_000, 0, 1_000), "London", 11_610.75),
+            # £27,430 of pension at 20%. £500 of dividends free, £9,770 at
+            # 10.75%, £9,730 at 35.75%.
+            ((40_000, 0, 20_000), "London", 10_014.75),
+            # The same dividends, over £4,106 of pension at 19%, £13,441 at 20%
+            # and £9,883 at 21%.
+            ((40_000, 0, 20_000), "Scotland", 10_072.52),
+            # £37,200 taxable, all below £37,700, so £6,000 of interest is free.
+            # The allowance takes the other £4,000 and £8,570 of dividends,
+            # which leaves £500 free and £30,700 at 10.75%.
+            ((0, 10_000, 39_770), "London", 3_300.25),
         ],
     )
     def test_from_2029_30(self, incomes, region, income_tax, year):
@@ -414,14 +418,45 @@ class TestTaxRisesSmoothly:
         assert rises.max() <= 10 * rate * 1.5 + 0.011
 
 
+def _the_law(year):
+    """The limits and dividend rates for a year as a change to the engine's own,
+    from data/uk_tax_years.yaml's sources. The engine has 2025/26 right."""
+    if year == 2025:
+        return None
+
+    def bands(rates, limits):
+        return [
+            {"rate": rate, "threshold": start}
+            for rate, start in zip(rates, [0, *limits], strict=True)
+        ]
+
+    return Parameters(
+        income_tax=IncomeTaxParams(
+            personal_allowance=12_570,
+            uk_brackets=bands([0.20, 0.40, 0.45], [37_700, 125_140]),
+            scottish_brackets=bands(
+                [0.19, 0.20, 0.21, 0.42, 0.45, 0.48],
+                [4_106, 17_547, 31_092, 62_430, 125_140],
+            ),
+            dividend_basic_rate=0.1075,
+            dividend_higher_rate=0.3575,
+        ),
+        national_insurance=NationalInsuranceParams(
+            primary_threshold_annual=12_570, upper_earnings_limit_annual=50_270
+        ),
+        labour_supply=LabourSupplyParams(enabled=False),
+    )
+
+
 class TestTheEngineIsUnchangedOtherwise:
     @pytest.mark.parametrize("region", REGIONS)
     @pytest.mark.parametrize("year", [2025, 2027, 2029])
     @pytest.mark.parametrize("age", [40, 60])
     def test_one_kind_of_income_is_taxed_as_before(self, age, year, region):
         """With one kind of income there is one order, so taking the allowance
-        off first must charge what the engine charges with its own allowance.
-        Savings and dividends stop at £50,270, where the engine leaves the Act."""
+        off first must charge what the engine charges with its own allowance, at
+        the same limits and rates. Savings and dividends stop at £50,270, where the engine
+        leaves the Act."""
         amounts = [0, 8_000, 12_570, 13_100.55, 30_000, 60_000, 104_321, 119_000, 2e5]
         rows = np.kron(np.eye(4), np.array(amounts)[:, None])
         rows[:, 1:3] = np.minimum(rows[:, 1:3], 50_270)
@@ -456,10 +491,10 @@ class TestTheEngineIsUnchangedOtherwise:
             persons=pd.DataFrame(persons),
             benunits=pd.DataFrame(benunits),
             households=pd.DataFrame(households),
-        ).run_microdata()
+        ).run_microdata(policy=_the_law(year))
         person = engine.persons.sort_values("person_id")
         # A penny either way: the engine rounds, and the halves can differ.
         assert ours.income_tax == pytest.approx(
-            person["baseline_income_tax"].to_numpy(), abs=0.011
+            person["reform_income_tax"].to_numpy(), abs=0.011
         )
-        assert np.array_equal(ours.employee_ni, person["baseline_employee_ni"])
+        assert np.array_equal(ours.employee_ni, person["reform_employee_ni"])

@@ -80,6 +80,18 @@ describe("runUKSimulation", () => {
     );
   });
 
+  it("keeps the engine's caveats, which come in the envelope around the result", async () => {
+    const caveats = ["We leave out Capital Gains Tax on selling investments outside ISAs."];
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ outputs: { uk_simulation_result: result }, caveats }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    await expect(runUKSimulation(input)).resolves.toMatchObject({ success_rate: 0.91, caveats });
+  });
+
   it("surfaces the FastAPI error detail on non-2xx responses", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(JSON.stringify({ detail: "max_age must be at least current_age" }), {
