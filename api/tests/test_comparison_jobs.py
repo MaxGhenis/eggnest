@@ -1606,3 +1606,12 @@ def test_states_pair_stored_paths(manager, workers, monkeypatch):
     status = manager.get(job.job_id)
     assert status.result.tax_savings_vs_base == {"CA": 0, "TX": 10.0000}
     assert "path_taxes" not in status.model_dump_json()
+
+
+@pytest.mark.parametrize("path,comparison,request_model", REQUESTS)
+def test_workers_share_draws(manager, workers, path, comparison, request_model):
+    first = manager.submit(comparison, request_model, "caller")
+    assert manager.submit(comparison, request_model, "caller").job_id == first.job_id
+    seeds = {params.random_seed for params in workers.spawned.values()}
+    assert len(seeds) == 1 and None not in seeds
+    assert request_model.base_input.random_seed is None

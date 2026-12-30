@@ -105,10 +105,11 @@ def _combine_states(
 def _ss_timing_options(
     comparison: SSTimingInput,
 ) -> list[tuple[str | int | float, SimulationInput]]:
+    base = with_a_seed(comparison.base_input)
     return [
         (
             age,
-            comparison.base_input.model_copy(
+            base.model_copy(
                 update={
                     "social_security_monthly": calculate_adjusted_benefit(
                         pia_monthly=comparison.pia_monthly,
@@ -197,8 +198,9 @@ def _allocation_options(
             "because each account already has its own fund. Enter one portfolio "
             "total instead to compare mixes."
         )
+    base = with_a_seed(comparison.base_input)
     return [
-        (stocks, comparison.base_input.model_copy(update={"stock_allocation": stocks}))
+        (stocks, base.model_copy(update={"stock_allocation": stocks}))
         for stocks in sorted(set(comparison.allocations))
     ]
 
