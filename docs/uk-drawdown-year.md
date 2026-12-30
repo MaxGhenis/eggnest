@@ -60,8 +60,9 @@ s.25(3A) will require from 2027/28.
 
 Earnings run evenly by the day from 6 April to `employment_ends`, the last day
 of work, or through the year without one, at a 52nd a week. National Insurance
-falls on each week's pay, so £20,000 earned by 30 September bears £1,097.20, not
-the £594.40 due on the same pay spread over the year. A last week with fewer
+uses the weekly £242 primary threshold and £967 upper earnings limit
+(SI 2001/1004 reg 10). Someone earning £20,000 by 30 September pays £1,096.64.
+Spreading the same pay over the year costs £593.28. A last week with fewer
 than seven days of work pays those days alone, so the weeks add up to the pay.
 `employment_income` is what the job pays up to that day.
 

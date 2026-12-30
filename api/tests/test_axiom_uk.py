@@ -80,11 +80,11 @@ class TestStatutoryExactness:
 
     def test_employment_income_with_ni_under_pension_age(self):
         # IT: (40,000-12,570)@20% = 5,486.
-        # NI: (40,000/52 - 241.73)@8% * 52 = (769.23-241.73)*0.08*52 = 2,194.40
+        # NI: (40,000 - 52 × 242) × 8% = 2,193.28.
         result = axiom_uk.calculate_uk_tax_axiom(
             _inputs(age=45, employment_income=np.array([40_000.0]))
         )
-        assert result.total_tax[0] == pytest.approx(5_486.0 + 2_194.40, abs=0.5)
+        assert result.total_tax[0] == pytest.approx(5_486.0 + 2_193.28, abs=0.005)
 
     def test_no_employee_ni_over_pension_age(self):
         # SSCBA 1992 s.6(3): no primary contributions over pensionable age.

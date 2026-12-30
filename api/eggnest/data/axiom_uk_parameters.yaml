@@ -64,15 +64,12 @@ savings:
     url: https://www.legislation.gov.uk/ukpga/2007/3/section/7
 
 national_insurance:
-  # Weekly equivalents of the annual thresholds, kept here as an explicit
-  # annual-equivalence convention: the statutory weekly primary threshold is
-  # £242 (SI 2001/1004 reg 10, encoded in rulespec-uk), but this simulator
-  # models annual income, so £12,570 / 52 keeps the annual calculation exact.
+  # Use both statutory weekly limits for each pay week, including a part week.
   weekly_primary_threshold:
-    value: 241.73
-    source: "SSCBA 1992 s.5; SI 2001/1004 reg 10 (annual £12,570 / 52)"
+    value: 242.0
+    source: "SSCBA 1992 s.5; SI 2001/1004 reg 10 (weekly primary threshold)"
     url: https://www.legislation.gov.uk/uksi/2001/1004/regulation/10
   weekly_upper_earnings_limit:
     value: 967.0
-    source: "SSCBA 1992 s.5; SI 2001/1004 reg 10 (annual £50,270 / 52)"
+    source: "SSCBA 1992 s.5; SI 2001/1004 reg 10 (weekly upper earnings limit)"
     url: https://www.legislation.gov.uk/uksi/2001/1004/regulation/10
