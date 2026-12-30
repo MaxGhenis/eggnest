@@ -424,6 +424,7 @@ def _two_earner_grid(state, wages, **grid):
         json={
             "base_input": {
                 "state": state,
+                "year": 2025,
                 "people": [
                     {"age": 40, "employment_income": wages},
                     {"age": 38, "is_tax_unit_spouse": True},
@@ -605,6 +606,7 @@ def test_calworks_counts_unearned_income():
     """The correction keeps income other than wages in the test."""
     base = {
         "state": "CA",
+        "year": 2025,
         "people": [{"age": 40, "employment_income": 6_000}, {"age": 8}],
     }
     grants = []
@@ -642,7 +644,7 @@ ADULT = {"age": 35, "employment_income": 30_000}
 )
 def test_a_household_that_names_no_head_gets_one(people, head, filing_status):
     """A child or a spouse listed first, with no head named, used to be a 500."""
-    household = {"state": "TX", "people": people}
+    household = {"state": "TX", "year": 2025, "people": people}
     parsed = HouseholdInput.model_validate(household)
     assert [person.is_tax_unit_head for person in parsed.people] == [
         i == head for i in range(len(people))
@@ -681,7 +683,7 @@ def test_a_person_cannot_hold_two_roles(roles):
     people = [{**adult, **roles}, {**adult, "is_tax_unit_dependent": True}]
     for listed in (people, people[::-1]):
         response = client.post(
-            "/calculate-household", json={"state": "TX", "people": listed}
+            "/calculate-household", json={"state": "TX", "year": 2025, "people": listed}
         )
         assert response.status_code == 422
         assert "only one of tax unit head, spouse and dependent" in response.text
@@ -710,7 +712,7 @@ def test_the_head_does_not_depend_on_the_order_people_are_listed_in(people, rand
     shuffled = random.sample(people, len(people))
 
     def head(listed):
-        household = HouseholdInput(state="NY", people=listed)
+        household = HouseholdInput(state="NY", year=2025, people=listed)
         (chosen,) = [person for person in household.people if person.is_tax_unit_head]
         return chosen
 

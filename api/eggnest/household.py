@@ -50,6 +50,7 @@ from eggnest.models import (
     HouseholdValidationResult,
     LifeEventComparison,
     PersonInput,
+    household_year,
 )
 from eggnest.money import cents
 
@@ -633,7 +634,7 @@ def validate_household_payload(data: dict) -> HouseholdValidationResult:
         missing_inputs.append("state")
         high_impact_questions.append("What state does the household live in?")
     if "year" not in data:
-        safe_defaults_used["year"] = HouseholdInput.model_fields["year"].default
+        safe_defaults_used["year"] = household_year()
     if "filing_status" not in data:
         safe_defaults_used["filing_status"] = HouseholdInput.model_fields[
             "filing_status"

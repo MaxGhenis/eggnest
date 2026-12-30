@@ -983,8 +983,7 @@ def households(draw) -> HouseholdInput:
     children = draw(st.lists(_child(), max_size=3))
     people.extend(children)
     # Filing status: inferred, or an explicit one consistent with the household.
-    # An explicit "single" with children is not offered: HouseholdInput treats
-    # "single" as unset and infers head of household.
+    # Explicit single with children is covered separately in test_life_events.
     if married:
         statuses = ["married_filing_jointly", "married_filing_separately"]
     elif children:
