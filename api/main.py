@@ -847,7 +847,7 @@ def run_uk_simulation_endpoint(params: UKSimulationInput):
         )
     core_result = run_uk_retirement(params)
     result = extract_uk_simulation_result(core_result)
-    return result.model_dump()
+    return {**result.model_dump(), "caveats": core_result.caveats}
 
 
 @app.post("/simulate-uk/stream")
