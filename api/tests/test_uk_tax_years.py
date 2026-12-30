@@ -156,7 +156,13 @@ class TestTheSimulatorUsesThem:
 
     @pytest.mark.parametrize(
         ("today", "income_tax"),
-        [(date(2026, 12, 24), 5_551.07), (date(2027, 1, 1), 5_543.77)],
+        [
+            (date(2026, 12, 24), 5_551.07),
+            (date(2026, 12, 31), 5_551.07),
+            (date(2027, 1, 1), 5_551.07),
+            (date(2027, 4, 5), 5_551.07),
+            (date(2027, 4, 6), 5_543.77),
+        ],
     )
     def test_scotland_on_40_000(self, today, income_tax):
         (flows,) = self._flows(

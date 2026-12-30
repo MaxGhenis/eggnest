@@ -385,13 +385,14 @@ def test_savings_count_as_capital_not_their_income(fake_engine):
             inflation_rate=0.0,
             n_simulations=100,
             include_mortality=False,
-        )
+        ),
+        today=date(2027, 1, 1),
     )
     call = fake_engine[0]
     tax = calculate_uk_tax(
         UKYearInputs(
             age=70,
-            year=date.today().year,
+            year=2026,
             state_pension=np.full(1, 6_000.0),
             private_pension_income=np.zeros(1),
             savings_interest=np.zeros(1),

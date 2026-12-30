@@ -78,6 +78,7 @@ from .tax_uk import (
     UKYearInputs,
     UKYearResults,
     get_uk_tax_calculator,
+    tax_year,
     uk_tax_engine_name,
 )
 
@@ -559,7 +560,7 @@ def _iterate_years(
     """
     n_sims = inputs.n_simulations
     n_years = inputs.max_age - inputs.current_age + 1
-    start_year = today.year
+    start_year = tax_year(today)
     birth_date = assumed_birth_date(inputs.current_age, today)
 
     price_growth, div_yield, inflation_paths, start_years = _build_return_paths(
@@ -654,7 +655,7 @@ def _iterate_years(
         # Contributions: savings_rate of gross pay goes into the SIPP and
         # ISA. The money comes out of pay, so it is not available to spend.
         contributions = employment * inputs.savings_rate
-        year = start_year + year_idx
+        year = tax_year(year_start)
         last_set = max(LAST_SET_LIMITS_YEAR - start_year, 0)
         tax_for = _YearTax(
             calculator=tax_calculator,
@@ -1074,7 +1075,7 @@ def _pension_credit_screen(
     n_paths = len(screened[0][0].alive)
     try:
         screen = axiom_uk.pension_credit_screen(
-            year=today.year,
+            year=tax_year(today),
             weekly_income=np.concatenate([year.weekly_income for year, _ in screened]),
             capital=np.concatenate([year.capital for year, _ in screened]),
             guarantee_growth=np.concatenate([year.uprating for year, _ in screened]),

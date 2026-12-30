@@ -59,6 +59,11 @@ _TAX_YEARS_PATH = Path(__file__).parent / "data" / "uk_tax_years.yaml"
 LAST_SET_LIMITS_YEAR = 2030
 
 
+def tax_year(start: date) -> int:
+    """Tax year containing the first day of a simulated period."""
+    return start.year - int((start.month, start.day) < (4, 6))
+
+
 # policyengine-uk-compiled ignores the ``state_pension`` input column and
 # imputes a full new State Pension for everyone over its State Pension age
 # (0.20.0: £12,522 in 2026 at age 66+). The simulator's State Pension amount
