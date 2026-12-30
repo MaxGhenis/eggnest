@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from eggnest.core import axiom_uk
+from eggnest import axiom_uk
 from eggnest.core.uk_drawdown_year import run_uk_drawdown_year_scenario
 
 REQUIRED = os.environ.get("EGGNEST_REQUIRE_AXIOM") == "1"

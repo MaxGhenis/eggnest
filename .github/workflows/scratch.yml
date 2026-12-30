@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        req: ["review-97--repair-1"]
+        req: ["review-97--repair-2"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
