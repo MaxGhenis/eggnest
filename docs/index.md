@@ -258,6 +258,10 @@ The simulator works this out and puts it in a `HouseholdYear` (`api/eggnest/hous
 
 While both live, a couple is two people on a joint return, each with their own age, wages, pension and Social Security. Accounts have no owner here, so the primary person receives the withdrawals, dividends, gains and annuity payments while alive, and then the survivor does.
 
+For each person, the API treats `social_security_monthly` as the payment from the chosen start age unless `social_security_basis` is `fra`. The page uses `fra` for a future claim. Eggnest adjusts the full retirement benefit using the start age and the birth year it estimates from the current age. For people already receiving benefits, enter the payment they get now.
+
+Eggnest skips the earnings test, so it can overstate payments while someone works before full retirement age and understate later payments. It adds no spousal benefit for a lower earner. A survivor gets the larger scheduled payment, even if they are too young. The simulator waits for the planned start, ignores reductions for the survivor's age and the 82.5% floor, and can count credits for waiting after death.
+
 A couple files jointly for the year in which one of them dies, and the survivor files as single from the next year. The simulator draws deaths once a year and marks someone dead from the start of the year after they die. So in the year of a death they still have a full year's income, and it goes on a joint return. Their income stops in the same year that the survivor starts to file alone. The simulator has no children, so the survivor never files as a surviving spouse.
 
 Someone with a spouse always files jointly. The API changes "single" with a spouse to "married filing jointly", and says so in the result's assumptions. It refuses a joint return without a spouse, because the spouse's age and income decide the tax, and it refuses "head of household" with one. A head of household without a spouse keeps that status.
@@ -329,7 +333,10 @@ For the reference case at age 75 with ${eval}`f"{r.rmd_example.traditional_balan
 
 RMDs are **mandatory** regardless of the withdrawal strategy. When an RMD exceeds the amount needed for spending, the excess is taxed but not spent. The simulator taxes the full distribution and puts the excess into taxable holdings of the same funds that it came out of, in proportion. If 80% of the RMD came out of VT, 80% of the excess goes into a taxable holding of VT. A portfolio without that holding gets a new one.
 
-RMDs follow the primary person's age and starting age while they live, then the surviving spouse's. Two limits apply:
+RMDs follow the primary person's age and starting age while they live, then the surviving spouse's. Four limits apply.
+
+- Eggnest uses the Uniform Lifetime Table even when a spouse more than ten years younger is the sole beneficiary all year. The Joint and Last Survivor Table gives a smaller minimum in that case.
+- Eggnest takes withdrawals from a traditional 401(k) even while the owner works. A current employer's plan may let someone who owns 5% or less wait until retirement. That delay doesn't apply to IRAs or former employers' plans.
 
 - **Owners**: Holdings don't record who owns them. While both spouses live, a spouse's own account follows the primary's age, and a survivor is treated as owning every account.
 - **Birth year**: The simulator knows whole ages, so it takes each person's birth year as the start year minus their age. Someone whose birthday is still to come that year was born a year earlier. Their required withdrawals start a year late, and each later one uses the table's figure for an age one year too young, which makes it about 4% too small in their mid-70s. Someone born in 1959 whom it takes for 1960 starts three years late, because it waits until 75, not 73. People born before 1951 are past 73 in any run that starts now, so the simulator uses 73 for them too.

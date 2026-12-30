@@ -13,6 +13,7 @@ import {
 import { fileJointlyWithSpouse, parseUrlParams, withParam, withValidStartAge, type Persona } from "../lib/simulatorUtils";
 
 interface SimulationContextValue {
+  activeHoldings: Holding[];
   // Core state
   params: SimulationInput;
   setParams: React.Dispatch<React.SetStateAction<SimulationInput>>;
@@ -108,6 +109,7 @@ export function SimulationProvider({ children, portfolioMode, holdings, withdraw
 
   return (
     <SimulationContext.Provider value={{
+      activeHoldings: portfolioMode === "detailed" ? holdings : [],
       params, setParams, updateParam,
       spouse, setSpouse,
       annuity, setAnnuity,

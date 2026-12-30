@@ -13,6 +13,7 @@ from eggnest.holdings import holds_money, return_model_used
 from eggnest.models import SimulationInput, SimulationResult
 from eggnest.rmd import rmd_start_age
 from eggnest.simulation import START_YEAR, MonteCarloSimulator
+from eggnest.ss_timing import get_full_retirement_age
 
 from .schemas import (
     SCENARIO_SCHEMA_VERSION,
@@ -106,6 +107,7 @@ def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
     assumptions: dict[str, Any] = {
         "currency": "USD",
         "simulation_start_year": START_YEAR,
+        "income_and_withdrawal_limits": _limits(inputs),
         "state": inputs.state,
         "filing_status": inputs.filing_status,
         "return_model": return_model,
@@ -265,6 +267,71 @@ def _sources() -> list[ModelSource]:
     ]
 
 
+def _limits(inputs: SimulationInput) -> list[str]:
+    limits = []
+    spouse = inputs.spouse if inputs.has_spouse else None
+    age = inputs.current_age
+    people = [(inputs, age)]
+    if spouse:
+        people.append((spouse, spouse.age))
+        if inputs.social_security_monthly or spouse.social_security_monthly:
+            # Current payments don't tell us either person's full benefit.
+            low, high = sorted(p.social_security_monthly for p, _ in people)
+            if low * 2 < high or any(
+                p.social_security_basis == "paid" for p, _ in people
+            ):
+                limits.append(
+                    "We don't add a spousal benefit for a lower earner. It can bring "
+                    "their benefit up to half the other's at full retirement age."
+                )
+            if inputs.include_mortality:
+                limits.append(
+                    "A survivor gets the larger scheduled payment. We ignore age "
+                    "rules and the 82.5% floor. We wait for the planned start and "
+                    "may count credits for months after death."
+                )
+    for person, current in people:
+        start = max(current, person.social_security_start_age)
+        fra = get_full_retirement_age(START_YEAR - current)
+        if (
+            person.social_security_basis == "fra"
+            and person.social_security_monthly
+            and START_YEAR - current < 1941
+            and person.social_security_start_age > fra
+        ):
+            limits.append("We overstate delayed credits for people born before 1941.")
+        if (
+            person.social_security_monthly
+            and person.employment_income
+            and start < person.retirement_age
+            and start < fra
+            and start - current < inputs.max_age - age
+        ):
+            limits.append(
+                "We skip the earnings test. Work before full retirement age can "
+                "reduce payments now and raise them later."
+            )
+            break
+    first = max(age, rmd_start_age(START_YEAR - age))
+    if first < inputs.max_age:
+        plan = inputs.get_balance_by_account_type("traditional_401k")
+        if (
+            spouse
+            and age - spouse.age > 10
+            and (plan or inputs.get_balance_by_account_type("traditional_ira"))
+        ):
+            limits.append(
+                "We use the uniform table. If your spouse is more than 10 years "
+                "younger and your sole beneficiary all year, the minimum is lower."
+            )
+        if plan and inputs.employment_income and inputs.retirement_age > first:
+            limits.append(
+                "We take minimum withdrawals even if your current employer's "
+                "401(k) lets you wait until retirement because you own 5% or less."
+            )
+    return limits
+
+
 def _caveats(inputs: SimulationInput) -> list[str]:
     caveats = [
         "Educational calculator output only; not financial, tax, or legal advice.",
@@ -286,4 +353,4 @@ def _caveats(inputs: SimulationInput) -> list[str]:
             f"The {inputs.return_model} return model was requested, but a list of "
             f"holdings doesn't support it, so this ran the {return_model} model."
         )
-    return caveats
+    return caveats + _limits(inputs)

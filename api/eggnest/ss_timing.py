@@ -113,9 +113,8 @@ def get_delayed_retirement_credit(birth_year: int, claiming_age: float) -> float
     # Calculate years of delay
     years_delayed = effective_claiming_age - fra
 
-    # DRC is 8% per year for those born 1943+
-    # (Earlier birth years had lower rates, but those folks are already 80+)
-    credit_per_year = 0.08
+    # 20 CFR 404.313(b)(2): 5/8 of 1% per month for 1941–42.
+    credit_per_year = 0.075 if 1941 <= birth_year <= 1942 else 0.08
 
     return 1.0 + (years_delayed * credit_per_year)
 

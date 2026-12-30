@@ -149,8 +149,10 @@ function simulate(plan):
             spending = annual_spending * inflation
             wages = each living person's, until their retirement age
             social_security = each living person's from their start age,
-                times inflation. Someone who outlives a spouse gets the
-                larger of the two.
+                adjusted for claiming age if entered at full retirement age,
+                times inflation. No spousal supplement or earnings test.
+                A survivor gets the larger scheduled payment, ignoring age
+                rules, the 82.5% floor and the cutoff for credits at death.
             pensions = each living person's
             annuity = its payment, if the primary is alive (not for a
                 fixed period) or its guarantee hasn't ended

@@ -63,6 +63,7 @@ class SpouseInput(BaseModel):
     social_security_monthly: SimulatedAmount = Field(
         default=0, ge=0, description="Spouse's monthly Social Security"
     )
+    social_security_basis: Literal["paid", "fra"] = "paid"
     social_security_start_age: int = Field(
         default=67, ge=62, le=70, description="Age when spouse starts Social Security"
     )
@@ -175,6 +176,7 @@ class SimulationInput(BaseModel):
     social_security_monthly: SimulatedAmount = Field(
         default=0, ge=0, description="Monthly Social Security benefits"
     )
+    social_security_basis: Literal["paid", "fra"] = "paid"
     social_security_start_age: int = Field(
         default=67, ge=62, le=70, description="Age when Social Security starts"
     )
@@ -819,6 +821,7 @@ class SSTimingResult(BaseModel):
     breakeven_vs_62: int | None = Field(
         None, description="Age at which cumulative benefits exceed claiming at 62"
     )
+    breakeven_vs_earliest: int | None = None
 
 
 class SSTimingComparisonResult(BaseModel):
@@ -828,6 +831,7 @@ class SSTimingComparisonResult(BaseModel):
     full_retirement_age: float
     pia_monthly: float
     results: list[SSTimingResult]
+    caveats: list[str] = Field(default_factory=list)
     highest_success_claiming_age: int = Field(
         ..., description="Claiming age with the highest modeled success rate"
     )

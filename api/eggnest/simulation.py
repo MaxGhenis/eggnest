@@ -14,6 +14,7 @@ from .household_year import HouseholdYear
 from .models import AnnuityInput, SimulationInput, SimulationResult, YearBreakdown
 from .mortality import generate_alive_mask, generate_joint_alive_mask
 from .returns import generate_blended_returns
+from .ss_timing import calculate_adjusted_benefit
 from .tax import TaxCalculator
 
 # Base year for calendar year calculations
@@ -151,6 +152,20 @@ class MonteCarloSimulator:
             ("result", SimulationResult) as the final yield.
         """
         p = self.params
+
+        def monthly_benefit(person, age):
+            if person.social_security_basis == "paid":
+                return person.social_security_monthly
+            return calculate_adjusted_benefit(
+                person.social_security_monthly,
+                START_YEAR - age,
+                person.social_security_start_age,
+            )
+
+        primary_ss = monthly_benefit(p, p.current_age)
+        spouse_ss = (
+            monthly_benefit(p.spouse, p.spouse.age) if p.has_spouse and p.spouse else 0
+        )
         n_years = p.max_age - p.current_age
         n_sims = p.n_simulations
 
@@ -304,7 +319,7 @@ class MonteCarloSimulator:
             ss_start_age = getattr(p, "social_security_start_age", 67)
             # Social Security receives a COLA at the assumed inflation rate
             social_security = (
-                p.social_security_monthly * 12 * inflation_factor
+                primary_ss * 12 * inflation_factor
                 if current_age >= ss_start_age
                 else 0.0
             )
@@ -328,9 +343,7 @@ class MonteCarloSimulator:
                     )
                 spouse_ss_start = getattr(p.spouse, "social_security_start_age", 67)
                 if spouse_current_age >= spouse_ss_start:
-                    spouse_ss_scheduled = (
-                        p.spouse.social_security_monthly * 12 * inflation_factor
-                    )
+                    spouse_ss_scheduled = spouse_ss * 12 * inflation_factor
                 wages_by_person.append(spouse_employment)
                 ss_scheduled.append(spouse_ss_scheduled)
                 pensions.append(p.spouse.pension_annual)

@@ -179,6 +179,7 @@ interface SSTimingComparisonProps {
 export function SSTimingComparison({
   ssTimingResult, isComparingSSTiming, birthYear, setBirthYear, piaMonthly, setPiaMonthly, onCompare, onReset,
 }: SSTimingComparisonProps) {
+  const first = ssTimingResult?.results[0]?.claiming_age;
   const fieldCls = "space-y-1.5";
   const labelCls = "block text-sm font-medium text-[var(--color-text-muted)]";
   const inputCls = "w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-white px-3 py-2.5 text-sm transition-colors focus:border-[var(--color-primary)] focus:outline-none";
@@ -194,7 +195,7 @@ export function SSTimingComparison({
             <div className={fieldCls}>
               <label className={labelCls}>Your birth year</label>
               <input type="number" value={birthYear} onChange={(e) => setBirthYear(Number(e.target.value))}
-                min={1930} max={2000} className={inputCls} />
+                min={1941} max={2010} className={inputCls} />
               <div className="text-xs text-[var(--color-text-light)]">Used to determine your full retirement age</div>
             </div>
             <div className={fieldCls}>
@@ -208,7 +209,8 @@ export function SSTimingComparison({
               <div className="text-xs text-[var(--color-text-light)]">Check ssa.gov/myaccount</div>
             </div>
           </div>
-          <button className={btnPrimary} onClick={onCompare} disabled={isComparingSSTiming || piaMonthly <= 0}>
+          {birthYear < 1941 && <p>We can compare delayed benefits for birth years from 1941 onward.</p>}
+          <button className={btnPrimary} onClick={onCompare} disabled={isComparingSSTiming || piaMonthly <= 0 || birthYear < 1941}>
             Compare claiming ages
           </button>
         </div>
@@ -238,15 +240,15 @@ export function SSTimingComparison({
           <div className="overflow-x-auto">
             <table className="w-full table-auto-style">
               <thead>
-                <tr><th>Age</th><th>Monthly</th><th>Adj</th><th>Success</th><th>Lifetime SS</th><th>Break-even vs 62</th></tr>
+                <tr><th>Age</th><th>Monthly</th><th>Adj</th><th>Success</th><th>Lifetime SS</th><th>Break-even vs {first}</th></tr>
               </thead>
               <tbody>
                 {ssTimingResult.results.map((r) => (
                   <tr key={r.claiming_age}
-                    className={r.claiming_age === ssTimingResult.highest_success_claiming_age ? "!bg-[var(--color-success-light)]" : r.claiming_age === Math.round(ssTimingResult.full_retirement_age) ? "!bg-[var(--color-primary-50)]" : ""}>
+                    className={r.claiming_age === ssTimingResult.highest_success_claiming_age ? "!bg-[var(--color-success-light)]" : r.claiming_age === ssTimingResult.full_retirement_age ? "!bg-[var(--color-primary-50)]" : ""}>
                     <td className="font-medium">
                       {r.claiming_age}
-                      {r.claiming_age === Math.round(ssTimingResult.full_retirement_age) && <span className="ml-1 rounded bg-[var(--color-primary-100)] px-1.5 py-0.5 text-[0.6rem] font-bold text-[var(--color-primary)]">FRA</span>}
+                      {r.claiming_age === ssTimingResult.full_retirement_age && <span className="ml-1 rounded bg-[var(--color-primary-100)] px-1.5 py-0.5 text-[0.6rem] font-bold text-[var(--color-primary)]">FRA</span>}
                       {r.claiming_age === ssTimingResult.highest_success_claiming_age && <span className="ml-1 rounded bg-[var(--color-success-text)] px-1.5 py-0.5 text-[0.6rem] font-bold text-white">Highest success</span>}
                     </td>
                     <td>${r.monthly_benefit.toLocaleString()}/mo</td>
@@ -255,14 +257,14 @@ export function SSTimingComparison({
                     </td>
                     <td>{formatPercent(r.success_rate)}</td>
                     <td>{formatCurrency(r.total_ss_income_median)}</td>
-                    <td>{r.breakeven_vs_62 ? `Age ${r.breakeven_vs_62}` : r.claiming_age === 62 ? "\u2014" : "N/A"}</td>
+                    <td>{r.claiming_age === first ? "—" : (r.breakeven_vs_earliest ?? r.breakeven_vs_62) ? `Age ${r.breakeven_vs_earliest ?? r.breakeven_vs_62}` : "N/A"}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
           <p className="text-xs text-[var(--color-text-muted)]">
-            Early claiming permanently reduces your benefit. Delayed claiming (after FRA, up to 70) permanently increases it by 8% per year.
+            Claiming early reduces your benefit. Waiting past full retirement age increases it until 70.
           </p>
           <button className={btnSecondary} onClick={onReset}>Change assumptions</button>
         </div>

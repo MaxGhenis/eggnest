@@ -317,6 +317,61 @@ export function receivesSocialSecurity(age: number, startAge: number): boolean {
   return startAge <= age;
 }
 
+// Only people under 70 can delay. Their birth years all earn 8% per year.
+function fullAgeMonths(year: number): number {
+  if (year <= 1942) return 65 * 12 + Math.max(0, year - 1937) * 2;
+  return 66 * 12 + Math.min(6, Math.max(0, year - 1954)) * 2;
+}
+
+export function delayGain(age: number, start: number): number {
+  const fra = fullAgeMonths(new Date().getFullYear() - age);
+  const early = fra - start * 12;
+  const current = early > 0
+    ? 1 - Math.min(36, early) / 180 - Math.max(0, early - 36) / 240
+    : 1 - early / 150;
+  return Math.round(100 * ((1 + (70 * 12 - fra) / 150) / current - 1));
+}
+
+export const earningsWarning = "We skip the earnings test. If you work before full retirement age, Social Security may withhold some or all payments and raise your benefit later.";
+
+export function earningsOverlap(person: SimulationInput | SpouseInput, age: number, years: number,
+  start = person.social_security_start_age, birthYear = new Date().getFullYear() - age) {
+  const first = Math.max(age, start);
+  return first - age < years && person.employment_income > 0 && first < person.retirement_age && first * 12 < fullAgeMonths(birthYear);
+}
+
+export function benefitLimits(params: SimulationInput, spouse?: SpouseInput) {
+  const limits: string[] = [];
+  if (params.has_spouse && spouse && (params.social_security_monthly || spouse.social_security_monthly)) {
+    const a = params.social_security_monthly;
+    const b = spouse.social_security_monthly;
+    if (Math.min(a, b) * 2 < Math.max(a, b) ||
+        receivesSocialSecurity(params.current_age, params.social_security_start_age) ||
+        receivesSocialSecurity(spouse.age, spouse.social_security_start_age)) {
+      limits.push("We don't add a spousal benefit. It can bring the lower earner up to half the other person's benefit at full retirement age.");
+    }
+    if (params.include_mortality) {
+      limits.push("A survivor gets the larger scheduled payment. We ignore age rules and the 82.5% floor. We wait for the planned start and may count credits after death.");
+    }
+  }
+  return limits;
+}
+
+export function withdrawalLimits(params: SimulationInput, spouse: SpouseInput | undefined, holdings: Holding[]) {
+  const first = Math.max(params.current_age, requiredWithdrawalStartAge(params.current_age));
+  const limits: string[] = [];
+  if (first >= params.max_age) return limits;
+  const plan = holdings.some(h => h.account_type === "traditional_401k" && h.balance > 0);
+  if (params.has_spouse && spouse && params.current_age - spouse.age > 10 &&
+      (plan || holdings.some(h => h.account_type === "traditional_ira" && h.balance > 0))) {
+    limits.push("We use the uniform table. If your spouse is more than 10 years younger and your sole beneficiary all year, the minimum is lower.");
+  }
+  if (plan && params.employment_income > 0 && params.retirement_age > first) {
+    limits.push("We take required withdrawals even if your current employer’s 401(k) lets you wait until retirement because you own 5% or less.");
+  }
+  return limits;
+}
+
 /** A start age the API takes: a whole number from 62 to 70. */
 function asStartAge(age: number): number {
   return Math.min(SS_MAX_CLAIMING_AGE, Math.max(SS_MIN_CLAIMING_AGE, Math.round(age)));
@@ -655,9 +710,14 @@ export function buildFullParams(
   withdrawalStrategy: WithdrawalStrategy,
 ): SimulationInput {
   const hasDetailedHoldings = portfolioMode === "detailed" && holdings.length > 0;
+  function benefit<T extends SimulationInput | SpouseInput>(person: T, age: number) {
+    const valid = withValidStartAge(person);
+    const social_security_basis = receivesSocialSecurity(age, valid.social_security_start_age) ? "paid" : "fra";
+    return { ...valid, social_security_basis };
+  }
   return {
-    ...withValidStartAge(params),
-    spouse: params.has_spouse && spouse ? withValidStartAge(spouse) : undefined,
+    ...benefit(params, params.current_age),
+    spouse: params.has_spouse && spouse ? benefit(spouse, spouse.age) : undefined,
     annuity: params.has_annuity ? annuityToSend(annuity) : undefined,
     holdings: hasDetailedHoldings ? holdings : undefined,
     initial_capital: hasDetailedHoldings ? undefined : params.initial_capital,

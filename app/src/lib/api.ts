@@ -313,6 +313,7 @@ export interface SpouseInput {
   age: number;
   gender: "male" | "female";
   social_security_monthly: number;
+  social_security_basis?: "paid" | "fra";
   social_security_start_age: number;
   pension_annual: number;
   employment_income: number;
@@ -341,6 +342,7 @@ export interface SimulationInput {
 
   // Income sources
   social_security_monthly: number;
+  social_security_basis?: "paid" | "fra";
   social_security_start_age: number;
   pension_annual: number;
   employment_income: number;
@@ -820,6 +822,7 @@ export interface SSTimingResult {
   total_ss_income_median: number;
   total_taxes_median: number;
   breakeven_vs_62: number | null;
+  breakeven_vs_earliest?: number | null;
 }
 
 export interface SSTimingComparisonResult {
@@ -844,7 +847,8 @@ export async function compareSSTimings(
       base_input: baseInput,
       birth_year: birthYear,
       pia_monthly: piaMonthly,
-      ...(claimingAges && { claiming_ages: claimingAges }),
+      claiming_ages: (claimingAges ?? [62, 63, 64, 65, 66, 67, 68, 69, 70])
+        .filter(age => age >= baseInput.current_age),
     },
     signal,
     timeoutMs: LONG_TIMEOUT_MS,

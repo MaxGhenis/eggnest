@@ -384,3 +384,12 @@ describe("required withdrawals", () => {
     );
   });
 });
+
+it("sends the benefit basis separately for each person", () => {
+  const sent = buildFullParams(
+    { ...DEFAULT_PARAMS, has_spouse: true },
+    { ...DEFAULT_SPOUSE, age: 68 }, DEFAULT_ANNUITY, "simple", [], "roth_first",
+  );
+  expect(sent.social_security_basis).toBe("fra");
+  expect(sent.spouse?.social_security_basis).toBe("paid");
+});

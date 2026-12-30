@@ -15,6 +15,7 @@ import type { PortfolioMode, WithdrawalStrategy } from "../../hooks/usePortfolio
 import {
   ASSUMED_INFLATION,
   describeRequiredWithdrawals,
+  benefitLimits, earningsOverlap, earningsWarning, withdrawalLimits,
   formatCurrency,
   formatPercent,
   getWithdrawalRateContext,
@@ -221,6 +222,7 @@ export function MoneyStep({ params, updateParam, spouse, portfolioMode, setPortf
               <p className="mt-1 text-xs text-[var(--color-primary)]">{describeRequiredWithdrawals(params.current_age, params.has_spouse ? spouse.age : undefined)}</p>
             </div>
             <HoldingsEditor holdings={holdings} onChange={setHoldings} />
+            {withdrawalLimits(params, spouse, holdings).map(text => <p key={text} className={hintCls}>{text}</p>)}
           </div>
           <div className={fieldCls}>
             <label htmlFor="withdrawal-strategy" className={labelCls}>Withdrawal strategy</label>
@@ -341,6 +343,7 @@ export function IncomeStep({ params, updateParam }: {
         </div>
         <div className={hintCls}>
           {receivesSocialSecurity(params.current_age, params.social_security_start_age) ? "Your current monthly benefit amount" : "Your estimated PIA at full retirement age (check ssa.gov/myaccount)"}
+          {params.social_security_monthly > 0 && earningsOverlap(params, params.current_age, params.max_age - params.current_age) && <p>{earningsWarning}</p>}
         </div>
       </div>
       {params.social_security_monthly > 0 && (
@@ -432,6 +435,12 @@ export function SpouseStep({ params, updateParam, spouse, setSpouse }: {
                 className="w-full border-none bg-transparent px-2 py-2.5 text-sm focus:outline-none" />
             </div>
           </div>
+          <p className={hintCls}>{receivesSocialSecurity(spouse.age, spouse.social_security_start_age)
+            ? "Enter the monthly benefit your spouse gets now."
+            : "Enter your spouse’s monthly benefit at full retirement age."}</p>
+          {benefitLimits(params, spouse).map(text => <p key={text} className={hintCls}>{text}</p>)}
+          {spouse.social_security_monthly > 0 && earningsOverlap(spouse, spouse.age, params.max_age - params.current_age) &&
+            <p className={hintCls}>{earningsWarning}</p>}
           {spouse.social_security_monthly > 0 && (
             <SocialSecurityStart age={spouse.age} startAge={spouse.social_security_start_age}
               onChange={(startAge) => setSpouse({ ...spouse, social_security_start_age: startAge })} />
@@ -564,7 +573,7 @@ function ReviewStep({ params, spouse, annuity, portfolioMode, holdings, error }:
             <ReviewRow label="Portfolio" value={formatCurrency(params.initial_capital ?? 0)} />
           )}
           <ReviewRow label="Annual spending" value={formatCurrency(params.annual_spending)} />
-          <ReviewRow label="Social Security" value={`$${params.social_security_monthly.toLocaleString()}/mo ${receivesSocialSecurity(params.current_age, params.social_security_start_age) ? "from the first year" : `@ age ${params.social_security_start_age}`}`} />
+          <ReviewRow label="Social Security" value={`$${params.social_security_monthly.toLocaleString()}/mo ${receivesSocialSecurity(params.current_age, params.social_security_start_age) ? "from the first year" : `at full retirement age, claiming at ${params.social_security_start_age}`}`} />
           {params.pension_annual > 0 && <ReviewRow label="Pension" value={`${formatCurrency(params.pension_annual)}/yr`} />}
         </div>
         {params.has_spouse && (

@@ -9,7 +9,7 @@ The distribution period comes from IRS Uniform Lifetime Table.
 """
 
 # IRS Uniform Lifetime Table (2024)
-# Used when spouse is not sole beneficiary or spouse is less than 10 years younger
+# Used when spouse is not sole beneficiary or spouse is not more than 10 years younger
 # Source: https://www.irs.gov/publications/p590b
 UNIFORM_LIFETIME_TABLE = {
     72: 27.4,
