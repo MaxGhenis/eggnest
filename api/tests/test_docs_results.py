@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from eggnest.models import SSTimingResult, SimulationInput
+from eggnest.models import SimulationInput, SSTimingResult
 
 HELPER = Path(__file__).resolve().parents[2] / "docs" / "eggnest_results.py"
 
