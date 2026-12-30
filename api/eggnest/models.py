@@ -1,6 +1,7 @@
 """Pydantic models for API requests and responses."""
 
 import math
+from datetime import date
 from itertools import pairwise
 from typing import Annotated, Any, Literal
 
@@ -901,11 +902,32 @@ def _with_head(people: list[PersonInput]) -> list[PersonInput]:
     return [*people[:index], head, *people[index + 1 :]]
 
 
+LAST_HOUSEHOLD_YEAR = 2035
+
+
+def household_year() -> int:
+    """Use the latest modeled deduction through today, including projections."""
+    from policyengine_us.system import system
+
+    amounts = system.parameters.gov.irs.deductions.standard.amount.SINGLE
+    limit = min(date.today().year, LAST_HOUSEHOLD_YEAR)
+    return max(
+        int(entry.instant_str[:4])
+        for entry in amounts.values_list
+        if entry.value is not None and int(entry.instant_str[:4]) <= limit
+    )
+
+
 class HouseholdInput(BaseModel):
     """Input for a household tax calculation."""
 
     state: str = Field(..., description="Two-letter state code")
-    year: int = Field(default=2025, ge=2020, le=2035, description="Tax year")
+    year: int = Field(
+        default_factory=household_year,
+        ge=2020,
+        le=LAST_HOUSEHOLD_YEAR,
+        description="Tax year",
+    )
     filing_status: Literal[
         "single",
         "married_filing_jointly",
@@ -948,7 +970,7 @@ class HouseholdInput(BaseModel):
         if self.filing_status == "single":
             if spouses > 0:
                 object.__setattr__(self, "filing_status", "married_filing_jointly")
-            elif dependents > 0:
+            elif dependents > 0 and "filing_status" not in self.model_fields_set:
                 object.__setattr__(self, "filing_status", "head_of_household")
 
 

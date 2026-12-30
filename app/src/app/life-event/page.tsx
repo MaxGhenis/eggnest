@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { IconBabyCarriage, IconHeartHandshake, IconTrendingUp, IconBeach, type Icon } from "@tabler/icons-react";
 import {
   compareLifeEvent,
+  apiFetch,
   calculateHousehold,
   type HouseholdInput,
   type PersonInput,
@@ -19,38 +20,27 @@ import {
 } from "../../lib/validation";
 import { US_STATES } from "../../lib/constants";
 import { benefitLabel, stateAndLocalTax } from "../../lib/household";
-
-type FilingStatus = "single" | "married_filing_jointly" | "married_filing_separately" | "head_of_household";
+import { includePartner, scenarioInputs, type EventInput } from "../../lib/life-event";
 
 interface LifeEventScenario {
-  id: string;
+  id: EventInput["id"];
   name: string;
   description: string;
   icon: Icon;
-  beforeSetup: (base: HouseholdInput) => HouseholdInput;
-  afterSetup: (base: HouseholdInput) => HouseholdInput;
 }
 
 const LIFE_EVENT_SCENARIOS: LifeEventScenario[] = [
   {
     id: "having-child", name: "Having a child", description: "See how a new child affects your taxes and benefits", icon: IconBabyCarriage,
-    beforeSetup: (base) => ({ ...base, filing_status: "single" as FilingStatus, people: [{ ...base.people[0], is_tax_unit_head: true }] }),
-    afterSetup: (base) => ({ ...base, filing_status: "head_of_household" as FilingStatus, people: [{ ...base.people[0], is_tax_unit_head: true }, { age: 0, employment_income: 0, is_tax_unit_dependent: true }] }),
   },
   {
-    id: "getting-married", name: "Getting married", description: "Compare single vs married filing jointly", icon: IconHeartHandshake,
-    beforeSetup: (base) => ({ ...base, filing_status: "single" as FilingStatus, people: [{ ...base.people[0], is_tax_unit_head: true }] }),
-    afterSetup: (base) => ({ ...base, filing_status: "married_filing_jointly" as FilingStatus, people: [{ ...base.people[0], is_tax_unit_head: true }, { age: base.people[0].age - 2, employment_income: Math.round((base.people[0].employment_income || 50000) * 0.8), is_tax_unit_spouse: true }] }),
+    id: "getting-married", name: "Getting married", description: "Compare two returns with one joint return", icon: IconHeartHandshake,
   },
   {
     id: "income-change", name: "Getting a raise", description: "See how higher income changes your taxes", icon: IconTrendingUp,
-    beforeSetup: (base) => base,
-    afterSetup: (base) => ({ ...base, people: base.people.map((p, i) => i === 0 ? { ...p, employment_income: Math.round((p.employment_income || 50000) * 1.25) } : p) }),
   },
   {
     id: "retirement", name: "Retiring", description: "Compare working vs retirement income", icon: IconBeach,
-    beforeSetup: (base) => base,
-    afterSetup: (base) => ({ ...base, people: base.people.map((p, i) => i === 0 ? { ...p, employment_income: 0, social_security: 30000, pension_income: 24000 } : p) }),
   },
 ];
 
@@ -76,7 +66,7 @@ const sectionCls = "section-card";
 
 export default function LifeEventPage() {
   const [baseHousehold, setBaseHousehold] = useState<HouseholdInput>({
-    state: "CA", year: 2025, filing_status: "single",
+    state: "CA", filing_status: "single",
     people: [{ age: 35, employment_income: 75000, is_tax_unit_head: true }],
   });
 
@@ -88,6 +78,32 @@ export default function LifeEventPage() {
   const [showSetup, setShowSetup] = useState(true);
   const [validationErrors, setValidationErrors] = useState<ValidationError[]>([]);
   const [touchedFields, setTouchedFields] = useState<Set<string>>(new Set());
+  const [spouseAge, setSpouseAge] = useState("");
+  const [spousePay, setSpousePay] = useState("");
+  const [assumption, setAssumption] = useState("");
+  const joint = baseHousehold.filing_status === "married_filing_jointly";
+  const scenarios = LIFE_EVENT_SCENARIOS.filter(s => !joint || s.id !== "getting-married");
+  const year = baseHousehold.year;
+  const currentYear = new Date().getFullYear();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    apiFetch<{ safe_defaults_used: { year: number } }>("/household/validate", {
+      method: "POST", body: {}, signal: controller.signal,
+    }).then(({ safe_defaults_used }) => {
+      setBaseHousehold(base => ({ ...base, year: safe_defaults_used.year }));
+    }).catch(() => {
+      if (!controller.signal.aborted) setError("We couldn’t load the tax year. Please reload the page.");
+    });
+    return () => controller.abort();
+  }, []);
+
+  function household(): HouseholdInput {
+    if (!joint) return baseHousehold;
+    return { ...baseHousehold, people: [...baseHousehold.people, {
+      age: Number(spouseAge), employment_income: Number(spousePay), is_tax_unit_spouse: true,
+    }] };
+  }
 
   const markTouched = useCallback((field: string) => {
     setTouchedFields((prev) => { const next = new Set(prev); next.add(field); return next; });
@@ -100,18 +116,21 @@ export default function LifeEventPage() {
   }, []);
 
   const updateBasePerson = (field: keyof PersonInput, value: number | boolean) => {
+    setCurrentResult(null);
     const updated = { ...baseHousehold, people: baseHousehold.people.map((p, i) => i === 0 ? { ...p, [field]: value } : p) };
     setBaseHousehold(updated);
     validateAndUpdate(updated);
   };
 
   const updateHouseholdField = (field: string, value: string) => {
+    setCurrentResult(null);
+    if (field === "filing_status") setSelectedScenario(null);
     const updated = { ...baseHousehold, [field]: value };
     setBaseHousehold(updated);
     validateAndUpdate(updated);
   };
 
-  const hasErrors = validationErrors.length > 0;
+  const hasErrors = validationErrors.length > 0 || !year;
   const fieldError = (field: string): string | undefined => {
     if (!touchedFields.has(field)) return undefined;
     return getFieldError(validationErrors, field);
@@ -121,19 +140,27 @@ export default function LifeEventPage() {
     const errors = validateAndUpdate(baseHousehold);
     if (errors.length > 0) { setTouchedFields(new Set(errors.map((e) => e.field))); return; }
     setIsLoading(true); setError(null);
-    try { const result = await calculateHousehold(baseHousehold); setCurrentResult(result); }
+    try { const result = await calculateHousehold(household()); setCurrentResult(result); }
     catch (err) { setError(err instanceof Error ? err.message : "Calculation failed"); }
     finally { setIsLoading(false); }
   };
 
-  const runScenario = async (scenario: LifeEventScenario) => {
+  const runScenario = async (event: EventInput) => {
     const errors = validateAndUpdate(baseHousehold);
     if (errors.length > 0) { setTouchedFields(new Set(errors.map((e) => e.field))); return; }
-    setIsLoading(true); setError(null); setSelectedScenario(scenario); setComparisonResult(null);
+    setIsLoading(true); setError(null); setComparisonResult(null);
     try {
-      const before = scenario.beforeSetup(baseHousehold);
-      const after = scenario.afterSetup(baseHousehold);
-      const result = await compareLifeEvent(before, after, scenario.name);
+      const { before, after, partner, assumption } = scenarioInputs(household(), event);
+      const result = await compareLifeEvent(before, after, selectedScenario?.name);
+      if (partner) {
+        const separate = await calculateHousehold(partner);
+        const higher = (partner.people[0].employment_income ?? 0) > (before.people[0].employment_income ?? 0);
+        result.before_result = includePartner(result.before_result, separate, higher);
+        result.net_income_change = result.after_result.net_income - result.before_result.net_income;
+        result.tax_change = result.after_result.total_taxes - result.before_result.total_taxes;
+        result.benefit_change = result.after_result.total_benefits - result.before_result.total_benefits;
+      }
+      setAssumption(assumption);
       setComparisonResult(result); setShowSetup(false);
     }
     catch (err) { setError(err instanceof Error ? err.message : "Comparison failed"); }
@@ -155,10 +182,11 @@ export default function LifeEventPage() {
       </div>
 
       <div className={sectionCls}>
-        <h2 className="text-lg font-semibold">Your current situation</h2>
+        <h2 className="text-lg font-semibold">Your current situation {year && `· Tax year ${year}`}</h2>
         <p className="mt-1 text-sm text-[var(--color-text-muted)]">Tell us about yourself to see how life events affect your taxes</p>
 
-        <form className="mt-6 space-y-5" onSubmit={(e) => { e.preventDefault(); calculateCurrent(); }} noValidate>
+        <form id="household" className="mt-6 space-y-5" onSubmit={(e) => { e.preventDefault(); calculateCurrent(); }}>
+          <fieldset disabled={isLoading} className="space-y-5">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className={fieldCls}>
               <label htmlFor="person-age" className={labelCls}>Your age</label>
@@ -182,9 +210,9 @@ export default function LifeEventPage() {
             <label htmlFor="person-income" className={labelCls}>Annual employment income</label>
             <div className="flex items-center rounded-[var(--radius-sm)] border border-[var(--color-border-strong)] bg-white focus-within:border-[var(--color-primary)]">
               <span className="pl-3 text-sm text-[var(--color-text-light)]" aria-hidden="true">$</span>
-              <input id="person-income" type="number" value={baseHousehold.people[0].employment_income || 0}
+              <input id="person-income" type="number" value={baseHousehold.people[0].employment_income ?? 0}
                 onChange={(e) => updateBasePerson("employment_income", Number(e.target.value))}
-                onBlur={() => markTouched("people[0].employment_income")} min={0} step={5000}
+                onBlur={() => markTouched("people[0].employment_income")} min={0} step="0.01"
                 className="w-full border-none bg-transparent px-2 py-2.5 text-sm focus:outline-none" />
             </div>
             {fieldError("people[0].employment_income") && <p className="text-xs text-[var(--color-danger-text)]" role="alert">{fieldError("people[0].employment_income")}</p>}
@@ -198,6 +226,19 @@ export default function LifeEventPage() {
               <option value="head_of_household">Head of household</option>
             </select>
           </div>
+          {joint && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className={labelCls}>Spouse’s age
+                <input type="number" required min={18} max={100} className={inputCls} value={spouseAge}
+                  onChange={e => { setSpouseAge(e.target.value); setCurrentResult(null); }} />
+              </label>
+              <label className={labelCls}>Spouse’s annual pay ($)
+                <input type="number" required min={0} step="0.01" className={inputCls} value={spousePay}
+                  onChange={e => { setSpousePay(e.target.value); setCurrentResult(null); }} />
+              </label>
+            </div>
+          )}
+          </fieldset>
           <button type="submit"
             className="w-full rounded-[var(--radius-md)] bg-gradient-golden py-3.5 text-sm font-semibold text-white shadow-[var(--shadow-sm)] transition-all hover:shadow-[var(--shadow-md)] hover:brightness-110 disabled:opacity-50"
             disabled={isLoading || hasErrors}>
@@ -208,7 +249,7 @@ export default function LifeEventPage() {
         {currentResult && (
           <div className="mt-6">
             <div className="divider-fade mb-5" />
-            <h3 className="text-sm font-semibold uppercase tracking-wider text-[var(--color-text-light)]">Your current tax situation</h3>
+            <h3 className="text-sm font-semibold uppercase tracking-wider text-[var(--color-text-light)]">Your tax situation in {year}</h3>
             <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
               {[
                 { label: "Total income", value: formatCurrencyLocal(currentResult.total_income) },
@@ -235,10 +276,11 @@ export default function LifeEventPage() {
         <h2 className="text-lg font-semibold">Explore life events</h2>
         <p className="mt-1 text-sm text-[var(--color-text-muted)]">See how major life changes affect your taxes and benefits</p>
         <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4" role="group" aria-label="Life event scenarios">
-          {LIFE_EVENT_SCENARIOS.map((scenario) => (
+          {scenarios.map((scenario) => (
             <button key={scenario.id}
               className="flex flex-col items-center gap-2.5 rounded-[var(--radius-md)] border border-[var(--color-border-light)] bg-[var(--color-bg-card)] p-5 text-center transition-all hover:border-[var(--color-primary-200)] hover:shadow-[var(--shadow-md)] hover:-translate-y-0.5 disabled:opacity-50"
-              onClick={() => runScenario(scenario)} disabled={isLoading || hasErrors}
+              onClick={() => setSelectedScenario(scenario)} disabled={isLoading || hasErrors}
+              aria-pressed={selectedScenario?.id === scenario.id}
               aria-label={`${scenario.name}: ${scenario.description}`}>
               <span className="flex h-11 w-11 items-center justify-center rounded-[var(--radius-sm)] bg-[var(--color-primary-50)] text-[var(--color-primary)]" aria-hidden="true"><scenario.icon size={24} stroke={1.75} /></span>
               <span className="text-sm font-semibold text-[var(--color-text)]">{scenario.name}</span>
@@ -246,6 +288,51 @@ export default function LifeEventPage() {
             </button>
           ))}
         </div>
+        {selectedScenario && (
+          <form key={selectedScenario.id} className="mt-5" onSubmit={e => {
+            e.preventDefault();
+            if (!(document.getElementById("household") as HTMLFormElement).reportValidity()) return;
+            const data = new FormData(e.currentTarget);
+            const id = selectedScenario.id;
+            switch (id) {
+              case "having-child": return runScenario({ id, qualifies: data.has("qualifies") });
+              case "getting-married": return runScenario({ id, age: Number(data.get("age")), pay: Number(data.get("pay")) });
+              case "income-change": return runScenario({ id, percent: Number(data.get("percent")) });
+              case "retirement": return runScenario({ id, social: Number(data.get("social")), pension: Number(data.get("pension")) });
+            }
+          }}>
+            <fieldset disabled={isLoading} className="grid gap-4 sm:grid-cols-2">
+              <legend className="mb-3 font-semibold">{selectedScenario.name}</legend>
+              {selectedScenario.id === "having-child" && baseHousehold.filing_status === "single" && (
+                <label className="col-span-full text-sm">
+                  <input type="checkbox" name="qualifies" /> I qualify to file as head of household with this child.
+                </label>
+              )}
+              {selectedScenario.id === "getting-married" && <>
+                <label className={labelCls}>Partner’s age
+                  <input className={inputCls} name="age" type="number" required min={18} max={100} />
+                </label>
+                <label className={labelCls}>Partner’s annual pay ($)
+                  <input className={inputCls} name="pay" type="number" required min={0} step="0.01" />
+                </label>
+              </>}
+              {selectedScenario.id === "income-change" && (
+                <label className={labelCls}>Raise (%)
+                  <input className={inputCls} name="percent" type="number" required min={0} step="0.01" defaultValue={25} />
+                </label>
+              )}
+              {selectedScenario.id === "retirement" && <>
+                <label className={labelCls}>Annual Social Security ($)
+                  <input className={inputCls} name="social" type="number" required min={0} step="0.01" />
+                </label>
+                <label className={labelCls}>Annual taxable pension ($)
+                  <input className={inputCls} name="pension" type="number" required min={0} step="0.01" />
+                </label>
+              </>}
+              <button type="submit" disabled={hasErrors} className="col-span-full rounded-[var(--radius-md)] bg-gradient-golden py-3 text-sm font-semibold text-white disabled:opacity-50">Compare</button>
+            </fieldset>
+          </form>
+        )}
       </div>
 
       {error && (
@@ -271,8 +358,8 @@ export default function LifeEventPage() {
 
         <div className="text-center">
           <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-[var(--radius-md)] bg-[var(--color-primary-50)] text-[var(--color-primary)]" aria-hidden="true"><selectedScenario.icon size={30} stroke={1.75} /></span>
-          <h2 className="text-2xl font-semibold">{selectedScenario.name}</h2>
-          <p className="mt-1 text-sm text-[var(--color-text-muted)]">{selectedScenario.description}</p>
+          <h2 className="text-2xl font-semibold">{selectedScenario.name} · Tax year {year}</h2>
+          <p className="mt-1 text-sm text-[var(--color-text-muted)]">{assumption}</p>
         </div>
 
         {/* Impact banner */}
@@ -283,7 +370,7 @@ export default function LifeEventPage() {
             <div className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">Net income impact</div>
             <div className={`mt-2 text-3xl font-bold tabular-nums ${isBetterOff ? "text-[var(--color-success-text)]" : "text-[var(--color-danger-text)]"}`}>
               {net_income_change >= 0 ? "+" : ""}{formatCurrencyLocal(net_income_change)}
-              <span className="ml-1 text-base font-normal">{isBetterOff ? " more" : " less"} per year</span>
+              <span className="ml-1 text-base font-normal">{net_income_change === 0 ? " change" : isBetterOff ? " more" : " less"} per year</span>
             </div>
           </div>
         </div>
@@ -377,10 +464,10 @@ export default function LifeEventPage() {
         <div className={sectionCls}>
           <h3 className="text-lg font-semibold mb-3">Try another scenario</h3>
           <div className="flex flex-wrap gap-3">
-            {LIFE_EVENT_SCENARIOS.filter(s => s.id !== selectedScenario.id).map((scenario) => (
+            {scenarios.filter(s => s.id !== selectedScenario.id).map((scenario) => (
               <button key={scenario.id}
                 className="inline-flex items-center gap-2 rounded-[var(--radius-md)] border border-[var(--color-border-light)] bg-white px-4 py-2.5 text-sm font-medium shadow-[var(--shadow-sm)] transition-all hover:border-[var(--color-primary-200)] hover:shadow-[var(--shadow-md)] hover:-translate-y-0.5 disabled:opacity-50"
-                onClick={() => runScenario(scenario)} disabled={isLoading}>
+                onClick={() => { setSelectedScenario(scenario); setShowSetup(true); }} disabled={isLoading}>
                 <span className="flex h-6 w-6 items-center justify-center rounded bg-[var(--color-primary-50)] text-[var(--color-primary)]" aria-hidden="true"><scenario.icon size={14} stroke={1.75} /></span>
                 <span>{scenario.name}</span>
               </button>
@@ -410,7 +497,11 @@ export default function LifeEventPage() {
       </header>
 
       <main className="mx-auto max-w-3xl px-4 py-10 md:px-6 md:py-12">
-        {showSetup ? renderSetup() : renderResults()}
+        {year && year < currentYear && (
+          <p role="status" className="mb-4 text-center text-sm">PolicyEngine has no figures for {currentYear} yet, so we use {year}.</p>
+        )}
+        <div hidden={!showSetup}>{renderSetup()}</div>
+        {!showSetup && renderResults()}
       </main>
 
       {isLoading && (
