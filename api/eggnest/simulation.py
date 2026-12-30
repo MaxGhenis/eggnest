@@ -636,22 +636,13 @@ class MonteCarloSimulator:
             portfolio_start = float(np.median(paths[:, year]))
             portfolio_end = float(np.median(paths[:, year + 1]))
 
-            # Get median values for this year
-            employment = float(np.median(yearly_employment[:, year]))
-            ss = float(np.median(yearly_ss[:, year]))
-            pension_val = float(np.median(yearly_pension[:, year]))
-            divs = float(np.median(yearly_dividends[:, year]))
-            annuity_val = float(np.median(yearly_annuity[:, year]))
-            withdrawal = float(np.median(yearly_withdrawal[:, year]))
-            reinvested = float(np.median(yearly_reinvested[:, year]))
-            fed_tax = float(np.median(yearly_federal_tax[:, year]))
-            state_tax = float(np.median(yearly_state_tax[:, year]))
-            payroll_tax = float(np.median(yearly_payroll_tax[:, year]))
-            total_tax = float(np.median(yearly_total_tax[:, year]))
+            living = either_alive[:, year]
+            share_alive = float(living.mean())
 
-            total_income = float(np.median(yearly_income[:, year]))
-            net_income = float(np.median(yearly_net_income[:, year]))
-            effective_rate = float(np.median(yearly_tax_rate[:, year]))
+            def median(values, mask=living, index=year):
+                sample = values[mask, index]
+                return float(np.median(sample)) if sample.size else 0.0
+
             # Paths that began the year with no balance, or after death, have
             # no return.
             returns = yearly_return[~np.isnan(yearly_return[:, year]), year]
@@ -661,23 +652,24 @@ class MonteCarloSimulator:
                 YearBreakdown(
                     age=current_age,
                     year_index=year,
+                    share_alive=share_alive,
                     portfolio_start=portfolio_start,
                     portfolio_end=portfolio_end,
                     portfolio_return=portfolio_return,
-                    employment_income=employment,
-                    social_security=ss,
-                    pension=pension_val,
-                    dividends=divs,
-                    annuity=annuity_val,
-                    total_income=total_income,
-                    withdrawal=withdrawal,
-                    reinvested=reinvested,
-                    federal_tax=fed_tax,
-                    state_tax=state_tax,
-                    payroll_tax=payroll_tax,
-                    total_tax=total_tax,
-                    effective_tax_rate=effective_rate,
-                    net_income=net_income,
+                    employment_income=median(yearly_employment),
+                    social_security=median(yearly_ss),
+                    pension=median(yearly_pension),
+                    dividends=median(yearly_dividends),
+                    annuity=median(yearly_annuity),
+                    total_income=median(yearly_income),
+                    withdrawal=median(yearly_withdrawal),
+                    reinvested=median(yearly_reinvested),
+                    federal_tax=median(yearly_federal_tax),
+                    state_tax=median(yearly_state_tax),
+                    payroll_tax=median(yearly_payroll_tax),
+                    total_tax=median(yearly_total_tax),
+                    effective_tax_rate=median(yearly_tax_rate),
+                    net_income=median(yearly_net_income),
                 )
             )
 
