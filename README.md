@@ -122,6 +122,15 @@ when every option is done, and returns a `job_id` at once. Poll
 so far. `status` ends as `succeeded`, `failed`, or `partial` when only some
 options failed.
 
+- **Shared paths.** Every option in one comparison faces the same markets and
+  deaths. Supply `base_input.random_seed` to repeat those paths in a new job.
+  State tax savings are the median of the savings on each path. The answer
+  leaves out the individual paths.
+- **Rankings.** The page names every age or mix tied for highest success. The
+  API's single highest-success fields name the first of those rows for
+  compatibility. Volatility is the population standard deviation of the
+  annual stock and bond returns combined at the chosen weights over the
+  years both funds cover.
 - **Order.** The options come back in one order whatever order you send them
   in: the base state and then the others alphabetically, ages and stock shares
   from low to high.

@@ -247,7 +247,15 @@ def _combine_allocations(
             "all tested allocations because none reached 80% modeled success"
         )
 
-    if highest_success.stock_allocation == lowest_volatility.stock_allocation:
+    leaders = [row for row in rows if row.success_rate == highest_success.success_rate]
+    if len(leaders) > 1:
+        comparison_summary = (
+            f"{len(leaders)} mixes tie for the highest modeled success rate "
+            f"({percent(highest_success.success_rate, 1)}). "
+            f"{percent(lowest_volatility.stock_allocation)} stocks has the lowest "
+            f"volatility among {volatility_basis}."
+        )
+    elif highest_success.stock_allocation == lowest_volatility.stock_allocation:
         comparison_summary = (
             f"{percent(highest_success.stock_allocation)} stocks has both the "
             f"highest modeled success rate ({percent(highest_success.success_rate, 1)}) "

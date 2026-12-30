@@ -294,4 +294,15 @@ describe("comparison tools on the results page", () => {
       "Highest modeled success among the ages that finished:",
     );
   });
+
+  it.each(["ages", "mixes"])("names tied %s without a winner badge", async (kind) => {
+    const tool = TOOLS[kind];
+    submit = () => json(job(tool, "succeeded", ["succeeded", "succeeded", "succeeded"]), 202);
+    render(<ResultsPanel onEditInputs={vi.fn()} onWhatIf={vi.fn()} />);
+    const { view } = section(tool);
+    fireEvent.click(view.getByRole("button", { name: tool.start }));
+    await wait(0);
+    expect(view.queryByText("Highest success")).not.toBeInTheDocument();
+    expect(view.getByText(/tie/i)).toHaveTextContent(kind === "ages" ? /62.*67.*70/ : /0%.*60%.*100%/);
+  });
 });

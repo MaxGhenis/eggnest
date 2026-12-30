@@ -293,6 +293,11 @@ export function StateComparison({
 /* SS timing comparison                         */
 /* ============================================ */
 
+function topRows<T extends { success_rate: number }>(rows: T[] = []) {
+  const highest = Math.max(...rows.map(row => row.success_rate));
+  return rows.filter(row => row.success_rate === highest);
+}
+
 interface SSTimingComparisonProps {
   ssTimingResult: SSTimingComparisonResult | null;
   isComparingSSTiming: boolean;
@@ -316,7 +321,8 @@ export function SSTimingComparison({
   // Which age comes out highest is known only once every age has ended.
   const hasEnded = !isComparingSSTiming && !error;
   const amongFinished = options.some(o => o.status === "failed") ? " among the ages that finished" : "";
-  const highestSuccessAge = hasEnded ? ssTimingResult?.highest_success_claiming_age : null;
+  const ages = topRows(ssTimingResult?.results).map(row => row.claiming_age);
+  const highestSuccessAge = hasEnded && ages.length === 1 ? ages[0] : null;
   const fieldCls = "space-y-1.5";
   const labelCls = "block text-sm font-medium text-[var(--color-text-muted)]";
   const inputCls = "w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-white px-3 py-2.5 text-sm transition-colors focus:border-[var(--color-primary)] focus:outline-none";
@@ -367,7 +373,9 @@ export function SSTimingComparison({
             {hasEnded && (
               <div className="rounded-[var(--radius-md)] bg-[var(--color-success-light)] px-4 py-2 text-sm">
                 <span className="text-[var(--color-text-muted)]">Highest modeled success{amongFinished}: </span>
-                <span className="font-semibold text-[var(--color-success-text)]">Age {ssTimingResult.highest_success_claiming_age}</span>
+                <span className="font-semibold text-[var(--color-success-text)]">
+                  {ages.length > 1 ? `Ages ${ages.join(", ")} tie` : `Age ${highestSuccessAge}`}
+                </span>
               </div>
             )}
           </div>
@@ -432,7 +440,8 @@ export function AllocationComparison({
   // Which mix comes out highest is known only once every mix has ended.
   const hasEnded = !isComparingAllocations && !error;
   const amongFinished = options.some(o => o.status === "failed") ? " among the mixes that finished" : "";
-  const highestSuccessMix = hasEnded ? allocationResult?.highest_success_allocation : null;
+  const mixes = topRows(allocationResult?.results).map(row => row.stock_allocation);
+  const highestSuccessMix = hasEnded && mixes.length === 1 ? mixes[0] : null;
 
   return (
     <div className={sectionCls}>
@@ -459,9 +468,13 @@ export function AllocationComparison({
           {hasEnded && <div className="flex flex-wrap gap-4">
             <div className="rounded-[var(--radius-md)] bg-[var(--color-success-light)] px-4 py-2 text-sm">
               <span className="text-[var(--color-text-muted)]">Highest modeled success{amongFinished}: </span>
-              <span className="font-semibold text-[var(--color-success-text)]">{Math.round(allocationResult.highest_success_allocation * 100)}% Stocks</span>
+              <span className="font-semibold text-[var(--color-success-text)]">
+                {mixes.length > 1
+                  ? `Mixes with ${mixes.map(mix => Math.round(mix * 100) + "%").join(", ")} stocks tie`
+                  : `${Math.round(mixes[0] * 100)}% stocks`}
+              </span>
             </div>
-            {allocationResult.lowest_volatility_allocation !== allocationResult.highest_success_allocation && (
+            {allocationResult.lowest_volatility_allocation !== highestSuccessMix && (
               <div className="rounded-[var(--radius-md)] bg-[var(--color-primary-50)] px-4 py-2 text-sm">
                 <span className="text-[var(--color-text-muted)]">Lowest modeled volatility{amongFinished}: </span>
                 <span className="font-semibold text-[var(--color-primary)]">{Math.round(allocationResult.lowest_volatility_allocation * 100)}% Stocks</span>
