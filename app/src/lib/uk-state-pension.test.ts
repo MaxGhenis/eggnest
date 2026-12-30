@@ -89,10 +89,26 @@ describe("the claim age field's copy", () => {
       "Your State Pension age is 67, taking your birthday to be today. Nobody can claim sooner",
     );
     expect(at(65, 70)).toBe(
-      "Each year you wait past 67 adds about 5.8% for life. We add it to the amount above",
+      "Each year you wait past 67 adds about 5.8% for life if the whole wait counts. We assume you received no benefit such as Pension Credit that would exclude days",
     );
     expect(at(72)).toContain("You’ve reached State Pension age");
     // Claimed two years ago: nothing to add.
     expect(at(72, 70)).toContain("You’ve reached State Pension age");
   });
+});
+
+it.each([
+  ["07-31", "2026-11-30", 4],
+  ["08-31", "2027-01-31", 5],
+  ["12-31", "2027-09-30", 9],
+] as const)("shows the date and age for 1960-%s", (birthday, reached, months) => {
+  expect(iso(statePensionDate(day(`1960-${birthday}`)))).toBe(reached);
+  expect(formatAge(statePensionAge(66, day(`2026-${birthday}`)))).toBe(
+    `66 and ${months} months`,
+  );
+});
+
+it("counts ten months for the January 1961 exception", () => {
+  expect(iso(statePensionDate(day("1961-01-31")))).toBe("2027-11-30");
+  expect(statePensionAge(66, day("2027-01-31"))).toEqual({ years: 66, months: 10 });
 });

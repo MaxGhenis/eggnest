@@ -40,18 +40,21 @@ export function statePensionDate(birth: Date): Date {
 /** The day someone aged `currentAge` was born if, like the API, we take today as
  *  their birthday. */
 export function assumedBirthDate(currentAge: number, today: Date): Date {
-  return new Date(today.getFullYear() - currentAge, today.getMonth(), today.getDate());
+  const year = today.getFullYear() - currentAge;
+  const lastDay = new Date(year, today.getMonth() + 1, 0).getDate();
+  return new Date(year, today.getMonth(), Math.min(today.getDate(), lastDay));
 }
 
 /** State Pension age for someone aged `currentAge`, taking today as the birthday. */
 export function statePensionAge(currentAge: number, today: Date): AgeInMonths {
   const birth = assumedBirthDate(currentAge, today);
   const reached = statePensionDate(birth);
+  const lastDay = new Date(reached.getFullYear(), reached.getMonth() + 1, 0).getDate();
   const months =
     (reached.getFullYear() - birth.getFullYear()) * 12 +
     reached.getMonth() -
     birth.getMonth() -
-    (reached.getDate() < birth.getDate() ? 1 : 0);
+    (reached.getDate() < Math.min(birth.getDate(), lastDay) ? 1 : 0);
   return { years: Math.floor(months / 12), months: months % 12 };
 }
 
@@ -69,7 +72,7 @@ export function claimAgeHint(
 ): string {
   const waits = claimAge !== undefined && claimAge > spa.years;
   if (waits && claimAge >= currentAge) {
-    return `Each year you wait past ${formatAge(spa)} adds about 5.8% for life. We add it to the amount above`;
+    return `Each year you wait past ${formatAge(spa)} adds about 5.8% for life if the whole wait counts. We assume you received no benefit such as Pension Credit that would exclude days`;
   }
   if (currentAge > spa.years || (currentAge === spa.years && spa.months === 0)) {
     return "You’ve reached State Pension age, so we pay the amount above from today. If you haven’t claimed yet, pick the age when you will";
