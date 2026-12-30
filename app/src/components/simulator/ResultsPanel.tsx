@@ -32,11 +32,14 @@ interface ResultsPanelProps {
 const sectionCls = "section-card";
 
 export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
-  const { params, simulation } = useSimulationContext();
+  const { simulation, params: formParams } = useSimulationContext();
   const comparisons = useComparisonContext();
   const scenarios = useScenarioContext();
 
   const result = simulation.result!;
+  // Older results have no input snapshot. Only compare a captured plan.
+  const params = simulation.inputs?.params ?? formParams;
+  const holdings = simulation.inputs?.holdings;
   const hasTenYearHorizon = result.percentile_paths.p50.length > 10;
   // A share of nothing has no meaning; the API sends 0.
   const hasStartingPortfolio = result.percentile_paths.p50[0] !== 0;
@@ -130,17 +133,20 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
 
       {annuityResult && <AnnuityComparison annuityResult={annuityResult} />}
 
-      <StateComparison params={params} stateComparisonResult={comparisons.stateComparisonResult}
+      {simulation.inputs && <StateComparison params={params} stateComparisonResult={comparisons.stateComparisonResult}
         isComparingStates={comparisons.isComparingStates} selectedCompareStates={comparisons.selectedCompareStates}
         onCompareStates={comparisons.handleCompareStates} onToggleCompareState={comparisons.toggleCompareState}
-        onResetComparison={() => { comparisons.setStateComparisonResult(null); comparisons.setSelectedCompareStates([]); }} />
+        options={comparisons.stateComparisonOptions} error={comparisons.stateComparisonError}
+        run={comparisons.stateComparisonRun} onResetComparison={comparisons.resetStateComparison} />}
 
-      <SSTimingComparison ssTimingResult={comparisons.ssTimingResult} isComparingSSTiming={comparisons.isComparingSSTiming}
+      {simulation.inputs && <SSTimingComparison ssTimingResult={comparisons.ssTimingResult} isComparingSSTiming={comparisons.isComparingSSTiming}
         birthYear={comparisons.birthYear} setBirthYear={comparisons.setBirthYear} piaMonthly={comparisons.piaMonthly} setPiaMonthly={comparisons.setPiaMonthly}
-        onCompare={comparisons.handleCompareSSTimings} onReset={() => comparisons.setSSTimingResult(null)} />
+        options={comparisons.ssTimingOptions} error={comparisons.ssTimingError} run={comparisons.ssTimingRun}
+        onCompare={comparisons.handleCompareSSTimings} onReset={comparisons.resetSSTiming} />}
 
-      <AllocationComparison allocationResult={comparisons.allocationResult} isComparingAllocations={comparisons.isComparingAllocations}
-        onCompare={comparisons.handleCompareAllocations} onReset={() => comparisons.setAllocationResult(null)} />
+      {simulation.inputs && !comparisons.hasAccountList && <AllocationComparison allocationResult={comparisons.allocationResult} isComparingAllocations={comparisons.isComparingAllocations}
+        options={comparisons.allocationOptions} error={comparisons.allocationError} run={comparisons.allocationRun} hasAccountList={comparisons.hasAccountList}
+        onCompare={comparisons.handleCompareAllocations} onReset={comparisons.resetAllocations} />}
 
       {result.median_depletion_age && (
         <div className="flex gap-3 rounded-[var(--radius-md)] border border-[var(--color-warning)] bg-[var(--color-warning-light)] p-4 text-sm">
@@ -151,7 +157,7 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
         </div>
       )}
 
-      <WhatIfScenarios params={params} onWhatIf={onWhatIf} />
+      <WhatIfScenarios params={params} holdings={comparisons.hasAccountList ? holdings : undefined} onWhatIf={onWhatIf} />
       <NextStepsCTA hasAnnuity={params.has_annuity} />
     </div>
   );
@@ -380,7 +386,17 @@ function ScenarioIcon({ icon: Component }: { icon: Icon }) {
   return <Component size={20} stroke={1.75} />;
 }
 
-function WhatIfScenarios({ params, onWhatIf }: { params: SimulationInput; onWhatIf: (mod: Partial<SimulationInput>) => void }) {
+function WhatIfScenarios({ params, holdings, onWhatIf }: {
+  params: SimulationInput;
+  holdings?: SimulationInput["holdings"];
+  onWhatIf: ResultsPanelProps["onWhatIf"];
+}) {
+  const accounts = holdings?.map(account => ({
+    ...account, balance: Math.round(account.balance * 110) / 100,
+  }));
+  const savings = accounts?.reduce((sum, account) => sum + account.balance, 0)
+    ?? Math.round((params.initial_capital ?? 0) * 1.1);
+  const increase = accounts ? { holdings: accounts } : { initial_capital: savings };
   return (
     <div className={sectionCls}>
       <h3 className="text-lg font-semibold">Explore scenarios</h3>
@@ -390,7 +406,7 @@ function WhatIfScenarios({ params, onWhatIf }: { params: SimulationInput; onWhat
           { label: "Spend 10% less", value: `${formatCurrency(Math.round(params.annual_spending * 0.9))}/yr`, icon: IconArrowDown, mod: { annual_spending: Math.round(params.annual_spending * 0.9) } },
           { label: "Spend 10% more", value: `${formatCurrency(Math.round(params.annual_spending * 1.1))}/yr`, icon: IconArrowUp, mod: { annual_spending: Math.round(params.annual_spending * 1.1) } },
           // 10% more than nothing is nothing.
-          ...(params.initial_capital === 0 ? [] : [{ label: "10% more savings", value: formatCurrency(Math.round((params.initial_capital ?? 0) * 1.1)), icon: IconPigMoney, mod: { initial_capital: Math.round((params.initial_capital ?? 0) * 1.1) } }]),
+          ...(savings === 0 ? [] : [{ label: "10% more savings", value: formatCurrency(savings), icon: IconPigMoney, mod: increase }]),
           ...(params.social_security_start_age < 70 ? [{ label: "Delay SS to 70", value: "+24% benefit", icon: IconClock, mod: { social_security_start_age: 70 } }] : []),
         ].map(({ label, value, icon, mod }) => (
           <button key={label}
