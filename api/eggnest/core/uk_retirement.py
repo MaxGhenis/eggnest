@@ -229,6 +229,16 @@ def _sources(
         ]
     return sources + [
         ModelSource(
+            name="Office for National Statistics national life tables, United Kingdom, 2023 to 2025",
+            url=(
+                "https://www.ons.gov.uk/peoplepopulationandcommunity/"
+                "birthsdeathsandmarriages/lifeexpectancies/datasets/"
+                "nationallifetablesunitedkingdomreferencetables"
+            ),
+            version="nltuk198020233.xlsx, 2023-2025",
+            notes="Eggnest repeats the age-100 rate through 118 and sets the age-119 rate to 1.",
+        ),
+        ModelSource(
             name="JST Macrohistory Database",
             url="https://www.macrohistory.net/database/",
             notes=(

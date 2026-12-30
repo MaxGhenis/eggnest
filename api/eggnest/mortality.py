@@ -1,83 +1,46 @@
 """Mortality assumptions and survival calculations."""
 
+import csv
+from importlib.resources import files
 from typing import Literal
 
 import numpy as np
 
-# Embedded annual death probabilities of unknown provenance.
-# SSA 2021 comparison: https://www.ssa.gov/oact/STATS/table4c6_2021_TR2024.html
-MALE_MORTALITY = {
-    0: 0.00546,
-    1: 0.00038,
-    2: 0.00025,
-    3: 0.00020,
-    4: 0.00016,
-    5: 0.00014,
-    10: 0.00009,
-    15: 0.00033,
-    20: 0.00102,
-    25: 0.00127,
-    30: 0.00141,
-    35: 0.00169,
-    40: 0.00220,
-    45: 0.00321,
-    50: 0.00475,
-    55: 0.00721,
-    60: 0.01069,
-    65: 0.01564,
-    70: 0.02268,
-    75: 0.03374,
-    80: 0.05204,
-    85: 0.08211,
-    90: 0.12889,
-    95: 0.19447,
-    100: 0.27750,
-    105: 0.36798,
-    110: 0.46452,
-    115: 0.50000,
-    119: 1.00000,
-}
 
-FEMALE_MORTALITY = {
-    0: 0.00455,
-    1: 0.00031,
-    2: 0.00019,
-    3: 0.00015,
-    4: 0.00012,
-    5: 0.00011,
-    10: 0.00008,
-    15: 0.00019,
-    20: 0.00038,
-    25: 0.00049,
-    30: 0.00060,
-    35: 0.00080,
-    40: 0.00117,
-    45: 0.00177,
-    50: 0.00275,
-    55: 0.00418,
-    60: 0.00631,
-    65: 0.00964,
-    70: 0.01477,
-    75: 0.02304,
-    80: 0.03797,
-    85: 0.06374,
-    90: 0.10792,
-    95: 0.17501,
-    100: 0.26326,
-    105: 0.36142,
-    110: 0.45842,
-    115: 0.50000,
-    119: 1.00000,
-}
+def _load_table(filename: str) -> dict[str, dict[int, float]]:
+    table: dict[str, dict[int, float]] = {"male": {}, "female": {}}
+    path = files("eggnest").joinpath("data", filename)
+    with path.open(encoding="utf-8", newline="") as source:
+        for row in csv.DictReader(line for line in source if not line.startswith("#")):
+            for gender, rates in table.items():
+                rates[int(row["age"])] = float(row[gender])
+    for rates in table.values():
+        # ONS stops at 100. Hold the last published rate until the model cap.
+        last = max(rates)
+        for age in range(last + 1, 119):
+            rates[age] = rates[last]
+        rates[119] = 1.0
+    return table
+
+
+_US = _load_table("us_life_table.csv")
+_UK = _load_table("uk_life_table.csv")
+MALE_MORTALITY = _US["male"]
+FEMALE_MORTALITY = _US["female"]
 
 
 def get_mortality_rates(gender: Literal["male", "female"]) -> dict[int, float]:
-    """Get mortality rates by age for given gender."""
-    if gender == "male":
-        return MALE_MORTALITY
-    if gender == "female":
-        return FEMALE_MORTALITY
-    raise ValueError("Gender must be 'male' or 'female'")
+    """Return US rates from the SSA 2023 period life table."""
+    if gender not in _US:
+        raise ValueError("Gender must be 'male' or 'female'")
+    return _US[gender]
+
+
+def get_uk_mortality_rates(gender: Literal["male", "female"]) -> dict[int, float]:
+    """Return UK rates from the ONS 2023 to 2025 national life tables."""
+    if gender not in _UK:
+        raise ValueError("Gender must be 'male' or 'female'")
+    return _UK[gender]
 
 
 def interpolate_mortality_rate(age: int, gender: Literal["male", "female"]) -> float:
@@ -113,6 +76,7 @@ def generate_alive_mask(
     current_age: int,
     gender: Literal["male", "female"],
     rng: np.random.Generator,
+    country: Literal["US", "UK"] = "US",
 ) -> np.ndarray:
     """
     Generate a boolean mask indicating if the person is alive at each year.
@@ -122,7 +86,11 @@ def generate_alive_mask(
     Returns:
         Array of shape (n_simulations, n_years + 1) where True means alive.
     """
-    mortality_rates = get_mortality_rates(gender)
+    mortality_rates = (
+        get_uk_mortality_rates(gender)
+        if country == "UK"
+        else get_mortality_rates(gender)
+    )
     alive_mask = np.ones((n_simulations, n_years + 1), dtype=bool)
 
     for year in range(n_years):

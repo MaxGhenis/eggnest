@@ -26,9 +26,7 @@ SEEDS = st.integers(min_value=0, max_value=2**32 - 1)
 
 def test_mortality_tables_use_the_same_ages_and_female_rates_are_no_higher():
     assert sorted(MALE_MORTALITY) == sorted(FEMALE_MORTALITY)
-    # Detect changes to the embedded age grid until a sourced single-year
-    # table replaces it (issue #35).
-    assert sorted(MALE_MORTALITY) == [*range(6), *range(10, 120, 5), 119]
+    assert sorted(MALE_MORTALITY) == list(range(120))
     exceptions = [
         age for age in MALE_MORTALITY if FEMALE_MORTALITY[age] > MALE_MORTALITY[age]
     ]

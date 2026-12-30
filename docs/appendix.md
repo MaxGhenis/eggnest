@@ -43,19 +43,20 @@ IRS Uniform Lifetime Table (2024):
 | 80 | 20.2 | 90 | 12.2 | 100 | 6.3 |
 | 81 | 19.4 | 91 | 11.5 | 101+ | 5.9 |
 
-## C. Embedded Mortality Assumptions
+## C. Life tables
 
-For a person alive at the listed age, Eggnest assumes the following probabilities of death within one year. These values come from `api/eggnest/mortality.py`. Their original source is unknown ([issue #35](https://github.com/MaxGhenis/eggnest/issues/35)).
+Eggnest uses the [SSA 2023 period life table](../api/eggnest/data/us_life_table.csv)
+from the 2026 Trustees Report for the US and the [ONS 2023 to 2025 national life
+tables](../api/eggnest/data/uk_life_table.csv) for the UK. Each rate gives the
+chance that someone who reaches that age dies before their next birthday.
 
-| Age | Male | Female |
-|-----|------|--------|
-| 65 | 0.01564 | 0.00964 |
-| 70 | 0.02268 | 0.01477 |
-| 75 | 0.03374 | 0.02304 |
-| 80 | 0.05204 | 0.03797 |
-| 85 | 0.08211 | 0.06374 |
-| 90 | 0.12889 | 0.10792 |
-| 95 | 0.19447 | 0.17501 |
+| Age | US male | US female | UK male | UK female |
+|-----|---------|-----------|---------|-----------|
+| 65 | 0.016455 | 0.010188 | 0.011649 | 0.007736 |
+| 85 | 0.092680 | 0.071752 | 0.092404 | 0.068893 |
+
+The UK table ends at 100, so Eggnest repeats each age-100 rate through age
+118. Both simulators assume everyone still alive at 119 dies before 120.
 
 ## D. Tax Integration Details
 
