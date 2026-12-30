@@ -115,7 +115,8 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
   const runWhatIfScenario = useCallback((modifier: Partial<SimulationInput>) => {
     // Offered only beside a result, as a change to the plan it shows.
     if (!shownInputs) return;
-    fillForm({ ...shownInputs, params: { ...shownInputs.params, ...modifier } });
+    const { holdings = shownInputs.holdings, ...changes } = modifier;
+    fillForm({ ...shownInputs, holdings, params: { ...shownInputs.params, ...changes } });
     setShowWizard(true);
   }, [shownInputs, fillForm]);
 

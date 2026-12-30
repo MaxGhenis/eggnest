@@ -424,7 +424,7 @@ describe("simulator page", () => {
     expectResults(jobs[1].input);
   });
 
-  it("offers no savings change that a list of accounts would ignore", async () => {
+  it("changes the accounts themselves when adding savings", async () => {
     open([scenario("Accounts", DEFAULT_PARAMS, {
       portfolioMode: "detailed", withdrawalStrategy: "pro_rata",
       holdings: [{ account_type: "taxable", fund: "vt", balance: 100_000 }],
@@ -435,7 +435,14 @@ describe("simulator page", () => {
     await wait(5_000);
     expect(jobs[0].input.initial_capital).toBeUndefined();
     expect(screen.getByText("Spend 10% less")).toBeInTheDocument();
-    expect(screen.queryByText("10% more savings")).not.toBeInTheDocument();
+    expect(screen.queryByText("How does asset allocation affect your plan?")).not.toBeInTheDocument();
+    const savings = screen.getByText("10% more savings");
+    expect(savings.nextSibling).toHaveTextContent("$110K");
+    fireEvent.click(savings);
+    await run();
+    expect(jobs[1].input).toEqual({
+      ...jobs[0].input, holdings: [{ account_type: "taxable", fund: "vt", balance: 110_000 }],
+    });
   });
 
   it.each([

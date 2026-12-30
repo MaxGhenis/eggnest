@@ -38,7 +38,7 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
 
   const result = simulation.result!;
   // The inputs behind this result, never the form's, which may have changed.
-  const { params } = simulation.inputs!;
+  const { params, holdings } = simulation.inputs!;
   const hasTenYearHorizon = result.percentile_paths.p50.length > 10;
   // A share of nothing has no meaning; the API sends 0.
   const hasStartingPortfolio = result.percentile_paths.p50[0] !== 0;
@@ -143,9 +143,9 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
         options={comparisons.ssTimingOptions} error={comparisons.ssTimingError} run={comparisons.ssTimingRun}
         onCompare={comparisons.handleCompareSSTimings} onReset={comparisons.resetSSTiming} />
 
-      <AllocationComparison allocationResult={comparisons.allocationResult} isComparingAllocations={comparisons.isComparingAllocations}
+      {!comparisons.hasAccountList && <AllocationComparison allocationResult={comparisons.allocationResult} isComparingAllocations={comparisons.isComparingAllocations}
         options={comparisons.allocationOptions} error={comparisons.allocationError} run={comparisons.allocationRun} hasAccountList={comparisons.hasAccountList}
-        onCompare={comparisons.handleCompareAllocations} onReset={comparisons.resetAllocations} />
+        onCompare={comparisons.handleCompareAllocations} onReset={comparisons.resetAllocations} />}
 
       {result.median_depletion_age && (
         <div className="flex gap-3 rounded-[var(--radius-md)] border border-[var(--color-warning)] bg-[var(--color-warning-light)] p-4 text-sm">
@@ -156,7 +156,7 @@ export function ResultsPanel({ onEditInputs, onWhatIf }: ResultsPanelProps) {
         </div>
       )}
 
-      <WhatIfScenarios params={params} hasAccountList={comparisons.hasAccountList} onWhatIf={onWhatIf} />
+      <WhatIfScenarios params={params} holdings={comparisons.hasAccountList ? holdings : undefined} onWhatIf={onWhatIf} />
       <NextStepsCTA hasAnnuity={params.has_annuity} />
     </div>
   );
@@ -385,7 +385,17 @@ function ScenarioIcon({ icon: Component }: { icon: Icon }) {
   return <Component size={20} stroke={1.75} />;
 }
 
-function WhatIfScenarios({ params, hasAccountList, onWhatIf }: { params: SimulationInput; hasAccountList: boolean; onWhatIf: (mod: Partial<SimulationInput>) => void }) {
+function WhatIfScenarios({ params, holdings, onWhatIf }: {
+  params: SimulationInput;
+  holdings?: SimulationInput["holdings"];
+  onWhatIf: ResultsPanelProps["onWhatIf"];
+}) {
+  const accounts = holdings?.map(account => ({
+    ...account, balance: Math.round(account.balance * 110) / 100,
+  }));
+  const savings = accounts?.reduce((sum, account) => sum + account.balance, 0)
+    ?? Math.round((params.initial_capital ?? 0) * 1.1);
+  const increase = accounts ? { holdings: accounts } : { initial_capital: savings };
   return (
     <div className={sectionCls}>
       <h3 className="text-lg font-semibold">Explore scenarios</h3>
@@ -395,10 +405,9 @@ function WhatIfScenarios({ params, hasAccountList, onWhatIf }: { params: Simulat
           { label: "Spend 10% less", value: `${formatCurrency(Math.round(params.annual_spending * 0.9))}/yr`, icon: IconArrowDown, mod: { annual_spending: Math.round(params.annual_spending * 0.9) } },
           { label: "Spend 10% more", value: `${formatCurrency(Math.round(params.annual_spending * 1.1))}/yr`, icon: IconArrowUp, mod: { annual_spending: Math.round(params.annual_spending * 1.1) } },
           // 10% more than nothing is nothing.
-          ...(params.initial_capital === 0 ? [] : [{ label: "10% more savings", value: formatCurrency(Math.round((params.initial_capital ?? 0) * 1.1)), icon: IconPigMoney, mod: { initial_capital: Math.round((params.initial_capital ?? 0) * 1.1) } }]),
+          ...(savings === 0 ? [] : [{ label: "10% more savings", value: formatCurrency(savings), icon: IconPigMoney, mod: increase }]),
           ...(params.social_security_start_age < 70 ? [{ label: "Delay SS to 70", value: "+24% benefit", icon: IconClock, mod: { social_security_start_age: 70 } }] : []),
-        ].filter(({ mod }) => !(hasAccountList && "initial_capital" in mod)) // A list of accounts replaces that total.
-          .map(({ label, value, icon, mod }) => (
+        ].map(({ label, value, icon, mod }) => (
           <button key={label}
             className="flex flex-col items-center gap-2 rounded-[var(--radius-md)] border border-[var(--color-border-light)] bg-[var(--color-bg-card)] p-4 text-center transition-all hover:border-[var(--color-primary-200)] hover:shadow-[var(--shadow-md)] hover:-translate-y-0.5"
             onClick={() => onWhatIf(mod)}>
