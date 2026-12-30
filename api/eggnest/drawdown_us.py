@@ -450,6 +450,8 @@ class _Run:
 
     evaluated: _Evaluated
     snap_possible: bool
+    itemizes_state_tax: bool
+    mi_medicaid_asset_gap: bool
     people_on_medicare: int
     medicare_lines: list[float]
     medicare_published_year: int
@@ -464,6 +466,8 @@ def _evaluate(
     money = cash_income(inputs) + draws - arrays.taxes + arrays.benefits
     return _Run(
         snap_possible=arrays.snap_possible,
+        itemizes_state_tax=arrays.itemizes_state_tax,
+        mi_medicaid_asset_gap=arrays.mi_medicaid_asset_gap,
         evaluated=_Evaluated(
             draws=draws,
             taxable_draw=taxable_draw(inputs, draws),
@@ -889,6 +893,8 @@ def run_us_drawdown_year(
     other_tax_keys = _other_tax_keys(merged, chosen, no_draw)
     return USDrawdownYearResult(
         snap_possible=first_run.snap_possible or "snap" in merged.programs,
+        itemizes_state_tax=first_run.itemizes_state_tax,
+        mi_medicaid_asset_gap=first_run.mi_medicaid_asset_gap,
         tax_year=inputs.tax_year,
         state=inputs.state,
         filing_status=inputs.filing_status,

@@ -528,7 +528,7 @@ class USDrawdownMarker(BaseModel):
         default=None,
         description=(
             "PolicyEngine-US variable of the benefit that ends, or medicaid or "
-            "msp for health coverage."
+            "msp for health coverage, or csfp for food box eligibility."
         ),
     )
     amount: float | None = Field(
@@ -673,10 +673,12 @@ class USDrawdownYearResult(BaseModel):
     snap_possible: bool = Field(
         default=False, description="SNAP pays or may pay after expense deductions."
     )
+    itemizes_state_tax: bool = False
+    mi_medicaid_asset_gap: bool = False
     coverage_at_chosen_draw: dict[str, bool] = Field(
         description=(
-            "Health coverage PolicyEngine-US finds the household eligible for "
-            "(medicaid, msp). Its value isn't counted in money to spend."
+            "Eligibility for health coverage (medicaid, msp) and food boxes "
+            "(csfp). Their value isn't counted in money to spend."
         )
     )
     coverage_with_no_draw: dict[str, bool]
