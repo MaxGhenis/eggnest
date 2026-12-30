@@ -109,9 +109,9 @@ class TestYearlyRises:
         assert _by_age(flows, "spending_target")[69] == pytest.approx(
             12_000 * 1.10 * 0.95
         )
-        # Limits last set for 2030/31, at 70, rise once, for 2034/35, at 74:
-        # 20% of £15,182.60 - £13,827.00.
-        assert _by_age(flows, "income_tax")[90] == pytest.approx(271.12, abs=0.005)
+        # Limits last set for 2030/31, at 71, rise once, for 2033/34, at 74.
+        # £13,827 rounds up to £13,830. 20% of (£15,182.60 - £13,830).
+        assert _by_age(flows, "income_tax")[90] == pytest.approx(270.52, abs=0.005)
 
 
 class TestDeferring:
@@ -229,22 +229,22 @@ def _tax(pay=0.0, *, growth, region="London", pension=0.0, savings=0.0, dividend
 
 
 class TestLimitsAfter2030:
-    """With prices up by half since 2030/31: an allowance of £18,855 and a basic
-    rate limit of £56,550 (ITA 2007 ss.57 and 21), while the £100,000 of s.35(2)
-    stays, so the higher rate limit is £137,710 (s.10(5A)). National Insurance
+    """With a single 50% rise: £18,855 rounds to £18,860 and £56,550 to
+    £56,600 (ITA 2007 ss.57 and 21), while the £100,000 of s.35(2)
+    stays, so the higher rate limit is £137,720 (s.10(5A)). National Insurance
     keeps its place beside them, from £18,855 to £75,405."""
 
     @pytest.mark.parametrize(
         ("pay", "income_tax", "national_insurance"),
         [
-            # £56,550 at 20%, £14,595 at 40%; £56,550 at 8%, £14,595 at 2%.
-            (90_000, 17_148.00, 4_815.90),
-            # £10,000 of the allowance goes: £56,550 at 20%, £54,595 at 40%;
+            # £56,600 at 20%, £14,540 at 40%; £56,550 at 8%, £14,595 at 2%.
+            (90_000, 17_136.00, 4_815.90),
+            # £10,000 of the allowance goes: £56,600 at 20%, £54,540 at 40%;
             # £56,550 at 8%, £44,595 at 2%.
-            (120_000, 33_148.00, 5_415.90),
-            # No allowance: £56,550 at 20%, £81,160 at 40%, £62,290 at 45%;
+            (120_000, 33_136.00, 5_415.90),
+            # No allowance: £56,600 at 20%, £81,120 at 40%, £62,280 at 45%;
             # £56,550 at 8%, £124,595 at 2%.
-            (200_000, 71_804.50, 7_015.90),
+            (200_000, 71_794.00, 7_015.90),
         ],
     )
     def test_tax_on_pay_by_hand(self, pay, income_tax, national_insurance):
@@ -254,22 +254,22 @@ class TestLimitsAfter2030:
 
     def test_scotland_by_hand(self):
         # No allowance. £6,159 at 19%, £20,161.50 at 20%, £20,317.50 at 21%,
-        # £47,007 at 42%, £44,065 at 45% up to £137,710, £62,290 at 48%.
+        # £47,007 at 42%, £44,075 at 45% up to £137,720, £62,280 at 48%.
         result = _tax(200_000, growth=1.5, region="Scotland")
-        assert result.income_tax[0] == pytest.approx(78_940.58, abs=0.02)
+        assert result.income_tax[0] == pytest.approx(78_940.28, abs=0.02)
 
     @pytest.mark.parametrize(
         ("incomes", "income_tax"),
         [
-            # £11,145 of pension at 20%. £500 of dividends free, £1,500 at 10.75%.
-            ({"pension": 30_000, "dividends": 2_000}, 2_390.25),
+            # £11,140 of pension at 20%. £500 of dividends free, £1,500 at 10.75%.
+            ({"pension": 30_000, "dividends": 2_000}, 2_389.25),
             # The £7,500 starting rate limit and the £1,000 allowance cover £8,500
-            # of the £21,145 of interest taxable: £12,645 at 20%.
-            ({"savings": 40_000}, 2_529.00),
+            # of the £21,140 of interest taxable: £12,640 at 20%.
+            ({"savings": 40_000}, 2_528.00),
             # The pension takes £10,000 of the allowance. The rest comes off the
-            # interest, not the dividends, because interest costs more: £11,145 of
+            # interest, not the dividends, because interest costs more: £11,140 of
             # interest less £8,500, at 20%, then £9,500 of dividends at 10.75%.
-            ({"pension": 10_000, "savings": 20_000, "dividends": 10_000}, 1_550.25),
+            ({"pension": 10_000, "savings": 20_000, "dividends": 10_000}, 1_549.25),
         ],
     )
     def test_fixed_sums_stay_fixed(self, incomes, income_tax):
@@ -293,13 +293,16 @@ class TestLimitsAfter2030:
         """Tax on the full pension and nothing else. The limits stand still through
         2030/31, so prices drag it into tax, and then rise with it."""
         flows = _flows(today)
-        tax = {today.year + year.year_index: year.income_tax[0] for year in flows}
-        pension = {year: FULL_PENSION * 1.025 ** (year - today.year) for year in tax}
-        for year, charged in tax.items():
-            allowance = 12_570 * 1.025 ** max(year - 2030, 0)
+        # Both dates fall in 2026/27. Each 1/40 rise rounds up to £10.
+        allowance = 12_570
+        for index, flow in enumerate(flows):
+            if index >= 5:
+                allowance += 10 * ((allowance + 399) // 400)
+            charged = flow.income_tax[0]
+            pension = FULL_PENSION * 1.025**index
             assert charged == pytest.approx(
-                0.20 * max(pension[year] - allowance, 0), abs=0.02
-            ), year
+                0.20 * max(pension - allowance, 0), abs=0.02
+            ), index
 
     def test_a_run_that_starts_later_uses_the_last_limits_as_today_s(self, prices):
         flows = _flows(date(2035, 6, 1))
@@ -466,3 +469,47 @@ class TestAnotherPensionInPayment:
             monkeypatch, other_pension_income=1_000, annual_spending=10_000
         )
         assert counted[0] == pytest.approx(11_000)
+
+
+@pytest.mark.parametrize(
+    "day", [date(2026, 12, 31), IN_2027, date(2027, 4, 5), date(2027, 4, 6)]
+)
+def test_freeze_boundary(prices, day):
+    flows = _flows(
+        day,
+        current_age=55,
+        max_age=61,
+        employment_income=60_000,
+        savings_rate=0,
+        annual_spending=0,
+    )
+    thaw = 4 if day == date(2027, 4, 6) else 5
+    # £37,700 × .2 + £9,730 × .4, then £38,700 × .2 + £8,410 × .4.
+    assert flows[thaw - 1].income_tax[0] == 11_432.0000
+    assert flows[thaw].income_tax[0] == 11_104.0000
+    # £12,890 × 1.025 → £13,220, £38,700 × 1.025 → £39,700.
+    # £39,700 × .2 + £7,080 × .4.
+    assert flows[thaw + 1].income_tax[0] == 10_772.0000
+
+
+def test_savings_limit_rounding():
+    # £5,000 × 1.025 → £5,200. (£30,000 - £12,890 - £5,200 - £1,000) × .2.
+    assert _tax(savings=30_000, growth=1.025).income_tax[0] == 2_182.0000
+
+
+def test_same_price_level_different_rounded_limits(prices):
+    rates = np.zeros((100, 3))
+    rates[0, :2] = 0.025
+    rates[1, 0] = 0.050625
+    prices(rates)
+    flows = _flows(
+        date(2030, 4, 6),
+        current_age=55,
+        max_age=57,
+        employment_income=60_000,
+        savings_rate=0,
+        annual_spending=0,
+    )
+    # Two rises give £13,220 as above. One gives £13,210, with the same
+    # £39,700 basic limit, so £10 more at 40%. No rise leaves £11,432.
+    assert flows[2].income_tax[:3].tolist() == [10_772.0000, 10_776.0000, 11_432.0000]

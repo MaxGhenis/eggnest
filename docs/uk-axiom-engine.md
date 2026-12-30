@@ -168,16 +168,19 @@ dividends, it rises from £8,937.25 to £8,967.62.
    2031. It has the 2025/26 dividend rates too. `tax_uk.py` puts the figures in
    `api/eggnest/data/uk_tax_years.yaml` in place of all of these. That file cites
    each one and says whether it is law, announced, proposed or assumed.
-7. It has one set of limits for every household in a run, and none after 2029/30.
-   From 2031/32 the law raises the Personal Allowance and the basic rate limit with
-   prices (ITA 2007 ss.57 and 21), holds the £100,000 where the allowance starts to
-   go, and sets the higher rate limit at twice the allowance plus that £100,000
-   (s.10(5A)). Prices differ on each simulated path. So `tax_uk.py` puts each path's
-   income at 2030/31 prices, charges it at 2030/31 limits with the fixed sums
-   shrunk to match, and puts the tax back at that year's prices. National Insurance
-   limits rise with prices too, by announced policy (explanatory memorandum to SI
-   2026/231, para 5.1), and Scottish limits by assumption. The rounding up to £10 and
-   £100 in ss.57 and 21 is left out.
+7. The engine has one set of limits per run. Each simulated year uses the tax
+   year containing its first day, starting on 6 April. From 2031/32 each path
+   raises the previous year's rounded limits when prices rise. We round the
+   Personal Allowance up to £10 and the basic and savings starting limits up
+   to £100 (ITA 2007 ss.57 and 21). At 2.5%, £12,570 becomes £12,890 and
+   £37,700 becomes £38,700. The higher rate limit is twice the allowance plus
+   £100,000 (s.10(5A)). The taper threshold, £500 dividend amount and savings
+   allowances stay fixed. We apply the engine's rates to these bands in
+   nominal pounds. We assume Scottish bands rise with prices except for the
+   top threshold, which follows the UK one. For National Insurance we scale
+   pay and contributions to model limits rising with prices as announced
+   (explanatory memorandum to SI 2026/231, para 5.1). A run starting after
+   the freeze takes the last set limits as its starting amounts.
 
 Differences that remain:
 

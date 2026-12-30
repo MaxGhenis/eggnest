@@ -78,6 +78,7 @@ from .tax_uk import (
     UKYearInputs,
     UKYearResults,
     get_uk_tax_calculator,
+    index_limits,
     tax_year,
     uk_tax_engine_name,
 )
@@ -334,6 +335,7 @@ class _YearTax:
     employment: np.ndarray
     birth_date: date | None = None
     limit_growth: np.ndarray | None = None  # see UKYearInputs
+    indexed_limits: np.ndarray | None = None
 
     def __call__(
         self, taxable_sipp: np.ndarray, idx: np.ndarray | None = None
@@ -352,6 +354,9 @@ class _YearTax:
                 birth_date=self.birth_date,
                 limit_growth=(
                     None if self.limit_growth is None else self.limit_growth[sel]
+                ),
+                indexed_limits=(
+                    None if self.indexed_limits is None else self.indexed_limits[sel]
                 ),
             )
         )
@@ -612,6 +617,14 @@ def _iterate_years(
     # ss.21(1), 57(2)). s.150A sets the pension's floor by earnings, for which the
     # simulator has no series, so it takes prices.
     uprating = _at_year_starts(np.maximum(1.0 + inflation_paths, 1.0))
+    # A budget can look ahead to next year's draw. Compute each rise once,
+    # independently of the order in which those budgets are evaluated.
+    last_set = max(LAST_SET_LIMITS_YEAR - start_year, 0)
+    limits: list[np.ndarray | None] = [None] * n_years
+    for index in range(last_set + 1, n_years):
+        limits[index] = index_limits(
+            1 + inflation_paths[:, index - 1], limits[index - 1]
+        )
     pension_age_date, claim_date = _state_pension_claim(inputs, birth_date, today)
     zeros = np.zeros(n_sims)
 
@@ -656,7 +669,6 @@ def _iterate_years(
         # ISA. The money comes out of pay, so it is not available to spend.
         contributions = employment * inputs.savings_rate
         year = tax_year(year_start)
-        last_set = max(LAST_SET_LIMITS_YEAR - start_year, 0)
         tax_for = _YearTax(
             calculator=tax_calculator,
             age=age,
@@ -667,6 +679,7 @@ def _iterate_years(
             dividends=gia_dividends,
             employment=employment,
             birth_date=birth_date,
+            indexed_limits=limits[year_idx],
             limit_growth=(
                 uprating[:, year_idx] / uprating[:, last_set]
                 if year_idx > last_set

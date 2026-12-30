@@ -16,7 +16,8 @@ The engine sets the Personal Allowance against non-savings income, then
 savings, then dividends, whatever tax that gives. ITA 2007 s.25(2) deducts it
 where it saves most, so this module takes the allowance off first (see
 ``split_allowance``). The engine then charges the non-savings income left, with
-no allowance of its own, and employee NI. This module charges the savings and
+no allowance of its own, and employee NI. After the freeze we apply its
+non-savings rates to each path's rounded bands. This module charges the savings and
 dividends left, at the engine's rates and limits, because the engine departs
 from the Act there too: it takes the dividend nil rate off the top slice of
 dividends (s.13A: the first), and sizes the savings allowance without counting
@@ -148,9 +149,11 @@ class UKYearInputs:
     # only case policyengine-uk-compiled takes. A job of exactly 52 weeks ends
     # a day before the year does, so 364 days is not the same as None.
     days_worked: int | None = None
-    # For a year after LAST_SET_LIMITS_YEAR, how many times higher the limits that
-    # rise with prices stand than in that year, for each path. None for no rise.
+    # Cumulative price growth for NI and intermediate Scottish bands. Without
+    # indexed_limits a direct call treats this as one year's growth.
     limit_growth: np.ndarray | None = None
+    # Columns are the rounded allowance, basic limit and savings starting limit.
+    indexed_limits: np.ndarray | None = None
 
 
 @dataclass
@@ -246,30 +249,36 @@ def _bands(brackets: list[dict]) -> list[tuple[float, float]]:
     return [(bracket["rate"], bracket["threshold"]) for bracket in brackets]
 
 
-def _later_limits(params: dict, growth: np.ndarray) -> dict:
-    """``params`` for years after LAST_SET_LIMITS_YEAR, at that year's prices.
+def index_limits(growth: np.ndarray, previous: np.ndarray | None = None) -> np.ndarray:
+    """One year's increase on each path, from the last rounded sums (ITA ss.57, 21)."""
+    if previous is None:
+        params = _income_tax_parameters(LAST_SET_LIMITS_YEAR)
+        previous = np.array(
+            [
+                params["personal_allowance"],
+                params["uk_brackets"][1]["threshold"],
+                params["savings_starter_rate_band"],
+            ]
+        )
+    units = np.array([10, 100, 100])
+    amounts = previous * np.maximum(growth[:, None], 1.0)
+    # Avoid rounding an exact multiple up again due to binary arithmetic.
+    return np.ceil(np.round(amounts / units, 10)) * units
 
-    Prices have since risen by ``growth``, and so have the Personal Allowance, the
-    basic rate limit and the starting rate limit for savings (ITA 2007 ss.21, 57). So
-    at the earlier prices they stand still, and the sums the Act fixes shrink: the
-    £100,000 where the allowance starts to go (s.35(2)), the dividend nil rate
-    (s.13A) and the savings allowance (s.12B). The higher rate limit is twice the
-    allowance plus that £100,000 (s.10(5A)). National Insurance's limits rise with
-    prices by announced policy (explanatory memorandum to SI 2026/231, para 5.1).
-    Nobody has said what Scotland's will do. Its top one starts where the UK's does,
-    so it is taken to follow that, and the others to rise with prices.
-    """
-    taper_from = params["pa_taper_threshold"] / growth
-    lost = params["pa_taper_threshold"] - taper_from
-    later = {
-        "pa_taper_threshold": taper_from,
-        "dividend_allowance": params["dividend_allowance"] / growth,
-        "savings_allowance": _SAVINGS_ALLOWANCE / growth,
-        "savings_allowance_higher_rate": _SAVINGS_ALLOWANCE_HIGHER_RATE / growth,
-    }
+
+def _later_limits(params: dict, growth: np.ndarray, limits: np.ndarray) -> dict:
+    """Keep the fixed sums nominal and derive the top threshold under s.10(5A)."""
+    allowance, basic, starter = limits.T
+    higher = params["pa_taper_threshold"] + 2 * allowance
+    later = {"personal_allowance": allowance, "savings_starter_rate_band": starter}
     for name in ("uk_brackets", "scottish_brackets"):
-        *lower, top = params[name]
-        later[name] = [*lower, top | {"threshold": top["threshold"] - lost}]
+        first, *middle, top = params[name]
+        # Assume Scotland indexes its intervening limits with prices.
+        bands = [first]
+        for band in middle:
+            limit = basic if name == "uk_brackets" else band["threshold"] * growth
+            bands.append(band | {"threshold": limit})
+        later[name] = [*bands, top | {"threshold": higher}]
     return params | later
 
 
@@ -471,24 +480,19 @@ def _engine_direct_tax(
     inputs: UKYearInputs, rows: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
     """(Income tax, NI) on ``rows`` of (state pension, private pension, savings
-    interest, dividends, employment, limit growth): PolicyEngine's tax on
-    non-savings income and NI, plus the tax on savings and dividends.
+    interest, dividends, employment, NI growth and optional rounded limits).
 
-    The engine charges every household in a run at one set of limits. Where they
-    have grown by a different amount on each path, each path's income goes in at the
-    prices of LAST_SET_LIMITS_YEAR, and its tax comes back at its own."""
+    Only NI scales uniformly after the freeze. Keep income tax in nominal pounds
+    and apply the engine's rates at the individual limits for those years."""
     n = int(rows.shape[0])
     ids = np.arange(n)
     id_strs = ids.astype(str)
-    growth = rows[:, -1]
-    state_pension, private_pension, savings, dividends, employment = (
-        rows[:, :-1] / growth[:, None]
-    ).T
+    growth = rows[:, 5]
+    state_pension, private_pension, savings, dividends, employment = rows[:, :5].T
     scottish = inputs.region == "Scotland"
-    set_params = _income_tax_parameters(inputs.year)
-    params = (
-        set_params if inputs.limit_growth is None else _later_limits(set_params, growth)
-    )
+    params = _income_tax_parameters(inputs.year)
+    if inputs.limit_growth is not None:
+        params = _later_limits(params, growth, rows[:, 6:])
     non_savings = state_pension + private_pension + employment
     taxable_non_savings, taxable_savings, taxable_dividends = split_allowance(
         non_savings,
@@ -499,6 +503,7 @@ def _engine_direct_tax(
         params=params,
     )
 
+    ni_pay = employment / growth
     persons = _defaults_frame(PERSON_DEFAULTS, n)
     persons.update(
         person_id=ids,
@@ -507,10 +512,10 @@ def _engine_direct_tax(
         age=np.full(n, int(inputs.age)),
         state_pension=np.zeros(n),
         private_pension_income=state_pension + private_pension,
-        # In full, because NI has no Personal Allowance. The allowance taken off
-        # non-savings income goes in as a negative line, which NI ignores.
-        employment_income=employment,
-        other_income=taxable_non_savings - non_savings,
+        # Restate pay at frozen prices for NI. Restore the difference and
+        # deduct the allowance in other income, which NI ignores.
+        employment_income=ni_pay,
+        other_income=taxable_non_savings - non_savings + (employment - ni_pay),
     )
 
     benunits = _defaults_frame(BENUNIT_DEFAULTS, n)
@@ -550,20 +555,13 @@ def _engine_direct_tax(
     rest = _savings_and_dividend_tax(
         taxable_non_savings, second, second + taxable_dividends, params
     )
-    # The engine starts the top band where LAST_SET_LIMITS_YEAR does. It starts
-    # sooner at those prices if the £100,000 in its limit has stood still.
-    name = "scottish_brackets" if scottish else "uk_brackets"
-    (rate_below, _), (top_rate, top_from) = _bands(params[name])[-2:]
-    _, engine_top_from = _bands(set_params[name])[-1]
-    rest += (top_rate - rate_below) * (
-        np.maximum(taxable_non_savings - top_from, 0.0)
-        - np.maximum(taxable_non_savings - engine_top_from, 0.0)
-    )
+    non_savings_tax = person["reform_income_tax"].to_numpy(dtype=float)
+    if inputs.limit_growth is not None:
+        name = "scottish_brackets" if scottish else "uk_brackets"
+        non_savings_tax = _tax_in_bands(taxable_non_savings, _bands(params[name]))
     return (
         # The engine rounds its tax to the penny, so this does too.
-        np.round(
-            (person["reform_income_tax"].to_numpy(dtype=float) + rest) * growth, 2
-        ),
+        np.round(non_savings_tax + rest, 2),
         person["reform_employee_ni"].to_numpy(dtype=float) * growth,
     )
 
@@ -619,10 +617,16 @@ def calculate_uk_tax(inputs: UKYearInputs) -> UKYearResults:
             (
                 np.ones(len(inputs.employment_income))
                 if inputs.limit_growth is None
-                else inputs.limit_growth.astype(float)
+                else np.maximum(inputs.limit_growth, 1.0)
             ),
         ]
     )
+    if inputs.limit_growth is not None:
+        limits = inputs.indexed_limits
+        if limits is None:
+            # A direct one-year call supplies a single increase.
+            limits = index_limits(inputs.limit_growth)
+        rows = np.column_stack((rows, limits))
     unique_rows, inverse = np.unique(rows, axis=0, return_inverse=True)
     income_tax, employee_ni = _engine_direct_tax(inputs, unique_rows)
     inverse = inverse.reshape(-1)
