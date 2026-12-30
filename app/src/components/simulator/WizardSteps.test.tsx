@@ -85,3 +85,29 @@ describe("Filing status note", () => {
     expect(note("head_of_household")).not.toBeInTheDocument();
   });
 });
+
+describe("First-year savings", () => {
+  function show(params: Partial<SimulationInput>, detailed = false) {
+    render(<MoneyStep params={{ ...DEFAULT_PARAMS, ...params }} updateParam={vi.fn()}
+      spouse={DEFAULT_SPOUSE} portfolioMode={detailed ? "detailed" : "simple"}
+      setPortfolioMode={vi.fn()} holdings={[]} setHoldings={vi.fn()}
+      withdrawalStrategy="taxable_first" setWithdrawalStrategy={vi.fn()} />);
+  }
+
+  it("subtracts current benefits and pension for the conservative saver", () => {
+    show({ current_age: 67, initial_capital: 400000, annual_spending: 50000,
+      social_security_monthly: 2200, pension_annual: 18000 });
+    expect(screen.getByText("1.4% withdrawal rate")).toBeInTheDocument();
+  });
+
+  it("explains how one total is taxed beside the field", () => {
+    show({});
+    expect(screen.getByText(/brokerage account.*401\(k\) or IRA.*By account type/)).toBeInTheDocument();
+    expect(screen.getByText("12.0% withdrawal rate")).toBeInTheDocument();
+  });
+
+  it("leaves the warning out for account entry", () => {
+    show({}, true);
+    expect(screen.queryByText(/brokerage account/)).not.toBeInTheDocument();
+  });
+});
