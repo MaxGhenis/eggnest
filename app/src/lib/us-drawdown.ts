@@ -4,6 +4,7 @@
  */
 
 import type {
+  Eligibility,
   USCoverage,
   USCoverageNote,
   USDrawOwner,
@@ -179,6 +180,7 @@ export function programName(program: string): ProgramName {
 }
 
 export const COVERAGE_NAMES: Record<USCoverage, string> = {
+  csfp: "CSFP food box eligibility",
   medicaid: "Medicaid",
   msp: "Medicare Savings Program",
 };
@@ -443,12 +445,12 @@ export function comparedWithNoDraw(
   return costs.length ? `${lead}, after ${joined(costs)}.` : `${lead}.`;
 }
 
-/** Health coverage at a draw: what the household has with no draw, less each coverage that has ended by then. */
+/** Start with eligibility at zero and remove each program that has ended by this draw. */
 export function coverageAt(
-  withNoDraw: Record<USCoverage, boolean>,
+  withNoDraw: Eligibility,
   markers: readonly USDrawdownMarker[],
   draw: number,
-): Record<USCoverage, boolean> {
+): Eligibility {
   const coverage = { ...withNoDraw };
   for (const { kind, program, draw: end } of markers) {
     if (kind === "coverage_ends" && program && program in coverage && end <= draw) {
@@ -460,6 +462,7 @@ export function coverageAt(
 
 /** Each coverage as the subject of a sentence. */
 export const COVERAGE_SUBJECTS: Record<USCoverage, string> = {
+  csfp: "eligibility for CSFP food boxes",
   medicaid: "Medicaid",
   msp: "help from a Medicare Savings Program",
 };
@@ -470,7 +473,7 @@ export function coverageSubject(name: USCoverage, state: string): string {
 }
 
 /**
- * Where the household's health coverage ends, in words, each coverage named as
+ * Where the household's eligibility ends, in words, each program named as
  * its state names it and carrying the mark of any note on it.
  */
 export function describeCoverageEnds(
@@ -497,8 +500,8 @@ export function describeCoverageEnds(
 
 /** Coverage the household has with no draw and loses at this one. */
 export function coverageLost(
-  withNoDraw: Record<USCoverage, boolean>,
-  atDraw: Record<USCoverage, boolean>,
+  withNoDraw: Eligibility,
+  atDraw: Eligibility,
 ): USCoverage[] {
   return (Object.keys(withNoDraw) as USCoverage[]).filter(
     (name) => withNoDraw[name] && !atDraw[name],
@@ -970,6 +973,11 @@ export function inputProblem(inputs: USDrawdownYearInput): string | null {
     inputs.dividends,
     inputs.taxable_balance,
     inputs.cash_savings,
+    inputs.monthly_rent ?? 0,
+    inputs.monthly_mortgage ?? 0,
+    inputs.property_tax ?? 0,
+    inputs.home_insurance ?? 0,
+    inputs.monthly_medical ?? 0,
   ];
   if (amounts.some((amount) => amount > LARGEST_AMOUNT)) return "Enter amounts up to $100 million.";
   // Withdrawals and conversions come out of the traditional balance; the API

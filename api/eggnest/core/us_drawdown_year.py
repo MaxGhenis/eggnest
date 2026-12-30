@@ -105,7 +105,9 @@ CHECKED_PENSION_STATES = frozenset({"LA", "NC", "NE", "NY"})
 
 # PolicyEngine-US's rules for these states add all tax-exempt interest to state
 # income, so nothing entered there escapes state tax.
-ADDS_TAX_EXEMPT_INTEREST = frozenset({"IL", "VT", "WI"})
+# MS income_sources, AL gross_income_sources and AR gross_income.sources
+# include interest_income (taxable and exempt) in PolicyEngine-US.
+ADDS_TAX_EXEMPT_INTEREST = frozenset({"AL", "AR", "IL", "MS", "VT", "WI"})
 
 
 def build_us_drawdown_year_scenario(
@@ -384,6 +386,66 @@ def _state_tax_caveats(inputs: USDrawdownYearInput) -> list[str]:
         caveats.append(
             f"We haven’t checked how PolicyEngine-US taxes pensions, retirement withdrawals and Roth conversions in {INCOME_TAX_STATES[inputs.state]} against the state’s own rules, so your state tax could differ."
         )
+    from_ira = (
+        inputs.draw_source == "traditional"
+        and inputs.draw_account == "ira"
+        and source_balance(inputs) > 0
+    ) or any(
+        p.other_traditional_withdrawals and p.other_withdrawals_account == "ira"
+        for _, p in people
+    )
+    # #83 ST-3: NJ-1040 instructions, Worksheet C and MA Form 1, Schedule X.
+    if inputs.state in {"NJ", "MA"} and (from_ira or converts):
+        note = (
+            f"{INCOME_TAX_STATES[inputs.state]} doesn’t tax your own IRA contributions "
+            "again, even if you deducted them federally. Your state tax on a withdrawal "
+            "or conversion can be lower than we show. A rollover from a 401(k) generally "
+            "stays taxable."
+        )
+        if inputs.state == "NJ":
+            note += " New Jersey also taxed employee contributions to plans other than 401(k)s."
+        caveats.append(note)
+    # #83 ST-4: PA REV-581 and IL Publication 120 p. 3 (inference for IL).
+    if inputs.state in {"PA", "IL"} and any(p.pension_income for _, p in people):
+        caveats.append(
+            f"We leave pensions and annuities out of {INCOME_TAX_STATES[inputs.state]} "
+            "tax. If you bought an annuity outside a retirement plan, you may owe "
+            "more state tax than we show."
+        )
+    # #83 ST-5: MI-1040 book p. 19 and RAB 2026-1.
+    if inputs.state == "MI" and from_plan:
+        caveats.append(
+            "Michigan can tax more than we show on 457 and Thrift Savings Plan "
+            "payments and on unmatched employee contributions to a 401(k) or 403(b). "
+            "The 403(b) rule has exceptions for public schools and nonprofits."
+        )
+    investments = inputs.taxable_interest + inputs.dividends
+    if inputs.draw_source == "taxable":
+        investments += source_balance(inputs) * inputs.taxable_gain_share
+    # PolicyEngine/policyengine-us#13052: the model reduces the deduction
+    # for pensions but can miss the reduction for retirement withdrawals.
+    if (
+        inputs.state == "MI"
+        and investments
+        and (withdraws or converts)
+        and min(p.birth_year for _, p in people) < 1946
+    ):
+        caveats.append(
+            "Michigan’s deduction for interest, dividends and gains can shrink "
+            "when you take retirement income. We may deduct too much and show too little tax."
+        )
+    # PolicyEngine/policyengine-us#13053, Georgia retirement exclusion.
+    if inputs.state == "GA" and (
+        withdraws
+        or converts
+        or has_pension
+        or investments
+        or inputs.tax_exempt_interest
+    ):
+        caveats.append(
+            "We may leave too much income out of Georgia tax under its retirement "
+            "income exclusion, so you may owe more than we show."
+        )
     if inputs.state == "AL" and any(p.pension_income > 0 for _, p in people):
         caveats.append(
             "Alabama exempts pensions from defined benefit plans only (Ala. Admin. Code 810-3-19-.04), but PolicyEngine-US exempts every pension and annuity. If you entered an annuity, or a pension from a plan with an account of your own, under Pensions and annuities, you can owe more state tax than we show."
@@ -518,6 +580,56 @@ def _medicare_figures(result: USDrawdownYearResult) -> str:
     return f"CMS's {surcharge.premium_year}"
 
 
+def _expense_caveats(
+    inputs: USDrawdownYearInput, result: USDrawdownYearResult | None
+) -> list[str]:
+    notes = []
+    sweep = result.sweep if result else []
+    # #81, 7 CFR 273.9(d)(3), (6). A zero award can reflect missing costs.
+    if (result is None or result.snap_possible) and not any(
+        (
+            inputs.monthly_rent,
+            inputs.monthly_mortgage,
+            inputs.property_tax,
+            inputs.home_insurance,
+            inputs.heating_or_cooling,
+            inputs.monthly_medical,
+        )
+    ):
+        notes.append(
+            "We have no housing or medical costs from you. Enter rent, mortgage "
+            "payments, property tax, home insurance, heating or cooling and medical "
+            "bills beyond Medicare premiums under Housing and medical costs. If you "
+            "pay any, you can get more SNAP than we show and lose more or less of it as you draw."
+        )
+    # PolicyEngine/policyengine-us#10864: New Mexico supplements small awards.
+    if inputs.state == "NM" and any(
+        0 < row.benefits_by_program.get("snap", 0) < 1_200 for row in sweep
+    ):
+        notes.append(
+            "New Mexico can add to a small SNAP payment. We leave that extra food aid out."
+        )
+    # PolicyEngine/policyengine-us#8453: Michigan Medicaid resource test.
+    if result and result.mi_medicaid_asset_gap:
+        notes.append(
+            "We use a savings limit that can be too low for Michigan Medicaid. "
+            "You may qualify even if we show that you don’t."
+        )
+    # #83 FED-5: 26 USC 63(e), 164 and 170(p).
+    if any(row.federal_income_tax > 0 for row in sweep):
+        notes.append(
+            "We leave out mortgage interest and gifts to charity. Your federal tax "
+            "can be lower if you pay either. Cash gifts can count even if you don’t itemize."
+        )
+    # PolicyEngine/policyengine-us#9837: state income tax in itemized deductions.
+    if inputs.state in INCOME_TAX_STATES and result and result.itemizes_state_tax:
+        notes.append(
+            "On a large draw we may deduct too much state income tax and show too "
+            "little federal tax."
+        )
+    return notes
+
+
 def caveats_for(
     inputs: USDrawdownYearInput, result: USDrawdownYearResult | None = None
 ) -> list[str]:
@@ -565,6 +677,7 @@ def caveats_for(
         "We don’t ask where in your state you live, so PolicyEngine-US places you in your state’s alphabetically first county and applies that county’s rules, including any local income tax.",
         "We count savings at their balances on January 1, 2026, for the whole year. So the savings tests for SSI, Medicaid and the Medicare Savings Programs treat what you withdraw as still in your accounts, while money to spend counts it as spent. SSI looks at your savings on the first of each month (20 CFR 416.1207(a)), so spending them down could qualify you in later months, which we don’t show.",
     ]
+    caveats.extend(_expense_caveats(inputs, result))
     if has_retirement_balance:
         caveats.append(
             "We count IRA and 401(k) balances as resources for SSI because you can withdraw them. SSA counts what you could withdraw now, less any penalty your plan charges for that, without taking off the income tax you would owe (POMS SI 01120.210 A.3, B, D.2). We count the whole balance. PolicyEngine-US tests the same figure against any Medicaid or Medicare Savings Program savings limit it applies, which matches a state that follows SSI’s rules for retirement accounts but not one with its own, such as California."
@@ -583,11 +696,16 @@ def caveats_for(
         if any(person.social_security > 0 and person.earnings > 0 for person in people):
             caveat += ", and don’t apply the retirement earnings test"
         caveats.append(f"{caveat}.")
+    # #82: 7 CFR 247.10(a), 247.11(a). Eligibility does not ensure a slot.
+    if result and result.coverage_with_no_draw.get("csfp"):
+        caveats.append(
+            "CSFP provides food boxes. Places are limited and you may have to "
+            "join a waiting list. We mark eligibility and leave the boxes out of money to spend."
+        )
     if result is None or any(
-        [
-            *result.coverage_at_chosen_draw.values(),
-            *result.coverage_with_no_draw.values(),
-        ]
+        coverage.get(name)
+        for coverage in (result.coverage_at_chosen_draw, result.coverage_with_no_draw)
+        for name in ("medicaid", "msp")
     ):
         caveats.append(
             "We don’t count the value of Medicaid or the Medicare Savings Programs; we mark where you would lose them."

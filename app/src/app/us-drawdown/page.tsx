@@ -12,6 +12,7 @@ import { DrawdownCurve } from "../../components/us/DrawdownCurve";
 import { DrawdownForm } from "../../components/us/DrawdownForm";
 import {
   runUSDrawdownYear,
+  type Eligibility,
   type USCitation,
   type USCoverage,
   type USCoverageNote,
@@ -184,8 +185,8 @@ function CoverageTable({
   state,
   notes,
 }: {
-  withNoDraw: Record<USCoverage, boolean>;
-  atDraw: Record<USCoverage, boolean>;
+  withNoDraw: Eligibility;
+  atDraw: Eligibility;
   draw: number;
   markers: USDrawdownMarker[];
   state: string;
@@ -195,7 +196,7 @@ function CoverageTable({
     (name) => withNoDraw[name] || atDraw[name] || noteMark(name, notes),
   );
   if (!names.length) return null;
-  const columns: [number, Record<USCoverage, boolean>][] =
+  const columns: [number, Eligibility][] =
     draw > 0
       ? [
           [0, withNoDraw],
@@ -206,7 +207,7 @@ function CoverageTable({
   return (
     <>
       <table className="mt-5 w-full border-collapse">
-        <caption className="mb-1 text-left font-medium">Health coverage</caption>
+        <caption className="mb-1 text-left font-medium">Program eligibility</caption>
         <thead>
           <tr className="text-right text-sm text-[var(--color-text-muted)]">
             <td />
@@ -408,7 +409,7 @@ function Results({
     minimum,
     atDraw: requiredMinimumAt(minimum, inputs),
   }));
-  // The health coverage table already gives its notes' caveats in full.
+  // The eligibility table already gives its notes' caveats in full.
   const noted = new Set((result.coverage_notes ?? []).map((note) => note.caveat));
   const shortfalls = minimums.filter(({ atDraw }) => atDraw.outstanding > 0);
 
@@ -443,8 +444,8 @@ function Results({
                   `${coverageSubject(name, result.state)}${noteMark(name, result.coverage_notes)}`,
               ),
             )}{" "}
-            at this draw. We mark
-            where coverage ends but leave its value out of money to spend
+            at this draw. We mark where {lost.includes("csfp") ? "eligibility" : "coverage"} ends
+            but leave its value out of money to spend
             {lost.includes("msp")
               ? "; without a Medicare Savings Program you’d pay your own Part B premium."
               : "."}
@@ -492,6 +493,9 @@ function Results({
               {describeAccountLeft(inputs)}
             </p>
           )}
+          <p className="mt-2 text-sm">
+            We assume you claim every benefit you qualify for.
+          </p>
           <CoverageTable
             withNoDraw={result.coverage_with_no_draw}
             atDraw={coverage}

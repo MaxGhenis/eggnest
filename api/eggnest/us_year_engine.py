@@ -117,11 +117,12 @@ ROUNDING = 1.0
 # is entered income, and health coverage is left out of net income.
 EXCLUDED_BENEFITS = frozenset({"social_security", "household_health_benefits"})
 
-# Health coverage whose end the calculator marks without counting its value:
+# Eligibility whose end the calculator marks without counting its value:
 # name -> (PolicyEngine-US variable, which is positive while covered).
 COVERAGE_VARIABLES = {
     "medicaid": "is_medicaid_eligible",
     "msp": "msp",
+    "csfp": "commodity_supplemental_food_program_eligible",
 }
 
 # What other taxes hold, as eggnest.household itemizes them: employee FICA
@@ -360,6 +361,9 @@ def _person_inputs(
         "taxable_401k_distributions": {year: traditional["workplace_plan"]},
         "tax_exempt_ira_distributions": {year: roth},
         "taxable_roth_conversions": {year: person.roth_conversion},
+        # #82: 7 CFR 247.10–11. Keep eligibility but remove the program
+        # cost from household_benefits and household_net_income together.
+        "takes_up_csfp_if_eligible": {year: False},
     }
     if inputs.state == "NE":
         # Nebraska subtracts a public pension only up to csrs_retirement_pay,
@@ -383,6 +387,10 @@ def _person_inputs(
             {
                 "bank_account_assets": {year: inputs.cash_savings},
                 "stock_assets": {year: inputs.taxable_balance},
+                # One set of bills per household, including on joint returns.
+                "rent": {year: inputs.monthly_rent * 12},
+                "real_estate_taxes": {year: inputs.property_tax},
+                "other_medical_expenses": {year: inputs.monthly_medical * 12},
             }
         )
     values["ssi_countable_resources"] = {year: own_savings(inputs, who, person)}
@@ -428,6 +436,20 @@ def build_situation(inputs: USDrawdownYearInput, draws: np.ndarray) -> dict:
         }
         for group in ("spm_units", "families", "marital_units"):
             situation[group][f"{group}_{index}"] = {"members": list(members)}
+        situation["spm_units"][f"spm_units_{index}"].update(
+            {
+                "mortgage_payments": {year: inputs.monthly_mortgage * 12},
+                "homeowners_insurance": {year: inputs.home_insurance},
+                "has_heating_cooling_expense": {year: inputs.heating_or_cooling},
+            }
+        )
+        home = situation["households"][f"household_{index}"]
+        if inputs.monthly_mortgage:
+            home["tenure_type"] = {year: "OWNED_WITH_MORTGAGE"}
+        elif inputs.monthly_rent:
+            home["tenure_type"] = {year: "RENTED"}
+        elif inputs.property_tax or inputs.home_insurance:
+            home["tenure_type"] = {year: "OWNED_OUTRIGHT"}
     return situation
 
 
@@ -462,6 +484,9 @@ class USYearArrays:
     people_on_medicare: int = 0
     medicare_lines: list[float] = field(default_factory=list)
     medicare_published_year: int = 0
+    snap_possible: bool = False
+    itemizes_state_tax: bool = False
+    mi_medicaid_asset_gap: bool = False
 
     @property
     def taxes(self) -> np.ndarray:
@@ -587,7 +612,33 @@ class PolicyEngineUSYear:
             round(float(sim.map_result(enrolled, "person", "household")[0]))
         )
 
+        # is_snap_eligible: seniors need no gross test. Expenses can change
+        # net income, but cannot remedy a failed asset test outside categorical
+        # eligibility. Check both SNAP fiscal years in the calendar year.
+        snap_possible = any(
+            np.any(sim.calculate(test, f"{year}-{month}"))
+            for month in ("01", "10")
+            for test in ("meets_snap_asset_test", "meets_snap_categorical_eligibility")
+        )
+        # PolicyEngine/policyengine-us#8453. Compare the engine's own tests
+        # for the two asset standards only where income would qualify.
+        mi_gap = inputs.state == "MI" and np.any(
+            sim.calculate("is_optional_senior_or_disabled_income_eligible", year)
+            & ~sim.calculate("is_optional_senior_or_disabled_asset_eligible", year)
+            & sim.calculate("msp_asset_eligible", f"{year}-01")
+        )
         return USYearArrays(
+            snap_possible=snap_possible,
+            mi_medicaid_asset_gap=bool(mi_gap),
+            itemizes_state_tax=bool(
+                np.any(
+                    (household("tax_unit_itemizes") > 0)
+                    & (state > CENT)
+                    & (federal > CENT)
+                    & (inputs.draw_source in ("traditional", "taxable"))
+                    & (reported_draw(inputs, draws) > 0)
+                )
+            ),
             federal_income_tax=federal,
             state_income_tax=state,
             other_taxes=sum(other_tax_parts.values(), np.zeros(len(draws))),

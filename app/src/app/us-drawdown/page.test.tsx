@@ -127,7 +127,7 @@ function enterIncome(group: string, person: USDrawdownPerson) {
   edit(scope.getByLabelText("Social Security"), person.social_security);
   edit(scope.getByLabelText("Pensions and annuities"), person.pension_income);
   edit(scope.getByLabelText("Government pensions"), person.government_pension_income);
-  edit(scope.getByLabelText("Earnings"), person.earnings);
+  edit(scope.getByLabelText("Wages"), person.earnings);
 }
 
 /** Types a household into the form the way a reader would. */
@@ -210,7 +210,7 @@ function mockChanged(name: Scenario, change: Partial<USDrawdownRun["result"]>) {
 
 const ledger = () =>
   screen.getByRole("table", { name: "Your 2026 with no draw and with your chosen draw" });
-const coverage = () => screen.getByRole("table", { name: "Health coverage" });
+const coverage = () => screen.getByRole("table", { name: "Program eligibility" });
 
 describe("USDrawdownPage", () => {
   beforeEach(() => {
@@ -256,7 +256,7 @@ describe("USDrawdownPage", () => {
         "$220,000 stays in your traditional IRAs and 401(k)s after your draw, before any growth.",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("table", { name: "Health coverage" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Program eligibility" })).not.toBeInTheDocument();
   });
 
   it("keeps a benefit or tax under 50 cents in the ledger, and drops one of nothing", async () => {
@@ -521,9 +521,9 @@ describe("USDrawdownPage", () => {
           });
         }),
     );
-    edit(byLabel("Earnings"), 100);
+    edit(byLabel("Wages"), 100);
     await waitFor(() => expect(runMock).toHaveBeenCalledTimes(2));
-    edit(byLabel("Earnings"), 200);
+    edit(byLabel("Wages"), 200);
     await waitFor(() => expect(aborted).toEqual([true]));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -548,7 +548,7 @@ describe("USDrawdownPage", () => {
   it("shows where a low-income household loses SNAP and CSFP food boxes but keeps its coverage", async () => {
     await openScenario(
       "low_income",
-      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,040 to spend.",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $15,389 to spend.",
     );
     expect(
       screen.getByText(
@@ -559,13 +559,14 @@ describe("USDrawdownPage", () => {
       screen.getByText("Draw another $1,000 and you keep $901: you lose $99 of SNAP."),
     ).toBeInTheDocument();
     expect(rowText(ledger(), "SNAP")).toBe("$1,737$390");
-    expect(rowText(ledger(), "CSFP food boxes")).toBe("$651$651");
+    expect(within(ledger()).queryByText(/CSFP/)).not.toBeInTheDocument();
+    expect(rowText(coverage(), "CSFP food box eligibility")).toBe("YesYes");
     // California calls Medicaid Medi-Cal.
     expect(rowText(coverage(), "Medi-Cal")).toBe("YesYes");
     expect(rowText(coverage(), "Medicare Savings Program")).toBe("YesYes");
-    expect(screen.queryByText(/ends at a draw of about/)).not.toBeInTheDocument();
-    expect(screen.getByText("Between $11,939.58 and $11,941.67")).toBeInTheDocument();
-    expect(screen.getByText("CSFP food boxes end, taking $651 all at once.")).toBeInTheDocument();
+    expect(screen.getByText("Eligibility for CSFP food boxes ends at a draw of about $11,942.")).toBeInTheDocument();
+    expect(screen.getByText("CSFP food box eligibility ends")).toBeInTheDocument();
+    expect(screen.queryByText(/taking \$651/)).not.toBeInTheDocument();
     expect(screen.queryByText(/You’d lose/)).not.toBeInTheDocument();
 
     // The Medicare Savings Programs and Medi-Cal for people 65 and older follow
@@ -595,11 +596,11 @@ describe("USDrawdownPage", () => {
     });
     await openScenario(
       "low_income",
-      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,040 to spend.",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $15,389 to spend.",
     );
     expect(
       screen.getByText(
-        "Help from a Medicare Savings Program* ends at a draw of about $7,394 and Medi-Cal* at about $12,785.",
+        "Help from a Medicare Savings Program* ends at a draw of about $7,394, eligibility for CSFP food boxes at about $11,942 and Medi-Cal* at about $12,785.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("Medi-Cal ends*")).toBeInTheDocument();
@@ -627,7 +628,7 @@ describe("USDrawdownPage", () => {
     });
     await openScenario(
       "low_income",
-      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,040 to spend.",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $15,389 to spend.",
     );
     for (const name of ["Medi-Cal", "Medicare Savings Program"]) {
       const heading = within(coverage()).getByRole("rowheader", { name });
@@ -647,7 +648,7 @@ describe("USDrawdownPage", () => {
     expect(caveats).toContain(note.caveat);
     await openScenario(
       "low_income",
-      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,040 to spend.",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $15,389 to spend.",
     );
     expect(document.body.textContent?.split(note.caveat)).toHaveLength(2);
     for (const caveat of caveats.filter((text) => text !== note.caveat)) {
@@ -662,7 +663,7 @@ describe("USDrawdownPage", () => {
     mockChanged("low_income", { coverage_notes: [CALIFORNIA_NOTE] });
     await openScenario(
       "low_income",
-      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,040 to spend.",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $15,389 to spend.",
     );
     const headings = within(ledger()).getAllByRole("rowheader");
     expect(headings.filter((cell) => cell.textContent?.endsWith("*")).map((cell) => cell.textContent)).toEqual([
@@ -681,7 +682,7 @@ describe("USDrawdownPage", () => {
     mockChanged("low_income", { coverage_notes: [older, MASSACHUSETTS_NOTE] });
     await openScenario(
       "low_income",
-      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,040 to spend.",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $15,389 to spend.",
     );
     for (const heading of within(ledger()).getAllByRole("rowheader")) {
       expect(heading.textContent).not.toMatch(/[*†]/);
@@ -705,7 +706,7 @@ describe("USDrawdownPage", () => {
     });
     await openScenario(
       "low_income",
-      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $16,040 to spend.",
+      "Draw $3,000 from your traditional IRA in 2026 and you’ll have $15,389 to spend.",
     );
     const heading = within(coverage()).getByRole("rowheader", {
       name: "Medicare Savings Program",

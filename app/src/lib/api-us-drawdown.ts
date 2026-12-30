@@ -9,7 +9,9 @@ export type USDrawOwner = "you" | "spouse";
 export type USTraditionalAccount = "ira" | "workplace_plan";
 export type USMarkerKind =
   "benefit_ends" | "coverage_ends" | "medicare_surcharge_step" | "required_minimum_reached";
-export type USCoverage = "medicaid" | "msp";
+export type USCoverage = "medicaid" | "msp" | "csfp";
+// Older responses carry only health coverage.
+export type Eligibility = Record<"medicaid" | "msp", boolean> & { csfp?: boolean };
 
 export interface USDrawdownPerson {
   birth_year: number;
@@ -37,6 +39,12 @@ export interface USDrawdownYearInput {
   taxable_balance: number;
   taxable_gain_share: number;
   cash_savings: number;
+  monthly_rent?: number;
+  monthly_mortgage?: number;
+  property_tax?: number;
+  home_insurance?: number;
+  heating_or_cooling?: boolean;
+  monthly_medical?: number;
   draw_source: USDrawSource;
   draw_owner: USDrawOwner;
   /** For a traditional draw, the kind of account it comes from. */
@@ -164,8 +172,11 @@ export interface USDrawdownYearResult {
   state_income_tax: USDrawdownFigure;
   other_taxes: USDrawdownFigure;
   benefits: USDrawdownFigure;
-  coverage_at_chosen_draw: Record<USCoverage, boolean>;
-  coverage_with_no_draw: Record<USCoverage, boolean>;
+  snap_possible?: boolean;
+  itemizes_state_tax?: boolean;
+  mi_medicaid_asset_gap?: boolean;
+  coverage_at_chosen_draw: Eligibility;
+  coverage_with_no_draw: Eligibility;
   /** Absent from an older API, which reads as none. */
   coverage_notes?: USCoverageNote[];
   money_to_spend: number;

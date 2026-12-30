@@ -1,6 +1,6 @@
 "use client";
 
-import { useId } from "react";
+import { useId, useState } from "react";
 import type {
   USDrawOwner,
   USDrawSource,
@@ -27,6 +27,12 @@ import {
   hintId,
   percentOf,
 } from "../drawdown/fields";
+
+const stateOptions = STATES.map(({ code, name }) => (
+  <option key={code} value={code}>
+    {name}
+  </option>
+));
 
 const SOURCES: { value: USDrawSource; label: string }[] = [
   { value: "traditional", label: "Traditional IRA or 401(k)" },
@@ -130,8 +136,10 @@ function PersonIncome({
         value={person.government_pension_income}
         onChange={(government_pension_income) => onChange({ government_pension_income })}
       />
+      {/* #83 FED-7, Form 1040-ES self-employment worksheet. The engine gets employment_income. */}
       <NumberField
-        label="Earnings"
+        label="Wages"
+        hint="From an employer. We don’t work out self-employment tax."
         prefix="$"
         value={person.earnings}
         onChange={(earnings) => onChange({ earnings })}
@@ -148,6 +156,7 @@ export function DrawdownForm({
   onChange: (update: Partial<USDrawdownForm>) => void;
 }) {
   const stateId = useId();
+  const [showCosts, setShowCosts] = useState(false);
   const joint = form.filing_status === "married_filing_jointly";
   const ownsAccount = form.draw_source === "traditional" || form.draw_source === "roth";
   const you = (update: Partial<USDrawdownPerson>) => onChange({ you: { ...form.you, ...update } });
@@ -218,11 +227,7 @@ export function DrawdownForm({
             value={form.state}
             onChange={(event) => onChange({ state: event.target.value })}
           >
-            {STATES.map(({ code, name }) => (
-              <option key={code} value={code}>
-                {name}
-              </option>
-            ))}
+            {stateOptions}
           </select>
         </div>
         <Choice<USFilingStatus>
@@ -261,6 +266,58 @@ export function DrawdownForm({
           <PersonIncome person={form.spouse} state={form.state} onChange={spouse} />
         </Group>
       )}
+
+      <details className="rounded-lg border border-[var(--color-border)] p-4">
+        <summary className="cursor-pointer font-medium" onClick={() => setShowCosts(true)}>
+          Housing and medical costs
+        </summary>
+        <p className="my-3 text-sm">
+          Enter household totals for 2026. These can change benefits and tax.
+          Money to spend is what you have before paying these bills.
+        </p>
+        {showCosts && <div className="grid gap-4 sm:grid-cols-2">
+          <NumberField
+            label="Monthly rent"
+            prefix="$"
+            value={form.monthly_rent ?? 0}
+            onChange={(monthly_rent) => onChange({ monthly_rent })}
+          />
+          <NumberField
+            label="Monthly mortgage payment"
+            hint="Principal and interest only. Enter tax and insurance separately."
+            prefix="$"
+            value={form.monthly_mortgage ?? 0}
+            onChange={(monthly_mortgage) => onChange({ monthly_mortgage })}
+          />
+          <NumberField
+            label="Yearly property tax"
+            prefix="$"
+            value={form.property_tax ?? 0}
+            onChange={(property_tax) => onChange({ property_tax })}
+          />
+          <NumberField
+            label="Yearly home insurance"
+            prefix="$"
+            value={form.home_insurance ?? 0}
+            onChange={(home_insurance) => onChange({ home_insurance })}
+          />
+          <NumberField
+            label="Monthly medical costs"
+            hint="What you pay out of pocket, apart from Medicare premiums."
+            prefix="$"
+            value={form.monthly_medical ?? 0}
+            onChange={(monthly_medical) => onChange({ monthly_medical })}
+          />
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={form.heating_or_cooling ?? false}
+              onChange={(event) => onChange({ heating_or_cooling: event.target.checked })}
+            />
+            I pay separately for heating or cooling
+          </label>
+        </div>}
+      </details>
 
       <Group title="Interest and dividends in 2026">
         <NumberField
