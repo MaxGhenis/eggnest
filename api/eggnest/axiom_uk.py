@@ -27,7 +27,7 @@ import os
 import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
@@ -38,6 +38,7 @@ import yaml
 from .citations import Citation
 from .tax_uk import (
     DAYS_IN_52_WEEKS,
+    LAST_SET_LIMITS_YEAR,
     UKYearInputs,
     UKYearResults,
     share_of_year_over_state_pension_age,
@@ -655,37 +656,6 @@ def _income_tax_by_kind(
     return non_savings_tax, savings_tax, dividend_tax
 
 
-def _tax_at_later_limits(inputs: UKYearInputs) -> UKYearResults:
-    """Tax for a year whose limits have grown: the tax on incomes at the prices of
-    the year the encoded limits are for, put back at this year's. The engine takes
-    one set of limits a run, so this raises them all, even the £100,000 of s.35(2)
-    and the dividend and savings allowances, which the Act holds still."""
-    growth = inputs.limit_growth
-    tax = calculate_uk_tax_axiom(
-        replace(
-            inputs,
-            limit_growth=None,
-            **{
-                name: getattr(inputs, name) / growth
-                for name in (
-                    "state_pension",
-                    "private_pension_income",
-                    "savings_interest",
-                    "dividend_income",
-                    "employment_income",
-                )
-            },
-        )
-    )
-    return UKYearResults(
-        net_income=tax.net_income * growth,
-        total_tax=tax.total_tax * growth,
-        income_tax=tax.income_tax * growth,
-        employee_ni=tax.employee_ni * growth,
-        non_savings_income_tax=tax.non_savings_income_tax * growth,
-    )
-
-
 def calculate_uk_tax_axiom(inputs: UKYearInputs) -> UKYearResults:
     """UK tax for one simulated year via the Axiom rules engine.
 
@@ -693,8 +663,11 @@ def calculate_uk_tax_axiom(inputs: UKYearInputs) -> UKYearResults:
     delegated to the statute encodings; only income classification and the
     choice of split for the allowance (s.25(2)) live here.
     """
-    if inputs.limit_growth is not None:
-        return _tax_at_later_limits(inputs)
+    if inputs.year > LAST_SET_LIMITS_YEAR or inputs.limit_growth is not None:
+        raise ValueError(
+            "Axiom cannot index tax limits after 2030/31 while keeping the taper "
+            "threshold and dividend and savings allowances fixed. Use PolicyEngine UK."
+        )
     year = inputs.year
     ni = _statutory_inputs()["national_insurance"]
 
@@ -885,6 +858,11 @@ def pension_credit_screen(
     )
     tariff = reg15["capital_deemed_weekly_income"]
 
+    # Reg 24A favours the claimant. Remove floating-point noise at whole
+    # pennies before rounding income down and the guarantee up.
+    income = np.floor(np.round((weekly_income + tariff) * 100, 9)) / 100
+    guarantee = np.ceil(np.round(weekly_guarantee * guarantee_growth * 100, 9)) / 100
+
     s2_inputs = {
         "claimant_is_entitled_to_guarantee_credit": True,
         "standard_minimum_guarantee": weekly_guarantee * 52.0,
@@ -894,9 +872,9 @@ def pension_credit_screen(
         "spca_s2",
         year=year,
         per_entity_inputs={
-            "claimant_income": (weekly_income + tariff) * 52.0,
+            "claimant_income": income * 52.0,
             "standard_minimum_guarantee": np.broadcast_to(
-                weekly_guarantee * 52.0 * guarantee_growth, weekly_income.shape
+                guarantee * 52.0, weekly_income.shape
             ),
         },
         shared_inputs={

@@ -997,9 +997,8 @@ def _pension_credit_year(flows: UKYearFlows, sample: np.ndarray) -> _PensionCred
         0.0,
     )
     # Years before the qualifying age aren't screened, and the table starts at 23.
-    annuity = flows.sipp_start[sample] * (
-        gad_annuity_income_per_1000(max(flows.age, 23), _GILT_YIELD_PERCENT) / 1_000.0
-    )
+    rate = gad_annuity_income_per_1000(max(flows.age, 23), _GILT_YIELD_PERCENT)
+    annuity = np.round(flows.sipp_start[sample] * rate / 1_000.0, 2)
     counted = (
         np.maximum(flows.state_pension[sample], flows.state_pension_claimable[sample])
         + flows.other_pension[sample]
@@ -1099,12 +1098,12 @@ def _pension_credit_screen(
         logger.warning("Pension Credit screen skipped: %r", exc)
         return None
 
-    # In today's money, like the inputs.
-    full_year = full_year / np.array([year.start_prices for year, _ in screened])
     alive = np.array([year.alive for year, _ in screened])
+    indicated = (full_year > 0) & alive
+    # Only the amounts we display depend on prices and partial years.
+    full_year = full_year / np.array([year.start_prices for year, _ in screened])
     share = np.array([share for _, share in screened])[:, None]
     amounts = full_year * share * alive
-    indicated = amounts >= 0.01
     ever = indicated.any(axis=0)
     first_ages = np.array([year.age for year, _ in screened])[indicated.argmax(axis=0)]
     alive_counts = alive.sum(axis=1)

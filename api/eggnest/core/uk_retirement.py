@@ -296,7 +296,7 @@ def _caveats(inputs: UKSimulationInput, *, axiom_tax: bool = False) -> list[str]
                 "Interest on gilts in your general investment account goes untaxed. Our gilt returns don’t split interest from price changes, so we count all of the return as price growth. By law the interest is taxable savings income (Income Tax (Trading and Other Income) Act 2005 s.369). If yours is more than your savings allowance, you’d pay more tax than we show."
             )
     caveats.append(
-        "Future tax years beyond the encoded rulespec-uk parameter versions use the latest encoded version, with every limit raised by each path’s prices after 2030/31."
+        "Axiom uses the latest available rules up to 2030/31. It cannot keep fixed allowances separate from rising limits after that, so it stops there."
         if axiom_tax
         else "Income tax limits follow the law to 2030/31. National Insurance limits follow the law for 2026/27 and the announced freeze to April 2031. After that the Personal Allowance and the basic rate limit rise with each path’s prices, as Income Tax Act 2007 ss.21 and 57 have them do, and so do the National Insurance limits, as announced. The £100,000 at which the allowance starts to go stays where it is."
     )

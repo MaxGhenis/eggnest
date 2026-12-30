@@ -98,8 +98,11 @@ guarantee credit:
   ISA and GIA balances at the start of the year. A pension pot counts as the
   annuity it could buy, less what is drawn from it (reg 18(2)-(3); DMG 85460), at
   the Government Actuary's Department rate that the drawdown calculator uses, for
-  the person's age that year and the calculator's default gilt yield. No tax comes
-  off that assumed income.
+  the person's age that year. We use 5.25% as a fixed example. The official
+  yield changes each month and can change the answer near the cutoff for
+  credit. No tax comes off that assumed income. Under regulation 24A we
+  round weekly income down and the weekly guarantee up to pennies before
+  checking entitlement. Only then do we convert awards to today's money.
 - **Not counted:** actual dividends and interest on savings, which Sch IV
   para 18 disregards (the savings count as capital instead), and the SIPP
   pot, which is not capital (Sch V para 22).
@@ -179,8 +182,9 @@ dividends, it rises from £8,937.25 to £8,967.62.
 Differences that remain:
 
 - The Axiom backend ignores region, so it has no Scottish or Welsh rates.
-- After 2030/31 the Axiom backend raises every limit with prices, including the
-  £100,000, the £500 of dividends and the savings allowance, which the Act holds.
+- Axiom refuses tax calculations after 2030/31 because it cannot hold the
+  taper threshold and dividend and savings allowances fixed while raising
+  other limits. The Pension Credit screen still works with the default backend.
 - policyengine-uk-compiled leaves out s.35(3)'s rounding of a tapered allowance
   up to a pound, worth up to 65p, or 67p at Scottish rates.
 - Its savings rates stay at 20%, 40% and 45%. Finance Act 2026 s.5 set 22%, 42%

@@ -673,3 +673,35 @@ def test_axiom_tax_run_reports_its_engine(monkeypatch):
     axiom = next(s for s in envelope.sources if s.name == "Axiom rules engine")
     assert "income tax" in axiom.notes
     assert "Pension Credit" in axiom.notes
+
+
+@pytest.mark.parametrize("growth", [None, np.array([1.5])])
+def test_axiom_refuses_after_freeze(growth):
+    with pytest.raises(ValueError, match="2030/31.*fixed"):
+        axiom_uk.calculate_uk_tax_axiom(
+            _inputs(
+                year=2031, employment_income=np.array([120_000]), limit_growth=growth
+            )
+        )
+
+
+def test_credit_cutoff():
+    from eggnest.models_uk import UKSimulationInput
+    from eggnest.simulation_uk import run_uk_simulation
+
+    screen = run_uk_simulation(
+        UKSimulationInput(
+            current_age=70,
+            max_age=70,
+            annual_spending=0,
+            state_pension_annual=0,
+            sipp_balance=145_599.90,
+            n_simulations=100,
+            include_mortality=False,
+        ),
+        today=date(2026, 12, 24),
+    ).pension_credit
+    # £145,599.90 × 85/1000 = £12,375.9915. £12,375.99 / 52 rounds
+    # down to £237.99. (£238 - £237.99) × 52 = £0.52.
+    assert screen.share_of_paths_indicated == 1
+    assert screen.median_annual_amount == 0.5200
