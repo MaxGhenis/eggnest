@@ -813,7 +813,7 @@ def pension_credit_screen(
     year: int,
     weekly_income: np.ndarray,
     capital: np.ndarray,
-    guarantee_growth: np.ndarray | float = 1.0,
+    guarantee_growth: np.ndarray | float | None = None,
 ) -> dict:
     """Guarantee credit for a batch of claimant-years, one entity each.
 
@@ -827,6 +827,9 @@ def pension_credit_screen(
     higher the minimum guarantee stands in each claimant-year than in ``year``:
     it is uprated by the same rule as the State Pension (Social Security
     Administration Act 1992 s.150A(1)(d)). The amounts in reg 15(6) are not.
+    The retirement simulator supplies growth even in its first year. The
+    separate drawdown calculator omits it and totals individual weeks at
+    full precision.
 
     Evaluates, through the rules engine: reg 6 (single claimant's standard
     minimum guarantee), reg 15(6) (deemed weekly income from capital) and
@@ -858,10 +861,13 @@ def pension_credit_screen(
     )
     tariff = reg15["capital_deemed_weekly_income"]
 
-    # Reg 24A favours the claimant. Remove floating-point noise at whole
-    # pennies before rounding income down and the guarantee up.
-    income = np.floor(np.round((weekly_income + tariff) * 100, 9)) / 100
-    guarantee = np.ceil(np.round(weekly_guarantee * guarantee_growth * 100, 9)) / 100
+    income = weekly_income + tariff
+    guarantee = weekly_guarantee
+    if guarantee_growth is not None:
+        # Reg 24A favours the claimant. Remove floating-point noise at whole
+        # pennies before rounding income down and the projected guarantee up.
+        income = np.floor(np.round(income * 100, 9)) / 100
+        guarantee = np.ceil(np.round(guarantee * guarantee_growth * 100, 9)) / 100
 
     s2_inputs = {
         "claimant_is_entitled_to_guarantee_credit": True,
