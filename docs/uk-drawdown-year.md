@@ -248,10 +248,11 @@ qualify for Savings Credit, an extra pound of qualifying income between
 ladder shows £1. Above £238 the 40p loss can continue where the ladder
 shows zero, until Savings Credit runs out.
 
-For people who reach State Pension age by the end of the year, the page
-warns when the taxable draw takes their own income over £35,000. HMRC
-recovers any Winter Fuel Payment. The calculator checks neither entitlement
-nor payment size and leaves the recovery out of spending money.
+For people born on or before 27 June 1960, the page warns when the taxable
+draw takes their own income over £35,000. HMRC then recovers any Winter Fuel
+Payment, unless the person was entitled to Pension Credit or another
+means-tested benefit in the week of 21 to 27 September 2026 (ITEPA 2003
+s.681I). Spending money counts neither the payment nor its recovery.
 
 On a taxable flexible withdrawal the provider may deduct too much under
 an emergency code. You can claim the excess back. The figures show the

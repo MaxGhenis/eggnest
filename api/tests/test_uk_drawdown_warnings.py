@@ -1,6 +1,18 @@
 """Warnings for the selected draw, and weekly employee contributions."""
 
+import os
+
+import pytest
+
+from eggnest import axiom_uk
 from eggnest.core.uk_drawdown_year import run_uk_drawdown_year_scenario
+
+REQUIRED = os.environ.get("EGGNEST_REQUIRE_AXIOM") == "1"
+
+pytestmark = pytest.mark.skipif(
+    not REQUIRED and not axiom_uk.available(),
+    reason="Axiom rules engine not configured",
+)
 
 
 def scenario(**changes):

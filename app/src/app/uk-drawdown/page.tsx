@@ -342,14 +342,16 @@ function Results({
   const comparison = comparedWithNoDraw(chosen, none);
   const creditGone = guaranteeCreditEnds(chosen, none);
   const inNorthernIreland = inputs.region === "Northern Ireland";
-  // The form doesn't ask sex, so use the later of the two cutoffs.
-  const mayGetSavingsCredit = inputs.birth_date < "1953-04-06";
-  // A null date means both State Pension ages fell before this tax year.
-  const pensionAge = result.state_pension_age_date;
+  // The form doesn't ask sex, so use the later of the two cutoffs. Savings
+  // Credit runs out near £21,700 a year even with the severe disability and
+  // carer additions, so nobody on £25,000 before the draw can get it.
+  const mayGetSavingsCredit = inputs.birth_date < "1953-04-06" && income < 25_000;
   const incomePence = Math.round(income * 100);
   const winterLimitPence = 35_000 * 100;
+  // For winter 2026 to 2027 you must be born on or before 27 June 1960:
+  // https://www.gov.uk/winter-fuel-payment/eligibility
   const crossesWinterLimit =
-    (!pensionAge || pensionAge <= "2027-04-05") &&
+    inputs.birth_date <= "1960-06-27" &&
     incomePence <= winterLimitPence &&
     incomePence + Math.round(chosen.taxable_draw * 100) > winterLimitPence;
   const taxCitations = result.income_tax.citations;
@@ -388,8 +390,10 @@ function Results({
         {crossesWinterLimit && (
           <p className="mt-3 max-w-2xl">
             This draw takes your own income over £35,000. If you get a Winter Fuel Payment,
-            HMRC takes it back. For someone living alone that can mean £200 or £300.
-            We leave that out of the amount you have to spend.
+            HMRC takes it back, unless you were entitled to Pension Credit or another
+            means-tested benefit, such as Universal Credit, in the week of 21 to 27 September
+            2026. Living alone, you’d get {inputs.birth_date < "1946-09-28" ? "£300" : "£200"}.
+            Our figures count neither the payment nor HMRC taking it back.
           </p>
         )}
         {creditGone && (
