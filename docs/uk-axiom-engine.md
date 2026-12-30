@@ -171,8 +171,8 @@ dividends, it rises from £8,937.25 to £8,967.62.
 7. The engine has one set of limits per run. Each simulated year uses the tax
    year containing its first day, starting on 6 April. From 2031/32 each path
    raises the previous year's rounded limits when prices rise. We round the
-   Personal Allowance up to £10 and the basic and savings starting limits up
-   to £100 (ITA 2007 ss.57 and 21). At 2.5%, £12,570 becomes £12,890 and
+   Personal Allowance and the savings starting limit up to £10 and the basic
+   limit up to £100 (ITA 2007 ss.57 and 21). At 2.5%, £12,570 becomes £12,890 and
    £37,700 becomes £38,700. The higher rate limit is twice the allowance plus
    £100,000 (s.10(5A)). The taper threshold, £500 dividend amount and savings
    allowances stay fixed. We apply the engine's rates to these bands in

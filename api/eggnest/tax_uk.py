@@ -260,7 +260,8 @@ def index_limits(growth: np.ndarray, previous: np.ndarray | None = None) -> np.n
                 params["savings_starter_rate_band"],
             ]
         )
-    units = np.array([10, 100, 100])
+    # ss.57(3), 21(3) and 21(3A): up to £10, £100 and £10.
+    units = np.array([10, 100, 10])
     amounts = previous * np.maximum(growth[:, None], 1.0)
     # Avoid rounding an exact multiple up again due to binary arithmetic.
     return np.ceil(np.round(amounts / units, 10)) * units

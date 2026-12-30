@@ -493,8 +493,9 @@ def test_freeze_boundary(prices, day):
 
 
 def test_savings_limit_rounding():
-    # £5,000 × 1.025 → £5,200. (£30,000 - £12,890 - £5,200 - £1,000) × .2.
-    assert _tax(savings=30_000, growth=1.025).income_tax[0] == 2_182.0000
+    # ITA 2007 s.21(3A) rounds up to £10: £5,000 × 1.025 = £5,125 → £5,130.
+    # (£30,000 - £12,890 - £5,130 - £1,000) × .2.
+    assert _tax(savings=30_000, growth=1.025).income_tax[0] == 2_196.0000
 
 
 def test_same_price_level_different_rounded_limits(prices):
