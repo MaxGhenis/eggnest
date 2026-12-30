@@ -36,6 +36,7 @@ def _year_progress_summary(
     year_index: int,
     age: int,
     active: np.ndarray,
+    alive: np.ndarray,
     taxes: np.ndarray,
     withdrawals: np.ndarray,
 ) -> dict[str, float | int]:
@@ -49,8 +50,9 @@ def _year_progress_summary(
         "p25_portfolio": float(p25),
         "p75_portfolio": float(p75),
         "active_paths": int(np.sum(active)),
-        "median_tax": float(np.median(taxes)),
-        "median_withdrawal": float(np.median(withdrawals)),
+        "share_alive": float(alive.mean()),
+        "median_tax": float(np.median(taxes[alive])),
+        "median_withdrawal": float(np.median(withdrawals[alive])),
     }
 
 
@@ -568,6 +570,7 @@ class MonteCarloSimulator:
                     year_index=year + 1,
                     age=current_age + 1,
                     active=active,
+                    alive=alive,
                     taxes=estimated_taxes,
                     withdrawals=gross_withdrawal,
                 ),

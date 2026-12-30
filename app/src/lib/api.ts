@@ -463,6 +463,7 @@ export interface YearProgressSummary {
   p25_portfolio: number;
   p75_portfolio: number;
   active_paths: number;
+  share_alive?: number;
   median_tax: number;
   median_withdrawal: number;
 }

@@ -74,3 +74,29 @@ def test_living_withdrawals_and_frozen_estates(monkeypatch):
         # With mortality, 60 estates freeze after just one $6,250 draw.
         assert result.median_final_value == (8750.0000 if mortality else 2500.0000)
         assert result.percentile_paths["p50"][-1] == result.median_final_value
+
+
+def test_progress_counts_living_households_even_without_savings(monkeypatch):
+    alive = np.ones((100, 3), dtype=bool)
+    alive[40:, 1:] = False
+    monkeypatch.setattr("eggnest.simulation.generate_alive_mask", lambda *a: alive)
+    simulator = MonteCarloSimulator(
+        SimulationInput(
+            state="TX",
+            current_age=65,
+            max_age=67,
+            initial_capital=0,
+            annual_spending=5000,
+            pension_annual=10000,
+            n_simulations=100,
+        )
+    )
+    simulator.tax_calc.calculate_batch_taxes = lambda h: bill(h.total("pension") / 10)
+    summaries = [
+        event["year_summary"]
+        for event in simulator.run_with_progress()
+        if event.get("year_summary")
+    ]
+    assert summaries[1]["active_paths"] == 0
+    assert summaries[1]["median_tax"] == 1000.0000
+    assert summaries[1]["share_alive"] == 0.4
