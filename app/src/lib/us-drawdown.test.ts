@@ -916,8 +916,9 @@ describe("recorded real-engine runs", () => {
   });
 
   it.each([
-    ["just past a drop in benefits", "low_income", 11942.71],
-    ["just before a drop in benefits", "low_income", 11938.54],
+    // Probe either side of SNAP's last drop. CSFP now ends without a cash step.
+    ["just past a drop in benefits", "low_income", 19921.88],
+    ["just before a drop in benefits", "low_income", 19917.71],
     ["just before a change of rate", "example", 12994.79],
     ["just past a change of rate", "example", 40686.13],
     ["in the gap where the rate changes", "example", 40706.96],
@@ -971,7 +972,6 @@ describe("recorded real-engine runs", () => {
         describeStep(outcomeAt(sweep, row.draw_from), outcomeAt(sweep, row.draw_to)),
       ),
     ).toEqual([
-      "CSFP food boxes end, taking $651 all at once.",
       "SNAP falls by $216 all at once.",
       "SNAP ends, taking $75 all at once.",
     ]);
@@ -980,8 +980,10 @@ describe("recorded real-engine runs", () => {
     // in force, $31,300 a year to September and $31,920 from October.
     // SSI's income rules, which the Medicare Savings Programs and Medi-Cal for
     // people 65 and older follow, leave an IRA withdrawal out of income.
-    expect(markers.map(markerLabel)).toEqual(["CSFP food boxes end", "SNAP ends"]);
-    expect(describeCoverageEnds(markers)).toBeNull();
+    expect(markers.map(markerLabel)).toEqual(["CSFP food box eligibility ends", "SNAP ends"]);
+    expect(describeCoverageEnds(markers)).toBe(
+      "Eligibility for CSFP food boxes ends at a draw of about $11,942.",
+    );
   });
 });
 

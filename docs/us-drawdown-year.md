@@ -76,6 +76,27 @@ amount in a single simulation and decides what each household's inputs hold.
 | Taxable investments | `long_term_capital_gains` on the gain share of each sale; the rest returns what the household paid, and PolicyEngine-US never sees it |
 | Cash | Nothing, since spending savings adds no income |
 
+### Housing and medical costs
+
+The optional group starts at zero with heating or cooling unchecked.
+Enter household totals. Eggnest multiplies monthly rent, mortgage payments
+and medical bills by 12. It sends rent, yearly property tax and medical
+costs beyond Medicare premiums once, on the first person, as `rent`,
+`real_estate_taxes` and `other_medical_expenses`. The SNAP unit gets
+`mortgage_payments`, yearly `homeowners_insurance` and the yes or no answer
+`has_heating_cooling_expense`. Only check it for a separate bill. Enter
+principal and interest without any tax or insurance collected by the lender.
+Eggnest infers ownership with a mortgage from a payment, rental from rent,
+and outright ownership from property tax or insurance alone.
+
+PolicyEngine-US applies SNAP deductions, state credits and federal deductions.
+These bills don't come off money to spend. With the group empty, the page
+warns when SNAP pays or the household passes the asset or categorical test.
+Shelter and medical costs can raise SNAP and make the loss on a draw larger
+or smaller (#81, 7 CFR 273.9(d)(3) and (6)).
+
+### Retirement accounts
+
 A traditional draw's `draw_account` says which kind of account it comes from,
 `ira` (the default) or `workplace_plan`. Each person's other traditional
 withdrawals have their own `other_withdrawals_account`, since they can come from
@@ -397,12 +418,19 @@ credits once, among benefits:
   or with no draw.
 
 Benefits start from PolicyEngine-US's `household_benefits`, leave out Social
-Security, which the household enters as income, and health coverage, and add
+Security, which the household enters as income, health coverage and CSFP, and add
 refundable credits and the Alaska Permanent Fund Dividend. `benefits_by_program`
 splits them by PolicyEngine-US variable, such as `snap` and `ssi`. The
 calculator marks where PolicyEngine-US stops finding the household eligible for
 Medicaid (`is_medicaid_eligible`) or a Medicare Savings Program (`msp`), and it
 leaves the value of that coverage out of money to spend.
+
+The page assumes households claim the benefits they qualify for. CSFP food
+boxes have limited places and waiting lists (#82, 7 CFR 247.10–11).
+PolicyEngine-US's `gov/usda/csfp/amount.yaml` divides program cost by places.
+Eggnest sets `takes_up_csfp_if_eligible` to false for each person and reads
+`commodity_supplemental_food_program_eligible` separately. Losing eligibility
+doesn't cost the household cash.
 
 Money to spend adds the income the household enters, the draw and benefits,
 and takes away taxes. It matches PolicyEngine-US's `household_net_income` plus
@@ -510,8 +538,14 @@ calculator reports the excise tax and leaves it out of taxes and money to spend.
   none.
 - `federal_income_tax`, `state_income_tax`, `other_taxes` and `benefits`: the
   chosen draw's amounts, each with the engine version and the law behind it.
+- Three flags help select caveats across the draw range. `snap_possible`
+  includes households that might qualify after deductions.
+  `itemizes_state_tax` flags itemizers with federal and state tax on a taxable
+  draw. `mi_medicaid_asset_gap` flags Michigan households that meet the income
+  test and pass the Medicare Savings Program asset test but fail Medicaid's.
 - `coverage_at_chosen_draw` and `coverage_with_no_draw`: whether PolicyEngine-US
-  finds the household eligible for Medicaid and a Medicare Savings Program.
+  finds the household eligible for Medicaid, a Medicare Savings Program or
+  CSFP food boxes (`csfp`).
 - `coverage_notes`: caveats that qualify those results for this household,
   each naming the results it qualifies (`medicaid`, `msp`), the `figures` those
   results carry into (`snap`, `money_to_spend`) and the caveat word for word as
@@ -557,8 +591,8 @@ calculator reports the excise tax and leaves it out of taxes and money to spend.
   tooltip there says where the jump falls ("Between $7,291.67 and $7,302.08"), as
   the ladder does, and what changes, with no figure for the draw. It dims
   them too for a draw past the sweep's top.
-- `markers`: the draws where a benefit ends (`benefit_ends`), where Medicaid or
-  a Medicare Savings Program ends (`coverage_ends`), where 2026 income crosses a
+- `markers`: the draws where a benefit ends (`benefit_ends`), where eligibility
+  for Medicaid, a Medicare Savings Program or CSFP ends (`coverage_ends`), where 2026 income crosses a
   Medicare line and the 2028 premium steps up (`medicare_surcharge_step`), and
   where a traditional draw covers its owner's required minimum
   (`required_minimum_reached`). The second run also evaluates the draws where
@@ -592,6 +626,16 @@ dividends, and the Medicare one a draw in the sweep that raises its premiums.
 Some money the calculator can't tell apart, so caveats or the form's hints name
 it for the households it can concern:
 
+- Wages come from an employer. Eggnest doesn't calculate self-employment tax.
+- We leave out mortgage interest and gifts to charity. Your federal tax can
+  be lower if you pay either. Cash gifts can count even if you don't itemize.
+  The mortgage payment alone doesn't identify deductible interest.
+- New Jersey and Massachusetts can exclude IRA contributions already taxed
+  by the state. Pennsylvania and Illinois may tax privately bought annuities.
+  Michigan may tax workplace payments the model exempts.
+- The page flags possible errors in Michigan Medicaid and investment deductions,
+  New Mexico SNAP supplements, Georgia retirement exclusions and federal
+  itemized deductions for state income tax. See #83 for the reported cases.
 - Contributions never deducted. The calculator taxes all of a traditional
   withdrawal or conversion, though a return of them isn't income (26 USC
   408(d)(1), (2)).

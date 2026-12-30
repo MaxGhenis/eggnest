@@ -1,6 +1,6 @@
 "use client";
 
-import { useId } from "react";
+import { useId, useState } from "react";
 import type {
   USDrawOwner,
   USDrawSource,
@@ -27,6 +27,12 @@ import {
   hintId,
   percentOf,
 } from "../drawdown/fields";
+
+const stateOptions = STATES.map(({ code, name }) => (
+  <option key={code} value={code}>
+    {name}
+  </option>
+));
 
 const SOURCES: { value: USDrawSource; label: string }[] = [
   { value: "traditional", label: "Traditional IRA or 401(k)" },
@@ -130,6 +136,7 @@ function PersonIncome({
         value={person.government_pension_income}
         onChange={(government_pension_income) => onChange({ government_pension_income })}
       />
+      {/* #83 FED-7, Form 1040-ES self-employment worksheet. The engine gets employment_income. */}
       <NumberField
         label="Wages"
         hint="From an employer. We don’t work out self-employment tax."
@@ -149,6 +156,7 @@ export function DrawdownForm({
   onChange: (update: Partial<USDrawdownForm>) => void;
 }) {
   const stateId = useId();
+  const [showCosts, setShowCosts] = useState(false);
   const joint = form.filing_status === "married_filing_jointly";
   const ownsAccount = form.draw_source === "traditional" || form.draw_source === "roth";
   const you = (update: Partial<USDrawdownPerson>) => onChange({ you: { ...form.you, ...update } });
@@ -219,11 +227,7 @@ export function DrawdownForm({
             value={form.state}
             onChange={(event) => onChange({ state: event.target.value })}
           >
-            {STATES.map(({ code, name }) => (
-              <option key={code} value={code}>
-                {name}
-              </option>
-            ))}
+            {stateOptions}
           </select>
         </div>
         <Choice<USFilingStatus>
@@ -264,12 +268,14 @@ export function DrawdownForm({
       )}
 
       <details className="rounded-lg border border-[var(--color-border)] p-4">
-        <summary className="cursor-pointer font-medium">Housing and medical costs</summary>
+        <summary className="cursor-pointer font-medium" onClick={() => setShowCosts(true)}>
+          Housing and medical costs
+        </summary>
         <p className="my-3 text-sm">
           Enter household totals for 2026. These can change benefits and tax.
           Money to spend is what you have before paying these bills.
         </p>
-        <div className="grid gap-4 sm:grid-cols-2">
+        {showCosts && <div className="grid gap-4 sm:grid-cols-2">
           <NumberField
             label="Monthly rent"
             prefix="$"
@@ -308,9 +314,9 @@ export function DrawdownForm({
               checked={form.heating_or_cooling ?? false}
               onChange={(event) => onChange({ heating_or_cooling: event.target.checked })}
             />
-            We pay separately for heating or cooling
+            I pay separately for heating or cooling
           </label>
-        </div>
+        </div>}
       </details>
 
       <Group title="Interest and dividends in 2026">
