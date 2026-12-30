@@ -16,13 +16,11 @@ export function useComparisonContext(): UseComparisonsReturn {
 export function ComparisonProvider({ children }: { children: ReactNode }) {
   const { params, spouse, annuity, simulation } = useSimulationContext();
   const { portfolioMode, holdings, withdrawalStrategy } = usePortfolioContext();
+  const form = { params, spouse, annuity, portfolioMode, holdings, withdrawalStrategy };
 
-  const comparisons = useComparisons({
-    params, spouse, annuity,
-    portfolioMode, holdings, withdrawalStrategy,
-    result: simulation.result,
-    setError: simulation.setError,
-  });
+  // The tools compare the plan on the results page, whatever the form says
+  // now. Before there is a result, they do nothing.
+  const comparisons = useComparisons({ ...(simulation.inputs ?? form), result: simulation.result });
 
   return (
     <ComparisonContext.Provider value={comparisons}>
