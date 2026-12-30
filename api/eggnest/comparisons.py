@@ -33,6 +33,7 @@ from .percent import percent
 from .returns import (
     generate_blended_historical_cohort_returns,
     get_historical_stats,
+    get_return_arrays,
 )
 from .simulation import MonteCarloSimulator, with_a_seed
 from .ss_timing import calculate_adjusted_benefit, get_full_retirement_age
@@ -211,8 +212,12 @@ def _allocation_row(
     bonds = 1.0 - stocks
     history = get_historical_stats()
     expected_return = stocks * history["stock_mean"] + bonds * history["bond_mean"]
-    # Simplified: ignores the correlation between stocks and bonds.
-    volatility = stocks * history["stock_std"] + bonds * history["bond_std"]
+    base = comparison.base_input
+    stock_price, stock_div, bond_price, bond_div = get_return_arrays(
+        base.stock_index, base.bond_index
+    )
+    annual = stocks * (stock_price + stock_div) + bonds * (bond_price + bond_div)
+    volatility = float(np.std(annual))
     return AllocationResult(
         stock_allocation=stocks,
         bond_allocation=bonds,
