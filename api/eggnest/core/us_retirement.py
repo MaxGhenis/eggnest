@@ -10,6 +10,7 @@ from typing import Any
 
 from eggnest import __version__
 from eggnest.models import SimulationInput, SimulationResult
+from eggnest.returns import NORMAL_BOND_RETURN, NORMAL_BOND_VOLATILITY
 from eggnest.simulation import START_YEAR, MonteCarloSimulator
 
 from .schemas import (
@@ -149,6 +150,8 @@ def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
         assumptions["normal_return_model"] = {
             "expected_return": inputs.expected_return,
             "return_volatility": inputs.return_volatility,
+            "expected_bond_return": NORMAL_BOND_RETURN,
+            "bond_volatility": NORMAL_BOND_VOLATILITY,
             "dividend_yield": inputs.dividend_yield,
         }
     return assumptions

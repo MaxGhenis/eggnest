@@ -206,13 +206,19 @@ class SimulationInput(BaseModel):
         default=0.07,
         ge=-1.0,
         le=0.5,
-        description="Expected nominal annual total return (only for normal model)",
+        description=(
+            "Expected nominal annual total return for stocks only in the normal "
+            "model. Bonds have a fixed 4% mean return and 8% volatility."
+        ),
     )
     return_volatility: float = Field(
         default=0.16,
         ge=0.0,
         le=1.0,
-        description="Annual return volatility (only for normal model)",
+        description=(
+            "Annual return volatility for stocks only in the normal model. "
+            "Bonds have a fixed 4% mean return and 8% volatility."
+        ),
     )
     dividend_yield: float = Field(
         default=0.02,

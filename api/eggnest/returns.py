@@ -885,6 +885,10 @@ def generate_returns(
         raise ValueError(f"Unknown method: {method}")
 
 
+NORMAL_BOND_RETURN = 0.04
+NORMAL_BOND_VOLATILITY = 0.08
+
+
 def generate_blended_returns(
     n_simulations: int,
     n_years: int,
@@ -895,8 +899,8 @@ def generate_blended_returns(
     block_size: int = 5,
     expected_stock_return: float = 0.10,
     stock_volatility: float = 0.16,
-    expected_bond_return: float = 0.04,
-    bond_volatility: float = 0.08,
+    expected_bond_return: float = NORMAL_BOND_RETURN,
+    bond_volatility: float = NORMAL_BOND_VOLATILITY,
     stock_index: Literal["sp500", "vt"] = "vt",
     bond_index: Literal["treasury", "bnd"] = "bnd",
     dividend_yield: float | None = None,
