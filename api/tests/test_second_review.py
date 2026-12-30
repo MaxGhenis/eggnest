@@ -337,11 +337,12 @@ class TestReturnModelNamed:
     """The assumptions name the model that ran, and a caveat says if it isn't
     the one asked for."""
 
-    @pytest.mark.parametrize("listed", [False, True])
+    # A single savings figure, a list with money in it, and a list without any.
+    @pytest.mark.parametrize("balance", [None, 100_000, 0])
     @pytest.mark.parametrize(
         "asked", ["bootstrap", "block_bootstrap", "normal", "historical"]
     )
-    def test_in_every_case(self, monkeypatch, asked, listed):
+    def test_in_every_case(self, monkeypatch, asked, balance):
         monkeypatch.setattr(
             TaxCalculator, "calculate_batch_taxes", lambda _, year: no_tax(year)
         )
@@ -367,9 +368,9 @@ class TestReturnModelNamed:
                     "n_simulations": 100,
                     "return_model": asked,
                     **(
-                        {"holdings": [holding("vt", 100_000)]}
-                        if listed
-                        else {"initial_capital": 100_000}
+                        {"initial_capital": 100_000}
+                        if balance is None
+                        else {"holdings": [holding("vt", balance)]}
                     ),
                 }
             )
@@ -383,6 +384,10 @@ class TestReturnModelNamed:
         if ran == asked:
             assert caveats == []
         else:
-            assert listed and asked in ("normal", "historical")
+            assert balance and asked in ("normal", "historical")
             (caveat,) = caveats
             assert asked in caveat and f"ran the {ran} model" in caveat
+        # A list with nothing in it runs as a single figure, and says that too.
+        assert result.assumptions["holdings_based"] == bool(balance)
+        single = any("Legacy single-portfolio mode" in text for text in result.caveats)
+        assert single == (not balance)

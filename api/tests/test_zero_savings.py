@@ -44,8 +44,8 @@ def inputs(**overrides) -> dict:
 def as_accounts(values: dict) -> dict:
     """The same person, with their $0 listed as accounts.
 
-    One fund draws random numbers in the same order as the single figure, so
-    each path dies in the same year.
+    Accounts with nothing in them run as the single figure, so the two agree by
+    design. The tests below work out what that figure gives by hand.
     """
     accounts = [
         Holding(account_type=kind, fund="vt", balance=0)

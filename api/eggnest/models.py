@@ -251,8 +251,8 @@ class SimulationInput(BaseModel):
             default="bootstrap",
             description=(
                 "Return generation method: bootstrap (default), block_bootstrap, "
-                "historical, or normal. With a list of holdings, only the two "
-                "bootstraps are available, and the other two run bootstrap"
+                "historical, or normal. With money in a list of holdings, only "
+                "the two bootstraps are available, and the other two run bootstrap"
             ),
         )
     )
@@ -394,8 +394,9 @@ class YearBreakdown(BaseModel):
     portfolio_return: float = Field(
         ...,
         description=(
-            "Median across living paths of the year's investment gain as a share "
-            "of the opening balance, leaving out dividends paid as income. With "
+            "Median of the year's investment gain as a share of the opening "
+            "balance, across living paths that open the year with savings. It "
+            "leaves out dividends paid as income. With "
             "holdings, withdrawals come out before the year's growth."
         ),
     )

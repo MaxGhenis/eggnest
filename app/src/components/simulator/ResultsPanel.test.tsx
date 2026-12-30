@@ -88,6 +88,7 @@ describe("Yearly tax rate", () => {
     expect(screen.getByText("Tax rate").nextSibling).toHaveTextContent("10.0%");
     expect(screen.getByText("Total tax as a share of income plus withdrawals")).toBeInTheDocument();
     expect(screen.getByText(/the lines may not add up to the totals or give the tax rate/)).toBeInTheDocument();
+    expect(screen.getByText(/The return is the middle one across households still alive with savings at the start of the year\./)).toBeInTheDocument();
   });
 
   it.each([[6_000, 1], [0, 0], [undefined, 0]])("shows %s reinvested in the year's details only when there is some", (reinvested, shown) => {

@@ -317,24 +317,31 @@ export function receivesSocialSecurity(age: number, startAge: number): boolean {
   return startAge <= age;
 }
 
-/** A start age the API takes (62 to 70) that pays someone of 62 or older from the first year. */
+/** A start age the API takes: a whole number from 62 to 70. */
+function asStartAge(age: number): number {
+  return Math.min(SS_MAX_CLAIMING_AGE, Math.max(SS_MIN_CLAIMING_AGE, Math.round(age)));
+}
+
+/** A start age that pays someone of 62 or older from the first year. An age being typed can have a fraction. */
 export function startAgeIfReceiving(age: number): number {
-  return Math.min(SS_MAX_CLAIMING_AGE, Math.max(SS_MIN_CLAIMING_AGE, age));
+  return asStartAge(Math.floor(age));
 }
 
 /** Where to begin for someone who isn't receiving yet: 67, or next year if that has passed. */
 export function startAgeIfNotReceiving(age: number): number {
-  return Math.min(SS_MAX_CLAIMING_AGE, Math.max(DEFAULT_PARAMS.social_security_start_age, age + 1));
+  return asStartAge(Math.max(DEFAULT_PARAMS.social_security_start_age, Math.floor(age) + 1));
 }
 
 /**
  * Links and saved scenarios can hold a start age that the API refuses. One over
  * 70 is what the page used to set for someone older who already received it, and
  * 70 pays the same person the same benefit. A part of a year goes to the nearest
- * whole one. One under 62 is left alone, for validateSimulationInput to ask about.
+ * whole one, one under 62 to 62, which the form's list shows for it, and one that
+ * is missing to the page's default.
  */
 export function withValidStartAge<T extends { social_security_start_age: number }>(person: T): T {
-  const startAge = Math.min(SS_MAX_CLAIMING_AGE, Math.round(person.social_security_start_age));
+  const asked = person.social_security_start_age;
+  const startAge = Number.isFinite(asked) ? asStartAge(asked) : DEFAULT_PARAMS.social_security_start_age;
   return startAge === person.social_security_start_age ? person : { ...person, social_security_start_age: startAge };
 }
 
@@ -649,8 +656,8 @@ export function buildFullParams(
 ): SimulationInput {
   const hasDetailedHoldings = portfolioMode === "detailed" && holdings.length > 0;
   return {
-    ...params,
-    spouse: params.has_spouse ? spouse : undefined,
+    ...withValidStartAge(params),
+    spouse: params.has_spouse && spouse ? withValidStartAge(spouse) : undefined,
     annuity: params.has_annuity ? annuityToSend(annuity) : undefined,
     holdings: hasDetailedHoldings ? holdings : undefined,
     initial_capital: hasDetailedHoldings ? undefined : params.initial_capital,

@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from eggnest import __version__
-from eggnest.holdings import return_model_used
+from eggnest.holdings import holds_money, return_model_used
 from eggnest.models import SimulationInput, SimulationResult
 from eggnest.rmd import rmd_start_age
 from eggnest.simulation import START_YEAR, MonteCarloSimulator
@@ -120,7 +120,7 @@ def _assumptions(inputs: SimulationInput) -> dict[str, Any]:
             "nominal dollars; tax brackets follow PolicyEngine-US by "
             "calendar year."
         ),
-        "holdings_based": bool(inputs.holdings),
+        "holdings_based": holds_money(inputs),
         "withdrawal_strategy": inputs.withdrawal_strategy,
         "mortality_policy": (
             "Income stops at each member's death; a surviving spouse "
@@ -276,7 +276,7 @@ def _caveats(inputs: SimulationInput) -> list[str]:
             "success_rate is mortality-adjusted: paths that avoid depletion before death or horizon count as successful."
         )
         caveats.append("Pensions are modeled without survivor continuation options.")
-    if not inputs.holdings:
+    if not holds_money(inputs):
         caveats.append(
             "Legacy single-portfolio mode treats withdrawals for spending as taxable capital gains; holdings mode is required for account-specific traditional, Roth, and taxable treatment."
         )

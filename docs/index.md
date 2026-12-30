@@ -332,7 +332,7 @@ RMDs are **mandatory** regardless of the withdrawal strategy. When an RMD exceed
 RMDs follow the primary person's age and starting age while they live, then the surviving spouse's. Two limits apply:
 
 - **Owners**: Holdings don't record who owns them. While both spouses live, a spouse's own account follows the primary's age, and a survivor is treated as owning every account.
-- **Birth year**: The simulator knows whole ages, so it takes each person's birth year as the start year minus their age. Someone whose birthday is still to come that year was born a year earlier. Their required withdrawals start a year late, and each later one uses the table's figure for an age one year too young, which makes it about 4% too small in their mid-70s. If they were born in 1959 rather than 1960, they should start at 73, not 75. People born before 1951 are past 73 in any run that starts now, so the simulator uses 73 for them too.
+- **Birth year**: The simulator knows whole ages, so it takes each person's birth year as the start year minus their age. Someone whose birthday is still to come that year was born a year earlier. Their required withdrawals start a year late, and each later one uses the table's figure for an age one year too young, which makes it about 4% too small in their mid-70s. Someone born in 1959 whom it takes for 1960 starts three years late, because it waits until 75, not 73. People born before 1951 are past 73 in any run that starts now, so the simulator uses 73 for them too.
 
 ### Unspent Portfolio Income
 

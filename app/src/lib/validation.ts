@@ -160,13 +160,12 @@ export function validateSimulationInput(
 
   // Social security claiming age: 62-70
   if (
-    !Number.isInteger(params.social_security_start_age) ||
     params.social_security_start_age < SS_MIN_CLAIMING_AGE ||
     params.social_security_start_age > SS_MAX_CLAIMING_AGE
   ) {
     errors.push({
       field: "social_security_start_age",
-      message: `SS claiming age must be a whole number from ${SS_MIN_CLAIMING_AGE} to ${SS_MAX_CLAIMING_AGE}`,
+      message: `SS claiming age must be between ${SS_MIN_CLAIMING_AGE} and ${SS_MAX_CLAIMING_AGE}`,
     });
   }
 
@@ -192,13 +191,12 @@ export function validateSimulationInput(
     }
 
     if (
-      !Number.isInteger(spouse.social_security_start_age) ||
       spouse.social_security_start_age < SS_MIN_CLAIMING_AGE ||
       spouse.social_security_start_age > SS_MAX_CLAIMING_AGE
     ) {
       errors.push({
         field: "spouse.social_security_start_age",
-        message: `Spouse SS claiming age must be a whole number from ${SS_MIN_CLAIMING_AGE} to ${SS_MAX_CLAIMING_AGE}`,
+        message: `Spouse SS claiming age must be between ${SS_MIN_CLAIMING_AGE} and ${SS_MAX_CLAIMING_AGE}`,
       });
     }
 

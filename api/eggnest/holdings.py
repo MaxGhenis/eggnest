@@ -19,9 +19,10 @@ HALF_CENT = 0.005
 # less $5 comes to 0.00499999999999989, and $30,000 less $29,999.995 to a
 # trillionth of a dollar over 0.005. So the line for a balance sits a millionth
 # of a dollar below half a cent, and the line for a shortfall as far above it.
-# That is far more than the error on amounts up to about a billion dollars.
-# Only an amount within float error of one of those lines, $0.004999 or
-# $0.005001, can still fall either way.
+# The error grows with the balances and with the years, so a plan of about $10
+# million or more that grows for decades can still end exactly half a cent up and
+# fall either way. So can any amount within float error of the lines themselves,
+# $0.004999 and $0.005001.
 FLOAT_ERROR = 1e-6
 
 

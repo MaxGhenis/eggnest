@@ -6,7 +6,7 @@ import {
 } from "./api";
 import { DEFAULT_ANNUITY, DEFAULT_PARAMS, DEFAULT_SPOUSE, URL_PARAM_MAP } from "./constants";
 import {
-  withValidStartAge,
+  receivesSocialSecurity, startAgeIfNotReceiving, startAgeIfReceiving, withValidStartAge,
   ASSUMED_INFLATION, buildFullParams, buildUrlParams, formatCurrency, formatPercent, getErrorInfo,
   describeAnnuityPayments, describeRequiredWithdrawals, getSuccessRateInterpretation, getWithdrawalRateContext, parseUrlParams,
   fileJointlyWithSpouse, requiredWithdrawalStartAge, withParam,
@@ -317,12 +317,28 @@ describe("assumed inflation", () => {
 });
 
 describe("a start age from a link or a saved scenario", () => {
-  it.each([[85, 70], [70, 70], [68.5, 69], [66.4, 66], [62, 62], [70.4, 70]])("%d becomes %d", (typed, startAge) => {
+  it.each([[85, 70], [70, 70], [68.5, 69], [66.4, 66], [62, 62], [70.4, 70], [55, 62], [61.5, 62], [NaN, 67]])("%d becomes %d", (typed, startAge) => {
     expect(withValidStartAge({ social_security_start_age: typed })).toEqual({ social_security_start_age: startAge });
   });
 
-  it("is left alone under 62, for the form to ask about", () => {
-    expect(withValidStartAge({ social_security_start_age: 55 }).social_security_start_age).toBe(55);
+  it("is the default for a spouse saved without one", () => {
+    const saved = { ...DEFAULT_SPOUSE, social_security_start_age: undefined } as unknown as typeof DEFAULT_SPOUSE;
+    expect(withValidStartAge(saved)).toEqual({ ...DEFAULT_SPOUSE, social_security_start_age: 67 });
+  });
+
+  it("is whole in the request, whatever the form holds", () => {
+    const sent = buildFullParams(
+      { ...DEFAULT_PARAMS, has_spouse: true, social_security_start_age: 65.5 },
+      { ...DEFAULT_SPOUSE, social_security_start_age: 55 }, DEFAULT_ANNUITY, "simple", [], "taxable_first",
+    );
+    expect([sent.social_security_start_age, sent.spouse?.social_security_start_age]).toEqual([66, 62]);
+  });
+
+  // The box works from the age, which can have a fraction while it's typed.
+  it.each([[65.5, 65, 67], [67.5, 67, 68], [69.5, 69, 70], [62, 62, 67], [85, 70, 70]])("at %d is %d with the box ticked, and %d without", (age, ticked, cleared) => {
+    expect(startAgeIfReceiving(age)).toBe(ticked);
+    expect(receivesSocialSecurity(age, ticked)).toBe(true);
+    expect(startAgeIfNotReceiving(age)).toBe(cleared);
   });
 });
 
