@@ -242,4 +242,9 @@ describe("UK simulator page", () => {
     expect(screen.queryByText(/auto-enrolment/)).not.toBeInTheDocument();
     expect(screen.getByText(/Leave out what your employer pays in/)).toBeInTheDocument();
   });
+
+  it("explains the cap and the possible cost of earlier withdrawals", () => {
+    render(<UKSimulatorPage />);
+    expect(screen.getByText(/up to your lump sum allowance.*may pay more tax/i)).toBeInTheDocument();
+  });
 });

@@ -256,7 +256,7 @@ def _caveats(inputs: UKSimulationInput, *, axiom_tax: bool = False) -> list[str]
         "We give educational estimates, not financial, tax or legal advice.",
         "We cover one person, not couples, and leave out buying an annuity. We never add benefits, such as Pension Credit or Universal Credit, to what you can spend.",
         "The amounts you enter are in today’s money, and the first year uses them as they are. The State Pension then rises each year with that path’s prices, and never falls. The law makes it rise by at least the growth in average earnings (Social Security Administration Act 1992 s.150A). Government policy is the highest of earnings, prices and 2.5% up to April 2029. From April 2030 it is the highest of prices, 2.5% and what keeps the pension’s value against earnings where it was in April 2029. We have no figures for earnings, so your pension could rise faster than we show.",
-        "We take today as your birthday to work out your State Pension age (Pensions Act 1995 Sch 4), and pay no State Pension before it. Claiming later adds one-ninth of 1% for each week you wait, once that comes to 1% (Pensions Act 2014 s.17; SI 2015/173 regs 10 and 12). That rule covers people who reached State Pension age from 6 April 2016. If you claimed before today, we take the amount you enter as what you’re paid.",
+        "We take today as your birthday to work out your State Pension age (Pensions Act 1995 Sch 4), and pay no State Pension before it. Claiming later adds one-ninth of 1% for each week you wait, once that comes to 1% (Pensions Act 2014 s.17, SI 2015/173 regs 10 to 12). We assume you received no benefit such as Pension Credit that would exclude days while you waited. That rule covers people who reached State Pension age from 6 April 2016. If you claimed before today, we take the amount you enter as what you’re paid.",
     ]
     if inputs.other_pension_income > 0:
         caveats.append(
@@ -277,7 +277,7 @@ def _caveats(inputs: UKSimulationInput, *, axiom_tax: bool = False) -> list[str]
         )
     if has_pot:
         caveats.append(
-            f"We treat your pension pot as untouched. A quarter of each withdrawal is tax free, up to £{LSA_CAP:,.0f} in all (the Lump Sum Allowance). If you’ve already taken tax-free cash from it, more of each withdrawal is taxable, and you’d pay more tax than we show (Finance Act 2004 Sch 29 para 4A(1)(f))."
+            f"We treat your pension pot as untouched. A quarter of each withdrawal is tax free, up to £{LSA_CAP:,.0f} in all (the Lump Sum Allowance). If you’ve already taken tax-free cash from it, you may pay more tax than we show (Finance Act 2004 Sch 29 para 4A(1)(f))."
         )
     if has_pot and inputs.current_age < LATER_MINIMUM_PENSION_AGE:
         caveats.append(
@@ -310,7 +310,7 @@ def _caveats(inputs: UKSimulationInput, *, axiom_tax: bool = False) -> list[str]
         "We leave out the income tax cut announced for people over State Pension age in 2027/28 to 2029/30, the Pension Tax Allowance, which isn’t law yet. In 2027/28 it would save up to £94 a year for someone with an income between £12,570 and £13,319."
     )
     caveats.append(
-        "The Pension Credit check, when we show one, is a screen of up to 500 simulated paths for guarantee credit (State Pension Credit Act 2002 s.2; SI 2002/1792 regs 6, 15(6) and 18), not a benefits decision. It counts your State Pension from the qualifying age even if you put off claiming it (reg 18(1)). It counts a pension pot as the income of the annuity it could buy, less what you draw (reg 18(2)-(3); DWP’s Decision Makers’ Guide para 85460), at the Government Actuary’s Department rate for your age and a 15-year gilt yield of 5.25%. It values each year as if you claimed then, though DWP can keep an earlier value for a pot nobody has touched. It raises today’s minimum guarantee with prices, because the law uprates it as it does the State Pension (Social Security Administration Act 1992 s.150A(1)(d)), and gives the credit in today’s money. It leaves out savings credit and housing costs."
+        "The Pension Credit check screens up to 500 paths for guarantee credit (State Pension Credit Act 2002 s.2, SI 2002/1792 regs 6, 15(6), 18 and 24A). It counts your State Pension from the qualifying age even if you put off claiming it. It counts the higher of what you draw and the annuity your pot could buy at the Government Actuary’s Department rate for your age (DWP’s Decision Makers’ Guide para 85460). We use a gilt yield of 5.25% as a fixed example. The official yield changes each month and can change the answer near the cutoff for credit. We value each year as if you claimed then, though DWP can keep an earlier value for an untouched pot. We raise today’s minimum guarantee with prices, like the State Pension (Social Security Administration Act 1992 s.150A(1)(d)), and give the credit in today’s money. We leave out savings credit and housing costs."
     )
     if inputs.include_mortality:
         caveats.append(

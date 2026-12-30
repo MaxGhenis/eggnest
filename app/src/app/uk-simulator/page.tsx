@@ -421,8 +421,9 @@ function InputsPanel({
         />
         {input.sipp_balance > 0 && (
           <p className="-mt-1 text-[0.7rem] text-[var(--color-text-light)]">
-            We treat it as untouched, so a quarter of each withdrawal is tax free. If you’ve
-            already taken tax-free cash from it, you’d pay more tax than we show.
+            We treat it as untouched. A quarter of each withdrawal is tax free up to your
+            lump sum allowance. If you’ve already taken tax-free cash, you may pay more tax
+            than we show.
           </p>
         )}
         <LogRangeField

@@ -160,3 +160,12 @@ def test_caveats_are_fit_for_a_visitor():
         for caveat in caveats:
             assert not re.search(r"\w_\w", caveat), caveat
             assert caveat.endswith("."), caveat
+
+
+def test_pension_assumptions():
+    text = _caveats(sipp_balance=50_000)
+    assert "may pay more tax" in text
+    assert "no benefit such as Pension Credit" in text
+    assert "5.25% as a fixed example" in text
+    assert "changes each month" in text
+    assert "near the cutoff" in text

@@ -81,7 +81,8 @@ export function BenefitsCheck({
         tax, plus income deemed from ISA and GIA savings over £10,000; their
         actual dividends and interest are not counted. A pension pot counts as
         the income of the annuity it could buy, or what you draw if that&apos;s
-        more. A State Pension you
+        more. We use a fixed example yield of 5.25%. The official yield changes
+        each month and can change the answer near the cutoff for credit. A State Pension you
         have deferred still counts. The qualifying age follows the Pensions
         Act 1995 State Pension age rules, taking your birthday to be today,
         and today&apos;s minimum guarantee rises with prices, as the State
