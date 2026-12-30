@@ -453,44 +453,44 @@ class TestJobThatEnds:
         ("born", "earnings", "ends", "ni"),
         [
             # 178 days to 30 September are 25 weeks at £786.52, 8% of the
-            # £544.79 past £241.73, £43.58 a week (SSCBA 1992 s.8), and three
-            # days at £337.08, £7.63. Spread over the year, £384.62 a week paid
-            # £594.40.
-            (date(1964, 6, 15), 20_000.0, date(2026, 9, 30), 1_097.20),
+            # £544.52 past £242, £43.56 a week (SSCBA 1992 s.8), and three
+            # days at £337.08, £7.61. Spread over the year, £384.62 a week
+            # costs £593.28. Round only the total.
+            (date(1964, 6, 15), 20_000.0, date(2026, 9, 30), 1_096.64),
             # The job ends before State Pension age, so every week pays NI.
-            (REACHES_SPA_IN_YEAR, 20_000.0, date(2026, 9, 30), 1_097.20),
-            # 73 days are ten weeks at £997.26, 8% of £725.27 up to £967 and 2%
-            # of £30.26, £58.63 a week, and three days at £427.40, £14.85.
-            (date(1964, 6, 15), 10_400.0, date(2026, 6, 17), 601.12),
+            (REACHES_SPA_IN_YEAR, 20_000.0, date(2026, 9, 30), 1_096.64),
+            # 73 days are ten weeks at £997.26, 8% of £725 up to £967 and 2%
+            # of £30.26, £58.61 a week, and three days at £427.40, £14.83.
+            (date(1964, 6, 15), 10_400.0, date(2026, 6, 17), 600.88),
             # A job past State Pension age: NI only on the 223 days before it,
             # 31.857 weeks. Over 270 days to 31 December a week pays £518.52:
-            # 8% of £276.79, £22.14.
-            (REACHES_SPA_IN_YEAR, 20_000.0, date(2026, 12, 31), 705.42),
+            # 8% of £276.52, £22.12.
+            (REACHES_SPA_IN_YEAR, 20_000.0, date(2026, 12, 31), 704.73),
             # State Pension age on 20 May 2026: a job that ends the day before
             # pays the NI anyone younger pays, its last two days' included.
             # £60,000 over 44 days is £9,545.45 a week and £2,727.27.
-            (date(1960, 4, 20), 60_000.0, date(2026, 5, 19), 1_470.77),
-            (date(1964, 6, 15), 60_000.0, date(2026, 5, 19), 1_470.77),
+            (date(1960, 4, 20), 60_000.0, date(2026, 5, 19), 1_470.62),
+            (date(1964, 6, 15), 60_000.0, date(2026, 5, 19), 1_470.62),
             # Two days longer, and the last part week is half exempt.
-            (date(1960, 4, 20), 60_000.0, date(2026, 5, 21), 1399.26),
+            (date(1960, 4, 20), 60_000.0, date(2026, 5, 21), 1399.12),
             # State Pension age on 5 April 2027, the year's last day. A job to
             # 4 April ends before it, so all 52 weeks pay the NI anyone younger
-            # pays: 8% of £725.27 and 2% of £33 on £1,000 a week, £58.68 (round
+            # pays: 8% of £725 and 2% of £33 on £1,000 a week, £58.66 (round
             # 4). One to 5 April is a job through the year, whose last 365th is
             # exempt.
-            (date(1960, 10, 5), 52_000.0, date(2027, 4, 4), 3_051.44),
-            (date(1964, 6, 15), 52_000.0, date(2027, 4, 4), 3_051.44),
-            (date(1960, 10, 5), 52_000.0, date(2027, 4, 5), 3_043.08),
-            (date(1964, 6, 15), 52_000.0, date(2027, 4, 5), 3_051.44),
-            (date(1960, 10, 5), 52_000.0, None, 3_043.08),
-            (date(1960, 10, 5), 52_000.0, date(2027, 4, 3), 3_044.99),
+            (date(1960, 10, 5), 52_000.0, date(2027, 4, 4), 3_050.32),
+            (date(1964, 6, 15), 52_000.0, date(2027, 4, 4), 3_050.32),
+            (date(1960, 10, 5), 52_000.0, date(2027, 4, 5), 3_041.96),
+            (date(1964, 6, 15), 52_000.0, date(2027, 4, 5), 3_050.32),
+            (date(1960, 10, 5), 52_000.0, None, 3_041.96),
+            (date(1960, 10, 5), 52_000.0, date(2027, 4, 3), 3_043.87),
             # Whole weeks, no part week (round 3): two at £900 and 51 at £400.
-            (date(1964, 6, 15), 1_800.0, date(2026, 4, 19), 105.32),
-            (date(1964, 6, 15), 20_400.0, date(2027, 3, 28), 645.74),
+            (date(1964, 6, 15), 1_800.0, date(2026, 4, 19), 105.28),
+            (date(1964, 6, 15), 20_400.0, date(2027, 3, 28), 644.64),
             # A job of one day is its week's pay, never a share of a week at a
-            # higher rate: £240 is under £241.73, and £900 is 8% of £658.27.
+            # higher rate: £240 is under £242, and £900 is 8% of £658.
             (date(1964, 1, 15), 240.0, date(2026, 4, 6), 0.0),
-            (date(1964, 1, 15), 900.0, date(2026, 4, 8), 52.66),
+            (date(1964, 1, 15), 900.0, date(2026, 4, 8), 52.64),
         ],
     )
     def test_ni_on_the_weeks_worked(self, born, earnings, ends, ni):

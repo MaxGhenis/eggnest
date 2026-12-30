@@ -80,11 +80,11 @@ class TestStatutoryExactness:
 
     def test_employment_income_with_ni_under_pension_age(self):
         # IT: (40,000-12,570)@20% = 5,486.
-        # NI: (40,000/52 - 241.73)@8% * 52 = (769.23-241.73)*0.08*52 = 2,194.40
+        # NI: (40,000 - 52 × 242) × 8% = 2,193.28.
         result = axiom_uk.calculate_uk_tax_axiom(
             _inputs(age=45, employment_income=np.array([40_000.0]))
         )
-        assert result.total_tax[0] == pytest.approx(5_486.0 + 2_194.40, abs=0.5)
+        assert result.total_tax[0] == pytest.approx(5_486.0 + 2_193.28, abs=0.005)
 
     def test_no_employee_ni_over_pension_age(self):
         # SSCBA 1992 s.6(3): no primary contributions over pensionable age.
@@ -392,7 +392,7 @@ class TestDefaultEngineAllowanceOrder:
 
 
 class TestPolicyEngineAgreement:
-    """Both backends agree under pension age, with savings and dividends too."""
+    """Compare total tax after accounting for weekly versus annual NI limits."""
 
     @pytest.mark.parametrize(
         "employment,pension,savings,dividends",
@@ -422,9 +422,19 @@ class TestPolicyEngineAgreement:
             savings_interest=np.array([savings]),
             dividend_income=np.array([dividends]),
         )
-        axiom = axiom_uk.calculate_uk_tax_axiom(inputs).total_tax[0]
-        pe = calculate_uk_tax(inputs).total_tax[0]
-        assert axiom == pytest.approx(pe, abs=1.0)
+        axiom = axiom_uk.calculate_uk_tax_axiom(inputs)
+        pe = calculate_uk_tax(inputs)
+        # Weekly limits £242 and £967 over 52 weeks versus £12,570 and £50,270.
+        weekly, annual = {
+            0: (0, 0),
+            30_000: (1_393.28, 1_394.40),
+            60_000: (3_210.32, 3_210.60),
+        }[employment]
+        assert axiom.employee_ni[0] == pytest.approx(weekly, abs=0.005)
+        assert pe.employee_ni[0] == pytest.approx(annual, abs=0.005)
+        assert axiom.total_tax[0] == pytest.approx(
+            pe.total_tax[0] - annual + weekly, abs=1.0
+        )
 
 
 class TestPensionCreditScreen:
@@ -618,16 +628,24 @@ class TestStatePensionAgeInTax:
     def test_both_backends_agree_across_state_pension_age(self):
         from datetime import date
 
-        for age, birth in [(40, None), (66, date(1960, 10, 6)), (70, None)]:
+        # Both charge the same share before pension age. From 6 October to
+        # 6 May is 212 days. The full-year contributions use different limits.
+        for age, birth, share in [
+            (40, None, 1),
+            (66, date(1960, 10, 6), 212 / 365),
+            (70, None, 0),
+        ]:
             inputs = _inputs(
                 age=age,
                 year=2026,
                 employment_income=np.array([30_000.0]),
                 birth_date=birth,
             )
-            assert axiom_uk.calculate_uk_tax_axiom(inputs).employee_ni[
-                0
-            ] == pytest.approx(calculate_uk_tax(inputs).employee_ni[0], abs=0.01)
+            weekly = axiom_uk.calculate_uk_tax_axiom(inputs).employee_ni[0]
+            annual = calculate_uk_tax(inputs).employee_ni[0]
+            assert weekly == pytest.approx(1_393.28 * share, abs=0.005)
+            assert annual == pytest.approx(1_394.40 * share, abs=0.005)
+            assert annual - weekly == pytest.approx(1.12 * share, abs=0.01)
 
 
 def test_full_new_state_pension_alone_gets_no_guarantee_credit():

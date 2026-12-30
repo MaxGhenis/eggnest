@@ -553,4 +553,55 @@ describe("UKDrawdownPage", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("slider")).not.toBeInTheDocument();
   });
+
+  it("explains linked help when credit ends", async () => {
+    await openPage();
+    edit("Amount to draw in 2026/27", "3016");
+    const warning = screen.getByText(/You’d get no Guarantee Credit/);
+    expect(warning).toHaveTextContent("£150 Warm Home Discount");
+    expect(warning).toHaveTextContent("Cold Weather Payments");
+    expect(warning).toHaveTextContent("NHS");
+    expect(warning).toHaveTextContent("TV licence");
+  });
+
+  it("warns only when taxable draw takes income past £35,000", async () => {
+    await openPage();
+    edit("Other pensions and annuities", "24140");
+    edit("Amount to draw in 2026/27", "2000");
+    expect(screen.queryByText(/Winter Fuel Payment/)).not.toBeInTheDocument();
+    edit("Amount to draw in 2026/27", "2004");
+    const warning = screen.getByText(/Winter Fuel Payment/);
+    expect(warning).toHaveTextContent("HMRC takes it back, unless you were entitled to Pension Credit");
+    expect(warning).toHaveTextContent("you’d get £200");
+    edit("Other pensions and annuities", "26000");
+    expect(screen.queryByText(/Winter Fuel Payment/)).not.toBeInTheDocument();
+  });
+
+  // GOV.UK: born on or before 27 June 1960 for winter 2026 to 2027, and £300
+  // for someone living alone who was born before 28 September 1946.
+  it.each([
+    ["1946-09-27", "£300"],
+    ["1946-09-28", "£200"],
+    ["1960-06-27", "£200"],
+    ["1960-06-28", null],
+  ])("shows the Winter Fuel Payment for a birth date of %s as %s", async (born, amount) => {
+    await openPage();
+    edit("Other pensions and annuities", "24140");
+    edit("Amount to draw in 2026/27", "2004");
+    fireEvent.change(screen.getByLabelText("Date of birth"), { target: { value: born } });
+    await waitFor(() => expect(lastInputs().birth_date).toBe(born));
+    const warning = screen.queryByText(/Winter Fuel Payment/);
+    if (amount) expect(warning).toHaveTextContent(`you’d get ${amount}`);
+    else expect(warning).not.toBeInTheDocument();
+  });
+
+  it("mentions Savings Credit only where income could allow it", async () => {
+    await openPage();
+    fireEvent.change(screen.getByLabelText("Date of birth"), { target: { value: "1945-06-10" } });
+    await waitFor(() => expect(lastInputs().birth_date).toBe("1945-06-10"));
+    expect(screen.getByText(/We count only Guarantee Credit/)).toBeInTheDocument();
+    edit("Other pensions and annuities", "60000");
+    expect(screen.queryByText(/We count only Guarantee Credit/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/without Savings Credit/)).not.toBeInTheDocument();
+  });
 });

@@ -7,7 +7,7 @@ from typing import Any
 
 from eggnest import __version__, axiom_uk
 from eggnest.citations import Citation
-from eggnest.drawdown_uk import WEEKS_IN_YEAR, run_uk_drawdown_year
+from eggnest.drawdown_uk import WEEKS_IN_YEAR, _tax_free_ends, run_uk_drawdown_year
 from eggnest.models_uk_drawdown import (
     LATER_MINIMUM_PENSION_AGE,
     MINIMUM_PENSION_AGE_RISES,
@@ -194,7 +194,7 @@ def caveats_for(inputs: UKDrawdownYearInput) -> list[str]:
     """What this result leaves out, specific to these inputs where it can be."""
     caveats = [
         "We give educational estimates, not financial, tax or legal advice or a benefits decision.",
-        "We cover one person living alone, and leave out couples, Savings Credit, and the extra amounts Pension Credit adds for severe disability, caring and some housing costs, such as ground rent and service charges. If you’d get any of these, Pension Credit here is too low, and a draw can cost you more of it than we show.",
+        "We cover one person living alone and leave out Savings Credit. We also leave out the extra amounts Pension Credit adds for severe disability, caring and some housing costs, such as ground rent and service charges. If you’d get these extra amounts, a draw can cost you more Pension Credit than we show.",
         "We count only the income and savings this page asks for. If you have rent, self-employed profits or other taxable income, your tax can be higher than we show. If you give through Gift Aid or pay into a pension, it can be lower (ITA 2007 s.10(6)).",
         _local_help_caveat(inputs),
         "We don’t cover Scottish taxpayers, who pay the income tax rates the Scottish Parliament sets.",
@@ -211,6 +211,15 @@ def caveats_for(inputs: UKDrawdownYearInput) -> list[str]:
     caveats += _state_pension_caveats(inputs)
     if inputs.draw_source == "sipp":
         caveats += _minimum_pension_age_caveats(inputs)
+        # With proportional tax-free cash every positive draw is partly taxable.
+        cash_first = _tax_free_ends(inputs) if inputs.sipp_tax_free_cash_first else 0
+        if inputs.draw_amount > (cash_first or 0) and not pot_locked_all_year(inputs):
+            caveats.append(
+                "Your provider may use an emergency tax code and take too much tax at first. "
+                "You can claim the extra back from HMRC. After you take taxable money flexibly, "
+                "you and your employer can usually pay a total of £10,000 a year into defined "
+                "contribution pensions before you face a tax charge."
+            )
     if inputs.draw_source == "gia" or inputs.gia_balance > 0:
         caveats.append(
             "We leave out Capital Gains Tax on selling investments outside ISAs."
@@ -223,7 +232,9 @@ def caveats_for(inputs: UKDrawdownYearInput) -> list[str]:
     # caveat shows for anyone born before the later date and names both.
     if state_pension_age_date(inputs.birth_date, "female") < SAVINGS_CREDIT_CUTOFF:
         caveats.append(
-            "Women born before 6 April 1953 and men born before 6 April 1951 reached State Pension age before 6 April 2016 and can qualify for Savings Credit (State Pension Credit Act 2002 s.3), so for them Pension Credit here may be too low."
+            "Women born before 6 April 1953 and men born before 6 April 1951 reached State Pension age before 6 April 2016 and can qualify for Savings Credit (State Pension Credit Act 2002 s.3). "
+            "If you qualify, each extra pound of qualifying income between £208.07 and £238 a week can cost you about 40p of Pension Credit where we show £1. "
+            "For income above £238 a week you can still lose 40p per pound where we show no loss, until your Savings Credit runs out."
         )
     if inputs.region == "Northern Ireland":
         caveats.append(
@@ -373,11 +384,22 @@ def _minimum_pension_age_caveats(inputs: UKDrawdownYearInput) -> list[str]:
 
 def _local_help_caveat(inputs: UKDrawdownYearInput) -> str:
     """Help with rent and council tax or rates, which the result leaves out."""
+    linked = (
+        " Losing Guarantee Credit could also cost you help with NHS costs. "
+        "If all your Pension Credit ends, you could lose Cold Weather Payments "
+        "and a free TV licence if you’re 75 or over."
+    )
+    if not _counted_weeks(inputs):
+        linked = ""
+    elif inputs.region != "Northern Ireland":
+        linked += " You could also lose the £150 Warm Home Discount if you no longer get Pension Credit on the qualifying date."
     if inputs.region == "Northern Ireland":
-        return "We leave out Housing Benefit and help with rates, which Northern Ireland runs under its own rules. Both are means-tested, so losing Guarantee Credit can cost more than this result shows."
-    if inputs.region == "Wales":
-        return "We leave out Housing Benefit and Council Tax Reduction. People on Guarantee Credit pass the income and capital tests for Housing Benefit automatically (SI 2006/214 reg 26), and Wales sets its own Council Tax Reduction rules, so losing Guarantee Credit can cost more than this result shows."
-    return "We leave out Housing Benefit and Council Tax Reduction. People on Guarantee Credit pass the income and capital tests for both automatically (SI 2006/214 reg 26; SI 2012/2885 Sch 1 para 13), so losing Guarantee Credit can cost more than this result shows."
+        local = "We leave out Housing Benefit and help with rates, which Northern Ireland runs under its own rules. Both are means-tested, so losing Guarantee Credit can cost more than this result shows."
+    elif inputs.region == "Wales":
+        local = "We leave out Housing Benefit and Council Tax Reduction. People on Guarantee Credit pass the income and capital tests for Housing Benefit automatically (SI 2006/214 reg 26), and Wales sets its own Council Tax Reduction rules, so losing Guarantee Credit can cost more than this result shows."
+    else:
+        local = "We leave out Housing Benefit and Council Tax Reduction. People on Guarantee Credit pass the income and capital tests for both automatically (SI 2006/214 reg 26; SI 2012/2885 Sch 1 para 13), so losing Guarantee Credit can cost more than this result shows."
+    return local + linked
 
 
 def _state_pension_caveats(inputs: UKDrawdownYearInput) -> list[str]:

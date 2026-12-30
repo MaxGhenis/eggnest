@@ -60,8 +60,9 @@ s.25(3A) will require from 2027/28.
 
 Earnings run evenly by the day from 6 April to `employment_ends`, the last day
 of work, or through the year without one, at a 52nd a week. National Insurance
-falls on each week's pay, so £20,000 earned by 30 September bears £1,097.20, not
-the £594.40 due on the same pay spread over the year. A last week with fewer
+uses the weekly £242 primary threshold and £967 upper earnings limit
+(SI 2001/1004 reg 10). Someone earning £20,000 by 30 September pays £1,096.64.
+Spreading the same pay over the year costs £593.28. A last week with fewer
 than seven days of work pays those days alone, so the weeks add up to the pay.
 `employment_income` is what the job pays up to that day.
 
@@ -235,8 +236,28 @@ ones that depend on the inputs.
 
 The Scottish rates need a 2026/27 encoding that neither tax engine holds. Most
 of what Housing Benefit and Council Tax Reduction need for pensioners remains
-unencoded in rulespec-uk, so the page warns when a draw ends guarantee credit,
-which passports people to both.
+unencoded in rulespec-uk. When a draw ends Guarantee Credit, the page warns
+about that help and NHS costs. Northern Ireland has help with rates instead
+of Council Tax Reduction. Losing all Pension Credit can also mean losing Cold
+Weather Payments, a free TV licence from age 75 and, in England and Wales,
+the £150 Warm Home Discount if entitlement changes by the qualifying date.
+
+The comparison and ladder count Guarantee Credit alone. For people who
+qualify for Savings Credit, an extra pound of qualifying income between
+£208.07 and £238 a week can cost about 40p of Pension Credit where the
+ladder shows £1. Above £238 the 40p loss can continue where the ladder
+shows zero, until Savings Credit runs out.
+
+For people born on or before 27 June 1960, the page warns when the taxable
+draw takes their own income over £35,000. HMRC then recovers any Winter Fuel
+Payment, unless the person was entitled to Pension Credit or another
+means-tested benefit in the week of 21 to 27 September 2026 (ITEPA 2003
+s.681I). Spending money counts neither the payment nor its recovery.
+
+On a taxable flexible withdrawal the provider may deduct too much under
+an emergency code. You can claim the excess back. The figures show the
+year’s tax. They leave out any charge on future defined contribution
+pension saving above the usual £10,000 money purchase annual allowance.
 
 ## Deployment
 
